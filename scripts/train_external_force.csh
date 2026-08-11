@@ -20,10 +20,16 @@ set BANK = "$RUNS/bank/training_bank.pt"
 
 if (-x .venv/bin/python) then
   set PYTHON = .venv/bin/python
-else if ($?CONDA_PREFIX && -x "$CONDA_PREFIX/bin/python") then
-  set PYTHON = "$CONDA_PREFIX/bin/python"
 else
-  set PYTHON = python
+  if ($?CONDA_PREFIX) then
+    if (-x "$CONDA_PREFIX/bin/python") then
+      set PYTHON = "$CONDA_PREFIX/bin/python"
+    else
+      set PYTHON = python
+    endif
+  else
+    set PYTHON = python
+  endif
 endif
 
 if (! -d "$DATASET/objects") then
