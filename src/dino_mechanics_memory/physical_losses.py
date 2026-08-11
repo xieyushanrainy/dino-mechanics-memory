@@ -6,7 +6,7 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
-from .canonical_geometry import CanonicalTargets, canonical_targets, rotation_chordal
+from .canonical_geometry import CanonicalTargets, canonical_targets, rotation_geodesic
 from .deformation_ops import edge_validity, gather_neighbours
 from .physical_trunk import V42TrajectoryOutput
 
@@ -47,6 +47,8 @@ class V42Losses:
 @dataclass
 class V42GlobalLosses:
     total: Tensor
+    com_total: Tensor
+    rotation_total: Tensor
     com_position: Tensor
     com_velocity: Tensor
     com_acceleration: Tensor
@@ -73,7 +75,11 @@ def compute_v42_global_losses(
     targets: CanonicalTargets | None = None,
     rotation_frame_weights: Tensor | None = None,
     beta: float = 0.01,
+    com_weight: float = 1.0,
+    rotation_weight: float = 2.0,
 ) -> V42GlobalLosses:
+    if com_weight <= 0 or rotation_weight <= 0:
+        raise ValueError("global COM and rotation weights must be positive")
     mask = batch["target_mask"]
     if targets is None:
         targets = canonical_targets(
@@ -105,25 +111,26 @@ def compute_v42_global_losses(
         (output.com[:, key] - targets.com[:, key]) / scale_com,
         frame_valid[:, key], beta=beta,
     )
-    family_weight = torch.tensor(
-        [1.0 if family == "rigid" else 0.25 for family in batch["family"]],
-        device=output.com.device, dtype=output.com.dtype,
-    )[:, None]
-    rotation_errors = rotation_chordal(output.rotation, targets.rotation)
+    # Radius-normalized COM terms are dimensionless. Normalizing the direct
+    # SO(3) geodesic angle by pi gives rotation the same bounded scale before
+    # the explicit task weights are applied. Every valid rigid-fit orientation
+    # receives equal direct supervision; soft-inclusive samples must not lose
+    # their rotation signal merely because their family label differs.
+    rotation_errors = rotation_geodesic(
+        output.rotation, targets.rotation,
+    ) / torch.pi
     rotation_mask = targets.valid_rotation & frame_valid
     rotation = (
-        rotation_errors * rotation_mask * family_weight
-    ).sum() / (rotation_mask * family_weight).sum().clamp_min(1)
+        rotation_errors * rotation_mask
+    ).sum() / rotation_mask.sum().clamp_min(1)
     key_rotation_mask = rotation_mask[:, key]
     rotation_key = (
-        rotation_errors[:, key] * key_rotation_mask * family_weight
-    ).sum() / (
-        key_rotation_mask * family_weight
-    ).sum().clamp_min(1)
+        rotation_errors[:, key] * key_rotation_mask
+    ).sum() / key_rotation_mask.sum().clamp_min(1)
     if rotation_frame_weights is None:
         rotation_event = rotation.new_zeros(())
     else:
-        event_weight = rotation_frame_weights * rotation_mask * family_weight
+        event_weight = rotation_frame_weights * rotation_mask
         rotation_event = (
             rotation_errors * event_weight
         ).sum() / event_weight.sum().clamp_min(1)
@@ -142,13 +149,18 @@ def compute_v42_global_losses(
         (predicted_rigid - target_rigid) / radius[:, None, None, None],
         rigid_mask, beta=beta,
     )
-    total = (
+    com_total = (
         com_position + 0.25 * com_velocity + 0.10 * com_acceleration
-        + 0.25 * com_key + rotation + 0.25 * rotation_key
+        + 0.25 * com_key
+    )
+    rotation_total = (
+        rotation + 0.25 * rotation_key
         + 0.50 * rotation_event + 0.25 * rigid_fit
     )
+    total = com_weight * com_total + rotation_weight * rotation_total
     return V42GlobalLosses(
-        total, com_position, com_velocity, com_acceleration, com_key,
+        total, com_total, rotation_total,
+        com_position, com_velocity, com_acceleration, com_key,
         rotation, rotation_key, rotation_event, rigid_fit,
     )
 

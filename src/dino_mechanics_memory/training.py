@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +54,8 @@ class TrainOptions:
     lr_plateau_patience: int | None = None
     lr_plateau_factor: float = 0.5
     min_learning_rate: float = 1e-6
+    global_com_weight: float = 1.0
+    global_rotation_weight: float = 2.0
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
@@ -105,6 +108,7 @@ def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, m
 
 
 def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device, step, output: Path, seed: int, config: V5Config, options: TrainOptions, protected=(), metadata=None):
+    run_started = time.monotonic()
     output.mkdir(parents=True, exist_ok=True)
     optimizer = _optimizer(module, options)
     scheduler = None
@@ -123,6 +127,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
     bad_epochs = 0
     history = []
     for epoch in range(1, options.epochs + 1):
+        epoch_started = time.monotonic()
         train_score = _run_batches(module, train_loader, device, step, optimizer, options.accumulation, options.max_batches)
         validation_score = _run_batches(module, validation_loader, device, step, None, options.accumulation, options.max_batches)
         assert_unchanged(protected, protected_hashes)
@@ -130,7 +135,17 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         history.append({
             "epoch": epoch, "train": train_score,
             "validation": validation_score, "learning_rate": learning_rate,
+            "epoch_seconds": time.monotonic() - epoch_started,
+            "elapsed_seconds": time.monotonic() - run_started,
         })
+        print(
+            f"[{stage} seed={seed}] epoch={epoch}/{options.epochs} "
+            f"train={train_score:.6f} validation={validation_score:.6f} "
+            f"lr={learning_rate:.3g} "
+            f"epoch_seconds={history[-1]['epoch_seconds']:.1f} "
+            f"elapsed_hours={history[-1]['elapsed_seconds'] / 3600:.2f}",
+            flush=True,
+        )
         if validation_score < best:
             best = validation_score
             bad_epochs = 0
@@ -214,7 +229,11 @@ def train_shared_global(root, manifest, output, seed, config=V5Config(), options
     def step(batch):
         targets, _ = targets_and_stages(batch)
         output_value = physical(**model_inputs(batch))
-        return compute_v42_global_losses(output_value, batch, targets).total
+        return compute_v42_global_losses(
+            output_value, batch, targets,
+            com_weight=options.global_com_weight,
+            rotation_weight=options.global_rotation_weight,
+        ).total
 
     return _fit(
         "shared_global", physical, train_loader, validation_loader, device,

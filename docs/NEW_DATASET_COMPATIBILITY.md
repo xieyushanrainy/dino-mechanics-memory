@@ -151,7 +151,11 @@ Stages 2 and 3. It does not enable the identity-rotation fallback.
 External Stage 1 is capped at 120 epochs and starts AdamW at `2e-4`. Validation
 plateaus reduce the learning rate by a factor of `0.5` after 5 non-improving
 epochs, down to `1e-6`. Checkpoint early stopping remains at 20 non-improving
-epochs. Stages 2 and 3 retain their fixed learning rate.
+epochs. Its direct rotation target is the Kabsch orientation supervised by
+SO(3) geodesic angle divided by pi. The radius-normalized COM loss group has
+weight `1.0` and the rotation loss group has weight `2.0`; valid soft-inclusive
+and rigid orientations receive equal direct rotation weight. Stages 2 and 3
+retain their fixed learning rate.
 
 The bank still stores three floor-impact phases. When a phase is absent it is
 represented as an empty mechanical entry. Retrieval DINO remains object-level
@@ -166,19 +170,25 @@ csh -f scripts/create_lab_venv.csh
 
 .venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.version.cuda)"
 
-mkdir -p runs/external_force_v1
+mkdir -p runs/external_force_geodesic_v1
 nohup csh -f scripts/train_external_force.csh \
   /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
-  >& runs/external_force_v1/console.log &
-echo $! >! runs/external_force_v1/launcher.pid
+  >& runs/external_force_geodesic_v1/console.log &
+echo $! >! runs/external_force_geodesic_v1/launcher.pid
 ```
 
 Monitor with:
 
 ```csh
-tail -f runs/external_force_v1/console.log
+tail -f runs/external_force_geodesic_v1/console.log
 ```
 
-The launcher writes matching-seed global, interaction, and deformation
-checkpoints under `runs/external_force_v1/`, plus the shared mixed mechanics
-bank under `runs/external_force_v1/bank/`.
+The launcher runs seeds 42 and 123 sequentially, completing all three stages
+for seed 42 before starting seed 123. It writes matching-seed global,
+interaction, and deformation checkpoints under
+`runs/external_force_geodesic_v1/`, plus the shared mixed mechanics bank under
+`runs/external_force_geodesic_v1/bank/`. Every epoch reports its duration and
+cumulative stage time; each completed seed reports end-to-end and total
+pipeline minutes. These measurements, rather than an assumed GPU throughput,
+determine whether a particular RTX 4060 installation can finish within the
+11-hour window.
