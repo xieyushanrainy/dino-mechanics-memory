@@ -18,7 +18,9 @@ set INTERACTION_RUNS = "$RUNS/interaction"
 set MEMORY_RUNS = "$RUNS/deformation"
 set BANK = "$RUNS/bank/training_bank.pt"
 
-if ($?CONDA_PREFIX && -x "$CONDA_PREFIX/bin/python") then
+if (-x .venv/bin/python) then
+  set PYTHON = .venv/bin/python
+else if ($?CONDA_PREFIX && -x "$CONDA_PREFIX/bin/python") then
   set PYTHON = "$CONDA_PREFIX/bin/python"
 else
   set PYTHON = python

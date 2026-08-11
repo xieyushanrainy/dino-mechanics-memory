@@ -147,9 +147,9 @@ claiming that every impulse rollout contains every impact phase.
 
 ```csh
 cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
-conda activate dino-mechanics-memory
-python -m pip install -e .
-python -m pytest -q
+csh -f scripts/create_lab_venv.csh
+
+.venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.version.cuda)"
 
 mkdir -p runs/external_force_v1
 nohup csh -f scripts/train_external_force.csh \

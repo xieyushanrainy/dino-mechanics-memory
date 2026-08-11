@@ -1,4 +1,6 @@
 name: dino-mechanics-memory
+# Optional Conda specification. Lab machines without Conda should use the
+# project-local .venv workflow in README.md and requirements-lab.txt.
 channels:
   - pytorch
   - nvidia

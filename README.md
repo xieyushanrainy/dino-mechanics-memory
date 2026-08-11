@@ -36,7 +36,43 @@ are used.
 
 ## Environment setup
 
-On a CUDA lab machine:
+### Lab machine without Conda
+
+The primary lab setup is a Python 3.11 virtual environment stored inside the
+project as `.venv/`. From the project root:
+
+```csh
+cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
+csh -f scripts/create_lab_venv.csh
+```
+
+The setup script creates `.venv`, installs the CUDA 12.6 PyTorch wheels and all
+project/test dependencies, installs this package in editable mode, and runs the
+test suite. It requires a system Python 3.11 installation but does not require
+Conda. If `python3.11` is not on `PATH`, pass its absolute location:
+
+```csh
+csh -f scripts/create_lab_venv.csh /absolute/path/to/python3.11
+```
+
+The training launchers automatically use `.venv/bin/python`; activation is not
+required. For an interactive shell, activation is optional:
+
+```csh
+source .venv/bin/activate.csh
+```
+
+Check CUDA before starting a full run:
+
+```csh
+.venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.version.cuda)"
+```
+
+Expected output includes `True` and CUDA `12.6`.
+
+### Optional Conda setup
+
+Where Conda is available:
 
 ```csh
 cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
@@ -46,7 +82,7 @@ python -m pip install -e .
 python -m pytest -q
 ```
 
-If the environment already exists:
+If the Conda environment already exists:
 
 ```csh
 conda activate dino-mechanics-memory
