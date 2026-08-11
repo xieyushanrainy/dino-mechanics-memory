@@ -6,6 +6,7 @@ import pytest
 
 from dino_mechanics_memory.data import dataset, load_manifest
 from dino_mechanics_memory.trajectory_dataset import MODEL_INPUT_KEYS
+from dino_mechanics_memory.trajectory_dataset import UIDBalancedSampler
 
 
 def write_fixture(tmp_path):
@@ -76,3 +77,24 @@ def test_realistic_manifest_hash_and_sealed_test(tmp_path):
     path.write_text(json.dumps(payload))
     with pytest.raises(ValueError):
         load_manifest(path)
+
+
+def test_uid_proportional_sampler_visits_every_uid_once_per_full_cycle():
+    class FakeDataset:
+        uids = ["soft0", "soft1", "rigid0"]
+        by_uid = {"soft0": [0, 1], "soft1": [2, 3], "rigid0": [4, 5]}
+        rows = [
+            {"family": "soft_body"}, {"family": "soft_body"},
+            {"family": "soft_body"}, {"family": "soft_body"},
+            {"family": "rigid"}, {"family": "rigid"},
+        ]
+
+    sampler = UIDBalancedSampler(
+        FakeDataset(), draws_per_epoch=3, seed=42, family_balanced=False,
+    )
+    indices = list(iter(sampler))
+    selected = {
+        uid for uid, episodes in FakeDataset.by_uid.items()
+        if any(index in episodes for index in indices)
+    }
+    assert selected == set(FakeDataset.uids)

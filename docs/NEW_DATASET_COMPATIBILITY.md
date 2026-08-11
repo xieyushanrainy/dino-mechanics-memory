@@ -133,14 +133,25 @@ The adapter supplies the unchanged V5 inputs and builds the reference graph
 from rollout frame 0. Force metadata and family/material labels are not model
 inputs.
 
-Stage 1 trains on rigid and soft-inclusive episodes. Stages 2 and 3 use only
-soft-inclusive queries so zero-deformation rigid targets do not dilute the
-deformation objective. The training-only bank nevertheless contains all 120
-training UIDs: 80 soft-inclusive and 40 rigid-only.
+All three stages train on rigid and soft-inclusive query episodes. Each external
+epoch uses one randomly selected rollout from every training UID, preserving the
+selected 80:40 (2:1) soft-inclusive-to-rigid ratio exactly. The training-only
+bank also contains all 120 UIDs.
+
+Stage 3 uses a single family-agnostic stabilized deformation objective. It adds
+an energy floor of `(0.01 * object_radius)^2` to target deformation energy.
+This retains event normalization for deformable targets while preventing the
+near-zero energy of rigid targets from producing unbounded gradients. Family
+labels are not passed into the model or used to branch the loss.
 
 Unlike the retained legacy winning run, the external-force launcher uses the
 learned rotation predicted by the matching-seed Stage-1 checkpoint throughout
 Stages 2 and 3. It does not enable the identity-rotation fallback.
+
+External Stage 1 is capped at 120 epochs and starts AdamW at `2e-4`. Validation
+plateaus reduce the learning rate by a factor of `0.5` after 5 non-improving
+epochs, down to `1e-6`. Checkpoint early stopping remains at 20 non-improving
+epochs. Stages 2 and 3 retain their fixed learning rate.
 
 The bank still stores three floor-impact phases. When a phase is absent it is
 represented as an empty mechanical entry. Retrieval DINO remains object-level

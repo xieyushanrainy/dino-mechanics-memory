@@ -65,7 +65,8 @@ foreach seed (42 123 456)
     --dataset "$DATASET" --manifest "$MANIFEST" \
     --output "$GLOBAL_RUNS/seed${seed}" --seed "$seed" \
     --config "$DEFAULT_CONFIG" --device cuda \
-    --epochs 120 --draws 120 --lr 0.0002 --patience 20 --accumulation 4
+    --epochs 120 --draws 120 --lr 0.0002 --patience 20 --accumulation 4 \
+    --lr-plateau-patience 5 --lr-plateau-factor 0.5 --min-lr 0.000001
   if ($status != 0) exit 1
 end
 
@@ -76,7 +77,7 @@ foreach seed (42 123 456)
     --output "$INTERACTION_RUNS/seed${seed}" --seed "$seed" \
     --config "$DEFAULT_CONFIG" --device cuda \
     --global-checkpoint "$GLOBAL_RUNS/seed${seed}/best.pt" \
-    --epochs 120 --draws 80 --lr 0.0002 --patience 20 --accumulation 4
+    --epochs 120 --draws 120 --lr 0.0002 --patience 20 --accumulation 4
   if ($status != 0) exit 1
 end
 
@@ -97,7 +98,7 @@ foreach seed (42 123 456)
     --global-checkpoint "$GLOBAL_RUNS/seed${seed}/best.pt" \
     --interaction-checkpoint "$INTERACTION_RUNS/seed${seed}/best.pt" \
     --bank "$BANK" \
-    --epochs 120 --draws 80 --lr 0.0002 --patience 20 --accumulation 4
+    --epochs 120 --draws 120 --lr 0.0002 --patience 20 --accumulation 4
   if ($status != 0) exit 1
 end
 

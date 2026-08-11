@@ -175,10 +175,14 @@ class V41TrajectoryDataset(Dataset):
 
 
 class UIDBalancedSampler(Sampler[int]):
-    """One draw per UID per cycle, then a uniform episode draw within UID."""
+    """Draw UIDs either family-balanced or proportional to UID counts."""
 
-    def __init__(self, dataset: V41TrajectoryDataset, draws_per_epoch: int, seed: int):
+    def __init__(
+        self, dataset: V41TrajectoryDataset, draws_per_epoch: int, seed: int,
+        family_balanced: bool = True,
+    ):
         self.dataset, self.draws, self.seed, self.epoch = dataset, draws_per_epoch, seed, 0
+        self.family_balanced = bool(family_balanced)
         self.by_family = defaultdict(list)
         for uid in dataset.uids:
             family = dataset.rows[dataset.by_uid[uid][0]]["family"]
@@ -191,9 +195,19 @@ class UIDBalancedSampler(Sampler[int]):
         generator = torch.Generator().manual_seed(self.seed + self.epoch)
         self.epoch += 1
         families = sorted(self.by_family)
+        proportional_order = []
+        if not self.family_balanced:
+            while len(proportional_order) < self.draws:
+                order = torch.randperm(
+                    len(self.dataset.uids), generator=generator,
+                ).tolist()
+                proportional_order.extend(self.dataset.uids[index] for index in order)
         for draw in range(self.draws):
-            family = families[draw % len(families)]
-            uids = self.by_family[family]
-            uid = uids[int(torch.randint(len(uids), (), generator=generator))]
+            if self.family_balanced:
+                family = families[draw % len(families)]
+                uids = self.by_family[family]
+                uid = uids[int(torch.randint(len(uids), (), generator=generator))]
+            else:
+                uid = proportional_order[draw]
             episodes = self.dataset.by_uid[uid]
             yield episodes[int(torch.randint(len(episodes), (), generator=generator))]

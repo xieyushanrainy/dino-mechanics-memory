@@ -34,6 +34,39 @@ def event_normalized_deformation_mse(
     return (error / scale).mean()
 
 
+def event_stabilized_deformation_mse(
+    predicted: Tensor,
+    target: Tensor,
+    target_mask: Tensor,
+    valid_rotation: Tensor,
+    stage_labels: Tensor,
+    radius: Tensor,
+    radius_floor_fraction: float = 0.01,
+) -> Tensor:
+    """One deformation objective for rigid and deformable query objects.
+
+    Soft targets retain event-energy normalization. The radius-relative term
+    prevents near-zero rigid target energy from creating unbounded gradients.
+    """
+    if radius_floor_fraction <= 0:
+        raise ValueError("radius floor fraction must be positive")
+    if stage_labels.shape[1] == predicted.shape[1] + 1:
+        stage_labels = stage_labels[:, 1:]
+    if stage_labels.shape != predicted.shape[:2]:
+        raise ValueError("stage labels must align with predicted frames")
+    selected = torch.zeros_like(stage_labels, dtype=torch.bool)
+    for phase in EVENT_PHASES:
+        selected |= stage_labels.eq(phase)
+    valid = target_mask & valid_rotation[:, :, None] & selected[:, :, None]
+    count = valid.sum((1, 2)).clamp_min(1)
+    target_energy = (target.square().sum(-1) * valid).sum((1, 2)) / count
+    scale = (
+        target_energy + (radius_floor_fraction * radius).square()
+    ).detach()
+    error = ((predicted - target).square().sum(-1) * valid).sum((1, 2)) / count
+    return (error / scale).mean()
+
+
 @dataclass
 class InteractionLoss:
     total: Tensor

@@ -6,7 +6,9 @@ import torch
 from torch import nn
 
 from dino_mechanics_memory.config import V5Config
-from dino_mechanics_memory.losses import event_normalized_deformation_mse
+from dino_mechanics_memory.losses import (
+    event_normalized_deformation_mse, event_stabilized_deformation_mse,
+)
 from dino_mechanics_memory.provenance import validate_inference_keys, validate_split_manifest
 from dino_mechanics_memory.trajectory_dataset import MODEL_INPUT_KEYS
 from dino_mechanics_memory.staging import (
@@ -78,6 +80,18 @@ def test_zero_prediction_is_one_under_event_normalization():
         torch.ones(2),
     )
     assert torch.allclose(value, torch.tensor(1.0), atol=1e-6)
+
+
+def test_stabilized_loss_bounds_rigid_zero_energy_gradient_scale():
+    target = torch.zeros(1, 1, 4, 3)
+    predicted = torch.zeros_like(target)
+    predicted[..., 0] = 0.001
+    mask = torch.ones(1, 1, 4, dtype=torch.bool)
+    value = event_stabilized_deformation_mse(
+        predicted, target, mask, torch.ones(1, 1, dtype=torch.bool),
+        torch.tensor([[2]]), torch.ones(1), radius_floor_fraction=0.01,
+    )
+    assert torch.allclose(value, torch.tensor(0.01), atol=1e-6)
 
 
 def test_promotion_thresholds_and_rotation_fallback_are_global():

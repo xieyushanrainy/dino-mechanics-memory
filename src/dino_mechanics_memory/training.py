@@ -16,7 +16,10 @@ from .trajectory_dataset import UIDBalancedSampler
 
 from .config import V5Config
 from .data import dataset, interaction_labels, model_inputs, targets_and_stages
-from .losses import event_normalized_deformation_mse, interaction_auxiliary_loss
+from .losses import (
+    event_normalized_deformation_mse, event_stabilized_deformation_mse,
+    interaction_auxiliary_loss,
+)
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
 from .staging import assert_unchanged, freeze, snapshot
@@ -47,12 +50,18 @@ class TrainOptions:
     patience: int = 20
     accumulation: int = 4
     max_batches: int | None = None
+    lr_plateau_patience: int | None = None
+    lr_plateau_factor: float = 0.5
+    min_learning_rate: float = 1e-6
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
     train = dataset(root, manifest, "train", families=families, seed=seed)
     validation = dataset(root, manifest, "validation", families=families, seed=seed)
-    sampler = UIDBalancedSampler(train, options.draws_per_epoch, seed)
+    sampler = UIDBalancedSampler(
+        train, options.draws_per_epoch, seed,
+        family_balanced=manifest.get("name") != "dmm_external_force_v1",
+    )
     return (
         DataLoader(train, batch_size=1, sampler=sampler, num_workers=0),
         DataLoader(validation, batch_size=1, shuffle=False, num_workers=0),
@@ -98,6 +107,17 @@ def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, m
 def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device, step, output: Path, seed: int, config: V5Config, options: TrainOptions, protected=(), metadata=None):
     output.mkdir(parents=True, exist_ok=True)
     optimizer = _optimizer(module, options)
+    scheduler = None
+    if options.lr_plateau_patience is not None:
+        if options.lr_plateau_patience < 1:
+            raise ValueError("LR plateau patience must be positive")
+        if not 0 < options.lr_plateau_factor < 1:
+            raise ValueError("LR plateau factor must lie in (0, 1)")
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode="min", factor=options.lr_plateau_factor,
+            patience=options.lr_plateau_patience,
+            min_lr=options.min_learning_rate,
+        )
     protected_hashes = snapshot(protected)
     best = float("inf")
     bad_epochs = 0
@@ -106,7 +126,11 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         train_score = _run_batches(module, train_loader, device, step, optimizer, options.accumulation, options.max_batches)
         validation_score = _run_batches(module, validation_loader, device, step, None, options.accumulation, options.max_batches)
         assert_unchanged(protected, protected_hashes)
-        history.append({"epoch": epoch, "train": train_score, "validation": validation_score})
+        learning_rate = optimizer.param_groups[0]["lr"]
+        history.append({
+            "epoch": epoch, "train": train_score,
+            "validation": validation_score, "learning_rate": learning_rate,
+        })
         if validation_score < best:
             best = validation_score
             bad_epochs = 0
@@ -124,6 +148,8 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             }, output / "best.pt")
         else:
             bad_epochs += 1
+        if scheduler is not None:
+            scheduler.step(validation_score)
         if bad_epochs >= options.patience:
             break
     (output / "history.json").write_text(json.dumps(history, indent=2) + "\n")
@@ -199,7 +225,12 @@ def train_shared_global(root, manifest, output, seed, config=V5Config(), options
 def train_shared_interaction(root, manifest, output, seed, global_checkpoint, use_identity_rotation=False, config=V5Config(), options=TrainOptions(), device="cpu"):
     seed_all(seed)
     device = torch.device(device)
-    train_loader, validation_loader = loaders(root, manifest, seed, ("soft_body",), options)
+    families = (
+        ("rigid", "soft_body")
+        if manifest.get("name") == "dmm_external_force_v1"
+        else ("soft_body",)
+    )
+    train_loader, validation_loader = loaders(root, manifest, seed, families, options)
     physical, interaction = build_shared_modules(config, device)
     load_v5_stage(physical, global_checkpoint, "shared_global", device)
     freeze(physical)
@@ -240,8 +271,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
         raise ValueError("memory-first training requires memory.enabled=true")
     seed_all(seed)
     device = torch.device(device)
+    external_force = manifest.get("name") == "dmm_external_force_v1"
+    families = ("rigid", "soft_body") if external_force else ("soft_body",)
     train_loader, validation_loader = loaders(
-        root, manifest, seed, ("soft_body",), options,
+        root, manifest, seed, families, options,
     )
     physical, interaction = build_shared_modules(config, device)
     load_v5_stage(physical, global_checkpoint, "shared_global", device)
@@ -295,7 +328,11 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
             query, interaction_output.event_time, batch["input_mask"],
             radius, bank, selected,
         )
-        primary = event_normalized_deformation_mse(
+        loss_function = (
+            event_stabilized_deformation_mse
+            if external_force else event_normalized_deformation_mse
+        )
+        primary = loss_function(
             predicted, targets.displacement, batch["target_mask"],
             targets.valid_rotation, stages.labels[:, 1:], targets.radius,
         )
@@ -324,6 +361,14 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
             "interaction_policy": "joint_memory_finetune",
             "contact_auxiliary_weight": 0.01,
             "event_time_auxiliary_weight": 0.05,
+            "deformation_loss": (
+                "event_stabilized_radius_floor_0.01"
+                if external_force else "event_normalized"
+            ),
+            "query_sampling": (
+                "uid_proportional_2_soft_to_1_rigid"
+                if external_force else "legacy_family_balanced"
+            ),
             "qualification_gate_override": "memory_first_research_branch",
             "test_data_used": False,
         },

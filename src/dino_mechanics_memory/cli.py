@@ -25,6 +25,9 @@ def _options(args) -> TrainOptions:
         epochs=args.epochs, draws_per_epoch=args.draws,
         learning_rate=args.lr, patience=args.patience,
         accumulation=args.accumulation, max_batches=args.max_batches,
+        lr_plateau_patience=args.lr_plateau_patience,
+        lr_plateau_factor=args.lr_plateau_factor,
+        min_learning_rate=args.min_lr,
     )
 
 
@@ -56,6 +59,9 @@ def main(argv=None):
     train.add_argument("--patience", type=int, default=20)
     train.add_argument("--accumulation", type=int, default=4)
     train.add_argument("--max-batches", type=int)
+    train.add_argument("--lr-plateau-patience", type=int)
+    train.add_argument("--lr-plateau-factor", type=float, default=0.5)
+    train.add_argument("--min-lr", type=float, default=1e-6)
     train.add_argument("--global-checkpoint")
     train.add_argument("--interaction-checkpoint")
     train.add_argument("--bank")
