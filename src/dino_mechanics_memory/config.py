@@ -43,8 +43,8 @@ class MemoryConfig:
             raise ValueError("V5 memory is fixed to top-3 and 32 tokens/source")
         if self.phases != (2, 3, 4):
             raise ValueError("memory may contain only onset/compression/peak phases")
-        if self.permitted_uids != 20:
-            raise ValueError("memory scope is fixed to 20 training soft UIDs")
+        if self.permitted_uids < 4:
+            raise ValueError("memory requires at least four permitted UIDs")
 
 
 @dataclass(frozen=True)
@@ -60,8 +60,11 @@ class TrainingConfig:
             raise ValueError(f"V5 promotion seeds are fixed to {SEEDS}")
         if self.allow_v4_weights:
             raise ValueError("V5 forbids V4 neural-weight initialization")
-        if self.split_content_sha256 != SPLIT_CONTENT_SHA256:
-            raise ValueError("unexpected canonical split-manifest content hash")
+        if len(self.split_content_sha256) != 64 or any(
+            character not in "0123456789abcdef"
+            for character in self.split_content_sha256
+        ):
+            raise ValueError("split content hash must be a lowercase SHA-256")
         if not self.final_target < self.base_qualification:
             raise ValueError("final target must be stricter than base qualification")
 

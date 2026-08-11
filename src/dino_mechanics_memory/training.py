@@ -249,7 +249,14 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
         interaction, interaction_checkpoint, "shared_interaction", device,
     )
     freeze(physical)
-    bank = V5MemoryBank.load(bank_path, train_loader.dataset.uids)
+    bank_source = dataset(
+        root, manifest, "train", families=("rigid", "soft_body"), seed=seed,
+    )
+    bank = V5MemoryBank.load(bank_path, bank_source.uids)
+    if len(bank.permitted_uids) != config.memory.permitted_uids:
+        raise ValueError(
+            "memory bank UID count does not match config.memory.permitted_uids"
+        )
     memory = V5MemoryFirstModule(
         query_dim=config.model.interaction_dim + 3,
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,

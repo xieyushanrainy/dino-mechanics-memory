@@ -1,0 +1,3511 @@
+{
+  "schema_version": 1,
+  "name": "dmm_external_force_v1",
+  "selection_seed": "dmm-external-force-v1",
+  "purpose": "mixed rigid-soft impulse-and-floor adaptation without family inference inputs",
+  "source_contract": {
+    "included": "new_datasets/realistic_1k",
+    "deferred": "new_datasets/kubric_data",
+    "raw_payloads_copied": false,
+    "legacy_trajectories_opened": false
+  },
+  "selection_policy": {
+    "included_physical_types": [
+      "rigid",
+      "soft_solid"
+    ],
+    "excluded_physical_types": [
+      "cloth",
+      "granular",
+      "liquid"
+    ],
+    "require_solver_contract_verified": true,
+    "require_zero_vlm_repairs": true,
+    "minimum_dino_valid_points": 512,
+    "exclude_all_legacy_split_uids": true,
+    "soft_to_rigid_uid_ratio": "2:1",
+    "all_eight_impulse_rollouts_per_uid": true,
+    "family_metadata_is_sampling_and_audit_only": true
+  },
+  "memory_bank_candidate_policy": {
+    "source_split": "train",
+    "soft_inclusive_uids": 80,
+    "rigid_only_uids": 40,
+    "note": "candidate scope only; current phase derivation and fixed-20 bank builder are not used"
+  },
+  "counts": {
+    "eligible_before_ratio_selection": {
+      "soft_inclusive": 98,
+      "rigid_only": 342
+    },
+    "selected_uids": {
+      "train": 120,
+      "validation": 15,
+      "test": 12
+    },
+    "selected_trajectories": {
+      "train": 960,
+      "validation": 120,
+      "test": 96
+    },
+    "excluded_reason_occurrences": {
+      "dino_valid_below_25_percent": 8,
+      "legacy_test_uid": 3,
+      "legacy_train_uid": 11,
+      "legacy_validation_uid": 4,
+      "unsupported_material_family": 54,
+      "vlm_repair_used": 25
+    },
+    "kubric_scenes_deferred": 1000
+  },
+  "kubric_compatibility": {
+    "scene_count": 1000,
+    "frame_count": 24,
+    "point_count_per_scene": 2048,
+    "scope": "multi-object rigid scenes",
+    "reason_deferred": [
+      "24 frames do not match the fixed 61-frame/59-target horizon",
+      "scene-level points must be separated into single-object samples",
+      "no explicit impulse intervention matching realistic_1k",
+      "requires a reviewed adapter and split policy before training use"
+    ]
+  },
+  "splits": {
+    "train": [
+      {
+        "uid": "007d333aee494fcaba4a3f42a608c805",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/007d333aee494fcaba4a3f42a608c805/sample.npz",
+        "metadata": "objects/007d333aee494fcaba4a3f42a608c805/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1272,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "00f6f2c0d6ed44ae933fafac90ca16a6",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "metal",
+          "rubber"
+        ],
+        "sample": "objects/00f6f2c0d6ed44ae933fafac90ca16a6/sample.npz",
+        "metadata": "objects/00f6f2c0d6ed44ae933fafac90ca16a6/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1001,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "02a56e9f9f5744dc852b9b835d24e480",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/02a56e9f9f5744dc852b9b835d24e480/sample.npz",
+        "metadata": "objects/02a56e9f9f5744dc852b9b835d24e480/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1173,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "07cdf9f5f55c4b7a9be1e0057f7736f0",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/07cdf9f5f55c4b7a9be1e0057f7736f0/sample.npz",
+        "metadata": "objects/07cdf9f5f55c4b7a9be1e0057f7736f0/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1179,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "0825f868a57a455c895e4f9b4613ca59",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/0825f868a57a455c895e4f9b4613ca59/sample.npz",
+        "metadata": "objects/0825f868a57a455c895e4f9b4613ca59/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1147,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "09431a8df4344a84aa83a4095bef10fc",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/09431a8df4344a84aa83a4095bef10fc/sample.npz",
+        "metadata": "objects/09431a8df4344a84aa83a4095bef10fc/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 763,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "0b4cd62e8620486f9b62c32d87d3ed0e",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/0b4cd62e8620486f9b62c32d87d3ed0e/sample.npz",
+        "metadata": "objects/0b4cd62e8620486f9b62c32d87d3ed0e/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 972,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "0ec37184c6f1484dade6e7a3f89ee705",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/0ec37184c6f1484dade6e7a3f89ee705/sample.npz",
+        "metadata": "objects/0ec37184c6f1484dade6e7a3f89ee705/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1971,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "127471a23e0f4790914b13b9052c4912",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/127471a23e0f4790914b13b9052c4912/sample.npz",
+        "metadata": "objects/127471a23e0f4790914b13b9052c4912/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1194,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "147cd49228e24746a6a2b3c45440d989",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "glass",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/147cd49228e24746a6a2b3c45440d989/sample.npz",
+        "metadata": "objects/147cd49228e24746a6a2b3c45440d989/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1063,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "151d8ee40b244a9b9666822ddeb08557",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/151d8ee40b244a9b9666822ddeb08557/sample.npz",
+        "metadata": "objects/151d8ee40b244a9b9666822ddeb08557/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 928,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "15aa0ba566cf4af5abd5b0971ba5df18",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "plant"
+        ],
+        "sample": "objects/15aa0ba566cf4af5abd5b0971ba5df18/sample.npz",
+        "metadata": "objects/15aa0ba566cf4af5abd5b0971ba5df18/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1114,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "1605b6c38826433fb3fe564e1d043199",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/1605b6c38826433fb3fe564e1d043199/sample.npz",
+        "metadata": "objects/1605b6c38826433fb3fe564e1d043199/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1304,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "1a179564335a406ba83b81843d4ba229",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "glass",
+          "metal",
+          "organic_food",
+          "stone_concrete"
+        ],
+        "sample": "objects/1a179564335a406ba83b81843d4ba229/sample.npz",
+        "metadata": "objects/1a179564335a406ba83b81843d4ba229/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1218,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "1c1d6311981542289de7a6cc49bcab57",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "stone_concrete"
+        ],
+        "sample": "objects/1c1d6311981542289de7a6cc49bcab57/sample.npz",
+        "metadata": "objects/1c1d6311981542289de7a6cc49bcab57/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1861,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "1ca6cd1d4ef64581be6df10cc22ea47f",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "organic_food"
+        ],
+        "sample": "objects/1ca6cd1d4ef64581be6df10cc22ea47f/sample.npz",
+        "metadata": "objects/1ca6cd1d4ef64581be6df10cc22ea47f/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1786,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2040185592db48b29b50d2d6e465bd7c",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plant",
+          "plastic",
+          "stone_concrete"
+        ],
+        "sample": "objects/2040185592db48b29b50d2d6e465bd7c/sample.npz",
+        "metadata": "objects/2040185592db48b29b50d2d6e465bd7c/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1572,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "211fc597b2e94ed7aa5e32070c92f4d2",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "stone_concrete"
+        ],
+        "sample": "objects/211fc597b2e94ed7aa5e32070c92f4d2/sample.npz",
+        "metadata": "objects/211fc597b2e94ed7aa5e32070c92f4d2/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1107,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "22e55de3be0c46caad827774109572f5",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/22e55de3be0c46caad827774109572f5/sample.npz",
+        "metadata": "objects/22e55de3be0c46caad827774109572f5/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 971,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "25a1d798e17e44dfa9a1e96ec9dbadbf",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/25a1d798e17e44dfa9a1e96ec9dbadbf/sample.npz",
+        "metadata": "objects/25a1d798e17e44dfa9a1e96ec9dbadbf/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1388,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "26e809cce40e4359a3199649f12ef295",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "glass",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/26e809cce40e4359a3199649f12ef295/sample.npz",
+        "metadata": "objects/26e809cce40e4359a3199649f12ef295/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 697,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "286f48a9123c4f05be81147c85f8d0d7",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plastic"
+        ],
+        "sample": "objects/286f48a9123c4f05be81147c85f8d0d7/sample.npz",
+        "metadata": "objects/286f48a9123c4f05be81147c85f8d0d7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 956,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2b0872d545f943e5aa1fcd23568cc405",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/2b0872d545f943e5aa1fcd23568cc405/sample.npz",
+        "metadata": "objects/2b0872d545f943e5aa1fcd23568cc405/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1677,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2b4579e94cb54504a15a7b9c19475931",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "stone_concrete"
+        ],
+        "sample": "objects/2b4579e94cb54504a15a7b9c19475931/sample.npz",
+        "metadata": "objects/2b4579e94cb54504a15a7b9c19475931/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1043,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2d817ed11edb478790051fd3a579c619",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/2d817ed11edb478790051fd3a579c619/sample.npz",
+        "metadata": "objects/2d817ed11edb478790051fd3a579c619/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1026,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2e09eafe39cb42f2bef1057ec5456413",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/2e09eafe39cb42f2bef1057ec5456413/sample.npz",
+        "metadata": "objects/2e09eafe39cb42f2bef1057ec5456413/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1588,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2ea8c9c467a34855a14bf66a474a50ac",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "rubber"
+        ],
+        "sample": "objects/2ea8c9c467a34855a14bf66a474a50ac/sample.npz",
+        "metadata": "objects/2ea8c9c467a34855a14bf66a474a50ac/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1877,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2f05880b56de4b329df28af52aa728b9",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "rubber",
+          "wood"
+        ],
+        "sample": "objects/2f05880b56de4b329df28af52aa728b9/sample.npz",
+        "metadata": "objects/2f05880b56de4b329df28af52aa728b9/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 943,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2fb2a6378ca44bd2887438db6c2bd4b6",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "rubber",
+          "wood"
+        ],
+        "sample": "objects/2fb2a6378ca44bd2887438db6c2bd4b6/sample.npz",
+        "metadata": "objects/2fb2a6378ca44bd2887438db6c2bd4b6/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1268,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "332fbe9772fc4510b1a9dbba8962bbaf",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/332fbe9772fc4510b1a9dbba8962bbaf/sample.npz",
+        "metadata": "objects/332fbe9772fc4510b1a9dbba8962bbaf/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1026,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "37cde054a5614a099714b34adedad229",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/37cde054a5614a099714b34adedad229/sample.npz",
+        "metadata": "objects/37cde054a5614a099714b34adedad229/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1855,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "3ab23db82b9b42e7af8fc1818c01b885",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/3ab23db82b9b42e7af8fc1818c01b885/sample.npz",
+        "metadata": "objects/3ab23db82b9b42e7af8fc1818c01b885/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1860,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "3ae7a99a38b64154b510a43c8b07d281",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/3ae7a99a38b64154b510a43c8b07d281/sample.npz",
+        "metadata": "objects/3ae7a99a38b64154b510a43c8b07d281/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 667,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "3b247ff11b104e24acbb1c453f5bad46",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "organic_food"
+        ],
+        "sample": "objects/3b247ff11b104e24acbb1c453f5bad46/sample.npz",
+        "metadata": "objects/3b247ff11b104e24acbb1c453f5bad46/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1104,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "4534e0b8ff93409bb98443b2dca652a9",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/4534e0b8ff93409bb98443b2dca652a9/sample.npz",
+        "metadata": "objects/4534e0b8ff93409bb98443b2dca652a9/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1417,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "4701837ce2044314acffd3011f7cf233",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal",
+          "rubber",
+          "wood"
+        ],
+        "sample": "objects/4701837ce2044314acffd3011f7cf233/sample.npz",
+        "metadata": "objects/4701837ce2044314acffd3011f7cf233/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1194,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "4744ca093e17413390128d92b82c5282",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food"
+        ],
+        "sample": "objects/4744ca093e17413390128d92b82c5282/sample.npz",
+        "metadata": "objects/4744ca093e17413390128d92b82c5282/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1180,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "4d57df4962814c4f980e48ee4bdb17a8",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "stone_concrete"
+        ],
+        "sample": "objects/4d57df4962814c4f980e48ee4bdb17a8/sample.npz",
+        "metadata": "objects/4d57df4962814c4f980e48ee4bdb17a8/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1683,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "534f6eaf1a134f5db4ff809f7261cc8c",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "organic_food",
+          "rubber",
+          "stone_concrete"
+        ],
+        "sample": "objects/534f6eaf1a134f5db4ff809f7261cc8c/sample.npz",
+        "metadata": "objects/534f6eaf1a134f5db4ff809f7261cc8c/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1008,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "5374b8d044b34bf6b9bdc2f3d70e8820",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/5374b8d044b34bf6b9bdc2f3d70e8820/sample.npz",
+        "metadata": "objects/5374b8d044b34bf6b9bdc2f3d70e8820/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1789,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "593fed51ce7247919d9c6ea265c18f56",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/593fed51ce7247919d9c6ea265c18f56/sample.npz",
+        "metadata": "objects/593fed51ce7247919d9c6ea265c18f56/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 795,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "5e4b7a1b18c04ac68fcd76036feebfc8",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "rubber"
+        ],
+        "sample": "objects/5e4b7a1b18c04ac68fcd76036feebfc8/sample.npz",
+        "metadata": "objects/5e4b7a1b18c04ac68fcd76036feebfc8/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1039,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "5ef4210b29434347b9d7e776eb36ff37",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "metal",
+          "organic_food",
+          "plant"
+        ],
+        "sample": "objects/5ef4210b29434347b9d7e776eb36ff37/sample.npz",
+        "metadata": "objects/5ef4210b29434347b9d7e776eb36ff37/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1911,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "619f2e1f83c748a69fcb67c24de65a85",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/619f2e1f83c748a69fcb67c24de65a85/sample.npz",
+        "metadata": "objects/619f2e1f83c748a69fcb67c24de65a85/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1686,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "6b00b5930b0f4516964d527ef0731386",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "glass",
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/6b00b5930b0f4516964d527ef0731386/sample.npz",
+        "metadata": "objects/6b00b5930b0f4516964d527ef0731386/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 948,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "7280c9e8f06d4691b2ff44f24310a6bd",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "rubber"
+        ],
+        "sample": "objects/7280c9e8f06d4691b2ff44f24310a6bd/sample.npz",
+        "metadata": "objects/7280c9e8f06d4691b2ff44f24310a6bd/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1135,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "74520e87c3ed46898668c83356dd9cfa",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/74520e87c3ed46898668c83356dd9cfa/sample.npz",
+        "metadata": "objects/74520e87c3ed46898668c83356dd9cfa/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1463,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "74a05141476d4f6f8ebf83d9636923c5",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/74a05141476d4f6f8ebf83d9636923c5/sample.npz",
+        "metadata": "objects/74a05141476d4f6f8ebf83d9636923c5/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1000,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "75e9045ac1af4cdbb69318108c81edfd",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/75e9045ac1af4cdbb69318108c81edfd/sample.npz",
+        "metadata": "objects/75e9045ac1af4cdbb69318108c81edfd/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1895,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "799f8c4511f84fab8c3f12887f7e6b36",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/799f8c4511f84fab8c3f12887f7e6b36/sample.npz",
+        "metadata": "objects/799f8c4511f84fab8c3f12887f7e6b36/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 851,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "7aa58e978b9f4357b8e73d8e0440c896",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/7aa58e978b9f4357b8e73d8e0440c896/sample.npz",
+        "metadata": "objects/7aa58e978b9f4357b8e73d8e0440c896/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1656,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "7c0e4c8d2de8402582ba3999fb317530",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/7c0e4c8d2de8402582ba3999fb317530/sample.npz",
+        "metadata": "objects/7c0e4c8d2de8402582ba3999fb317530/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1631,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "7d3a7c581ff1448aa0a443ff1de57531",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/7d3a7c581ff1448aa0a443ff1de57531/sample.npz",
+        "metadata": "objects/7d3a7c581ff1448aa0a443ff1de57531/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1884,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "843d881185684b5caf6d7d79de612438",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plant",
+          "plastic",
+          "stone_concrete"
+        ],
+        "sample": "objects/843d881185684b5caf6d7d79de612438/sample.npz",
+        "metadata": "objects/843d881185684b5caf6d7d79de612438/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1742,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "8496b2dfe07d4888a974229da3554725",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "wood"
+        ],
+        "sample": "objects/8496b2dfe07d4888a974229da3554725/sample.npz",
+        "metadata": "objects/8496b2dfe07d4888a974229da3554725/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1718,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "87693a81c4f9430486be2c24813e98d0",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/87693a81c4f9430486be2c24813e98d0/sample.npz",
+        "metadata": "objects/87693a81c4f9430486be2c24813e98d0/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1410,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "878c1f882808477ab81c2fe86d5a3936",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/878c1f882808477ab81c2fe86d5a3936/sample.npz",
+        "metadata": "objects/878c1f882808477ab81c2fe86d5a3936/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1438,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "89783e744f7249ffa9eedcee69c760ee",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plastic"
+        ],
+        "sample": "objects/89783e744f7249ffa9eedcee69c760ee/sample.npz",
+        "metadata": "objects/89783e744f7249ffa9eedcee69c760ee/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1477,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "8bba2917f2634e91ab04b92ff20baa4b",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/8bba2917f2634e91ab04b92ff20baa4b/sample.npz",
+        "metadata": "objects/8bba2917f2634e91ab04b92ff20baa4b/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1210,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "8bde490c80444157b4545471d067423c",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "wood"
+        ],
+        "sample": "objects/8bde490c80444157b4545471d067423c/sample.npz",
+        "metadata": "objects/8bde490c80444157b4545471d067423c/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1606,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "9193a01e091a4bae9cc65bb3815519e7",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/9193a01e091a4bae9cc65bb3815519e7/sample.npz",
+        "metadata": "objects/9193a01e091a4bae9cc65bb3815519e7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 633,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "934881de51c342c19cc83894443d2482",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/934881de51c342c19cc83894443d2482/sample.npz",
+        "metadata": "objects/934881de51c342c19cc83894443d2482/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1534,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "976f1470c5204a119afdcd9e40f286d9",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal"
+        ],
+        "sample": "objects/976f1470c5204a119afdcd9e40f286d9/sample.npz",
+        "metadata": "objects/976f1470c5204a119afdcd9e40f286d9/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1587,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "9cfc981e3335404993adc4b457854c89",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/9cfc981e3335404993adc4b457854c89/sample.npz",
+        "metadata": "objects/9cfc981e3335404993adc4b457854c89/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1251,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "9ea4800e3e3d4d869d5685fb2aea0815",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/9ea4800e3e3d4d869d5685fb2aea0815/sample.npz",
+        "metadata": "objects/9ea4800e3e3d4d869d5685fb2aea0815/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 725,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "9ef65984d2404dfa9138abb982ab0971",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/9ef65984d2404dfa9138abb982ab0971/sample.npz",
+        "metadata": "objects/9ef65984d2404dfa9138abb982ab0971/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1573,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "a2ce58a7c4a64a42bfb13af2350d18db",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/a2ce58a7c4a64a42bfb13af2350d18db/sample.npz",
+        "metadata": "objects/a2ce58a7c4a64a42bfb13af2350d18db/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1511,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "a718ce272195440f8a1118b0ea90c37a",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "snow_ice"
+        ],
+        "sample": "objects/a718ce272195440f8a1118b0ea90c37a/sample.npz",
+        "metadata": "objects/a718ce272195440f8a1118b0ea90c37a/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 2008,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "aa2e82ca23cc415897fe66c9a3f5a3ba",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/aa2e82ca23cc415897fe66c9a3f5a3ba/sample.npz",
+        "metadata": "objects/aa2e82ca23cc415897fe66c9a3f5a3ba/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 778,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ab981d28f7124a489cd1b1992b2e467b",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal"
+        ],
+        "sample": "objects/ab981d28f7124a489cd1b1992b2e467b/sample.npz",
+        "metadata": "objects/ab981d28f7124a489cd1b1992b2e467b/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1483,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "b00cbb09d26449d3ae89f0ec3f534bfe",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal",
+          "plastic",
+          "stone_concrete"
+        ],
+        "sample": "objects/b00cbb09d26449d3ae89f0ec3f534bfe/sample.npz",
+        "metadata": "objects/b00cbb09d26449d3ae89f0ec3f534bfe/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 798,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "b158f01dd4a9416fb689ca4401856e7a",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "metal"
+        ],
+        "sample": "objects/b158f01dd4a9416fb689ca4401856e7a/sample.npz",
+        "metadata": "objects/b158f01dd4a9416fb689ca4401856e7a/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 633,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "b635f6d5a7a045cf9bae3cc71952cd23",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/b635f6d5a7a045cf9bae3cc71952cd23/sample.npz",
+        "metadata": "objects/b635f6d5a7a045cf9bae3cc71952cd23/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 785,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "bae7b4c444b341b282e101596fdf8ea6",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/bae7b4c444b341b282e101596fdf8ea6/sample.npz",
+        "metadata": "objects/bae7b4c444b341b282e101596fdf8ea6/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 648,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "bc33b210e32940c4b4e535dd3b734842",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic"
+        ],
+        "sample": "objects/bc33b210e32940c4b4e535dd3b734842/sample.npz",
+        "metadata": "objects/bc33b210e32940c4b4e535dd3b734842/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1199,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "bd161bb708a941f0b436c2e95eafc755",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/bd161bb708a941f0b436c2e95eafc755/sample.npz",
+        "metadata": "objects/bd161bb708a941f0b436c2e95eafc755/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1504,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "bdb9c9cfcf9c4a5eafec9f58b170bf98",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food"
+        ],
+        "sample": "objects/bdb9c9cfcf9c4a5eafec9f58b170bf98/sample.npz",
+        "metadata": "objects/bdb9c9cfcf9c4a5eafec9f58b170bf98/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1936,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "be98a36d8a904099ac8feda62d9295da",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/be98a36d8a904099ac8feda62d9295da/sample.npz",
+        "metadata": "objects/be98a36d8a904099ac8feda62d9295da/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1076,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c02333ab037941ff936e002750030717",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "plant",
+          "stone_concrete"
+        ],
+        "sample": "objects/c02333ab037941ff936e002750030717/sample.npz",
+        "metadata": "objects/c02333ab037941ff936e002750030717/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1113,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c44e95e75f4c45ffbe522c0533c75530",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "wood"
+        ],
+        "sample": "objects/c44e95e75f4c45ffbe522c0533c75530/sample.npz",
+        "metadata": "objects/c44e95e75f4c45ffbe522c0533c75530/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1229,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c606f322fc54498ca0053331f78c17b4",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/c606f322fc54498ca0053331f78c17b4/sample.npz",
+        "metadata": "objects/c606f322fc54498ca0053331f78c17b4/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1982,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c765fd12b7d841c9ae6f5ca245491e68",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "metal",
+          "rubber",
+          "wood"
+        ],
+        "sample": "objects/c765fd12b7d841c9ae6f5ca245491e68/sample.npz",
+        "metadata": "objects/c765fd12b7d841c9ae6f5ca245491e68/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1353,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c844e7417c284edc90ef9ebd52f9f9f9",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/c844e7417c284edc90ef9ebd52f9f9f9/sample.npz",
+        "metadata": "objects/c844e7417c284edc90ef9ebd52f9f9f9/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1170,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c85c7a1dbb724e9ea1d90abd6445fad4",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/c85c7a1dbb724e9ea1d90abd6445fad4/sample.npz",
+        "metadata": "objects/c85c7a1dbb724e9ea1d90abd6445fad4/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1339,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c9a4e268643744869f8885e1f29abe57",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/c9a4e268643744869f8885e1f29abe57/sample.npz",
+        "metadata": "objects/c9a4e268643744869f8885e1f29abe57/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1456,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c9c9d4d671b94345952d012cc2ea7a24",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/c9c9d4d671b94345952d012cc2ea7a24/sample.npz",
+        "metadata": "objects/c9c9d4d671b94345952d012cc2ea7a24/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1055,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ce2ffefeaf3a4e60b0e2c281ee2a46f3",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/ce2ffefeaf3a4e60b0e2c281ee2a46f3/sample.npz",
+        "metadata": "objects/ce2ffefeaf3a4e60b0e2c281ee2a46f3/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1116,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "cff6ea065e2e4029be5ba20f03937b63",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/cff6ea065e2e4029be5ba20f03937b63/sample.npz",
+        "metadata": "objects/cff6ea065e2e4029be5ba20f03937b63/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1153,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "d46fcca637884f00929c311419d91a63",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/d46fcca637884f00929c311419d91a63/sample.npz",
+        "metadata": "objects/d46fcca637884f00929c311419d91a63/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1222,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "d4a9412275aa4974b146ad8ce9dc5fc2",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/d4a9412275aa4974b146ad8ce9dc5fc2/sample.npz",
+        "metadata": "objects/d4a9412275aa4974b146ad8ce9dc5fc2/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1905,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "d9506d9a318e4c56ac3d8ab273bd2540",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/d9506d9a318e4c56ac3d8ab273bd2540/sample.npz",
+        "metadata": "objects/d9506d9a318e4c56ac3d8ab273bd2540/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1502,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "d95901bd4dbf466cae5261f513dd6b56",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/d95901bd4dbf466cae5261f513dd6b56/sample.npz",
+        "metadata": "objects/d95901bd4dbf466cae5261f513dd6b56/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 942,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "da7f40450dd94f0f8e429c3130fa81cd",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/da7f40450dd94f0f8e429c3130fa81cd/sample.npz",
+        "metadata": "objects/da7f40450dd94f0f8e429c3130fa81cd/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1982,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "dc3d8c07769e4226833cbd01a2936939",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/dc3d8c07769e4226833cbd01a2936939/sample.npz",
+        "metadata": "objects/dc3d8c07769e4226833cbd01a2936939/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 996,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "dc591fa01da2472d825eb20cdcc8e1b5",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "organic_food",
+          "stone_concrete"
+        ],
+        "sample": "objects/dc591fa01da2472d825eb20cdcc8e1b5/sample.npz",
+        "metadata": "objects/dc591fa01da2472d825eb20cdcc8e1b5/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1450,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "dfc2d31732174dbc82a84d3237783590",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/dfc2d31732174dbc82a84d3237783590/sample.npz",
+        "metadata": "objects/dfc2d31732174dbc82a84d3237783590/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1260,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e0aec450be8e45ab888613b3a44d26a6",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/e0aec450be8e45ab888613b3a44d26a6/sample.npz",
+        "metadata": "objects/e0aec450be8e45ab888613b3a44d26a6/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1632,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e281da5c2578439189f2f17106bf63fc",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/e281da5c2578439189f2f17106bf63fc/sample.npz",
+        "metadata": "objects/e281da5c2578439189f2f17106bf63fc/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1133,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e3307e04504f4e90a39c326212f5eeba",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/e3307e04504f4e90a39c326212f5eeba/sample.npz",
+        "metadata": "objects/e3307e04504f4e90a39c326212f5eeba/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1265,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e6a0f386c62a4b5a932dac9b26dbbf2a",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/e6a0f386c62a4b5a932dac9b26dbbf2a/sample.npz",
+        "metadata": "objects/e6a0f386c62a4b5a932dac9b26dbbf2a/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 919,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e988ba5725fe4111b82f945a068c7c81",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal"
+        ],
+        "sample": "objects/e988ba5725fe4111b82f945a068c7c81/sample.npz",
+        "metadata": "objects/e988ba5725fe4111b82f945a068c7c81/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1258,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e9d4c00da8d34759a8738121b851aa3d",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/e9d4c00da8d34759a8738121b851aa3d/sample.npz",
+        "metadata": "objects/e9d4c00da8d34759a8738121b851aa3d/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1572,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ec7db341ff2340dfa7ef2a58e6064f1a",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/ec7db341ff2340dfa7ef2a58e6064f1a/sample.npz",
+        "metadata": "objects/ec7db341ff2340dfa7ef2a58e6064f1a/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1558,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ec90bbb67585481a81c2de7d67b0af7d",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/ec90bbb67585481a81c2de7d67b0af7d/sample.npz",
+        "metadata": "objects/ec90bbb67585481a81c2de7d67b0af7d/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 2006,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ed453cd6b12f4dfa8d4f3dcf68c97cf1",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/ed453cd6b12f4dfa8d4f3dcf68c97cf1/sample.npz",
+        "metadata": "objects/ed453cd6b12f4dfa8d4f3dcf68c97cf1/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1682,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ee0c8935a3c44ce780581ed6e9421e25",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/ee0c8935a3c44ce780581ed6e9421e25/sample.npz",
+        "metadata": "objects/ee0c8935a3c44ce780581ed6e9421e25/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1462,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ef4766a9e31e4f4288b297197e0919a7",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/ef4766a9e31e4f4288b297197e0919a7/sample.npz",
+        "metadata": "objects/ef4766a9e31e4f4288b297197e0919a7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1233,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f04eab114a5a4fb694c5797f7db5dc12",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/f04eab114a5a4fb694c5797f7db5dc12/sample.npz",
+        "metadata": "objects/f04eab114a5a4fb694c5797f7db5dc12/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1450,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f0aad4f64925479da3f607b186314eef",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/f0aad4f64925479da3f607b186314eef/sample.npz",
+        "metadata": "objects/f0aad4f64925479da3f607b186314eef/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1083,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f25f82658d524bd2bd9a82c26bccf8e3",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/f25f82658d524bd2bd9a82c26bccf8e3/sample.npz",
+        "metadata": "objects/f25f82658d524bd2bd9a82c26bccf8e3/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1680,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f2db9dc21de24510b14619442c133ce7",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "wood"
+        ],
+        "sample": "objects/f2db9dc21de24510b14619442c133ce7/sample.npz",
+        "metadata": "objects/f2db9dc21de24510b14619442c133ce7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1861,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f5ad948275cd4d13ba3ce2040b72ed47",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/f5ad948275cd4d13ba3ce2040b72ed47/sample.npz",
+        "metadata": "objects/f5ad948275cd4d13ba3ce2040b72ed47/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1907,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f5e8e5a459a14e2fb46f7d79f6ca7edc",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "stone_concrete"
+        ],
+        "sample": "objects/f5e8e5a459a14e2fb46f7d79f6ca7edc/sample.npz",
+        "metadata": "objects/f5e8e5a459a14e2fb46f7d79f6ca7edc/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1273,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f6e9ec5953854dff94176c36b877c519",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "rubber",
+          "stone_concrete"
+        ],
+        "sample": "objects/f6e9ec5953854dff94176c36b877c519/sample.npz",
+        "metadata": "objects/f6e9ec5953854dff94176c36b877c519/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1081,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f70732dbd53c4c9daef0b9904d51dd5a",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/f70732dbd53c4c9daef0b9904d51dd5a/sample.npz",
+        "metadata": "objects/f70732dbd53c4c9daef0b9904d51dd5a/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 781,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "f7a10c054bf743b2a408a395944d69e7",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "plastic",
+          "wood"
+        ],
+        "sample": "objects/f7a10c054bf743b2a408a395944d69e7/sample.npz",
+        "metadata": "objects/f7a10c054bf743b2a408a395944d69e7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1372,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "fa37bef729e141a6a29bb022a3e0be41",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal",
+          "wood"
+        ],
+        "sample": "objects/fa37bef729e141a6a29bb022a3e0be41/sample.npz",
+        "metadata": "objects/fa37bef729e141a6a29bb022a3e0be41/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1254,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "fa8b4476c1b14c9d9aceef6979d21428",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/fa8b4476c1b14c9d9aceef6979d21428/sample.npz",
+        "metadata": "objects/fa8b4476c1b14c9d9aceef6979d21428/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1656,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "fcfb0a7fa8b1410488c801ff591fdddf",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plastic"
+        ],
+        "sample": "objects/fcfb0a7fa8b1410488c801ff591fdddf/sample.npz",
+        "metadata": "objects/fcfb0a7fa8b1410488c801ff591fdddf/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1707,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ff1e0cd35f2c4f43b23047e276f902e3",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/ff1e0cd35f2c4f43b23047e276f902e3/sample.npz",
+        "metadata": "objects/ff1e0cd35f2c4f43b23047e276f902e3/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 2004,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      }
+    ],
+    "validation": [
+      {
+        "uid": "002a90cbf12941b792f9685546a7502c",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal"
+        ],
+        "sample": "objects/002a90cbf12941b792f9685546a7502c/sample.npz",
+        "metadata": "objects/002a90cbf12941b792f9685546a7502c/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 555,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "06eaf0fbe2224df8be5649769fbe1855",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic",
+          "rubber",
+          "wood"
+        ],
+        "sample": "objects/06eaf0fbe2224df8be5649769fbe1855/sample.npz",
+        "metadata": "objects/06eaf0fbe2224df8be5649769fbe1855/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1126,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "1381645766ba4f729d7282f83b513dc3",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/1381645766ba4f729d7282f83b513dc3/sample.npz",
+        "metadata": "objects/1381645766ba4f729d7282f83b513dc3/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 759,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "2a8cc88406b54f9cada2792def385c8b",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "sample": "objects/2a8cc88406b54f9cada2792def385c8b/sample.npz",
+        "metadata": "objects/2a8cc88406b54f9cada2792def385c8b/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1383,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "4df9d4d70fa044e885acccad4bed1f5a",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/4df9d4d70fa044e885acccad4bed1f5a/sample.npz",
+        "metadata": "objects/4df9d4d70fa044e885acccad4bed1f5a/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1531,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "4e2c181f9ed14dd7b7bf40dd7e871fe1",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/4e2c181f9ed14dd7b7bf40dd7e871fe1/sample.npz",
+        "metadata": "objects/4e2c181f9ed14dd7b7bf40dd7e871fe1/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1323,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "8e97b62a90f44ce19ea9e3fd421f55b4",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "organic_food"
+        ],
+        "sample": "objects/8e97b62a90f44ce19ea9e3fd421f55b4/sample.npz",
+        "metadata": "objects/8e97b62a90f44ce19ea9e3fd421f55b4/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1596,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "9dcc8e6cfe644dba85eb55326339c97e",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/9dcc8e6cfe644dba85eb55326339c97e/sample.npz",
+        "metadata": "objects/9dcc8e6cfe644dba85eb55326339c97e/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1505,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "a2e12dc0f0e642809d189becdc991396",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal",
+          "organic_food",
+          "plastic",
+          "wood"
+        ],
+        "sample": "objects/a2e12dc0f0e642809d189becdc991396/sample.npz",
+        "metadata": "objects/a2e12dc0f0e642809d189becdc991396/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1614,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "c4b6bf197b49469b9527bbc7e96628be",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/c4b6bf197b49469b9527bbc7e96628be/sample.npz",
+        "metadata": "objects/c4b6bf197b49469b9527bbc7e96628be/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1418,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ccf2a68d17c147ea96aa4f246044c767",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food",
+          "stone_concrete"
+        ],
+        "sample": "objects/ccf2a68d17c147ea96aa4f246044c767/sample.npz",
+        "metadata": "objects/ccf2a68d17c147ea96aa4f246044c767/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1803,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e5756366246c4704bdece8786feb2fcb",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal",
+          "plastic"
+        ],
+        "sample": "objects/e5756366246c4704bdece8786feb2fcb/sample.npz",
+        "metadata": "objects/e5756366246c4704bdece8786feb2fcb/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 887,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "e5f843e9296d4b99b2d5828b91284a21",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic",
+          "metal",
+          "organic_food",
+          "plastic",
+          "wood"
+        ],
+        "sample": "objects/e5f843e9296d4b99b2d5828b91284a21/sample.npz",
+        "metadata": "objects/e5f843e9296d4b99b2d5828b91284a21/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 807,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "fe72ce65d8ee464da3de9e4825cbc922",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plastic"
+        ],
+        "sample": "objects/fe72ce65d8ee464da3de9e4825cbc922/sample.npz",
+        "metadata": "objects/fe72ce65d8ee464da3de9e4825cbc922/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1388,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ffc00d6002af451aa0100c0bb3ae975d",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "plastic",
+          "rubber"
+        ],
+        "sample": "objects/ffc00d6002af451aa0100c0bb3ae975d/sample.npz",
+        "metadata": "objects/ffc00d6002af451aa0100c0bb3ae975d/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 666,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      }
+    ],
+    "test": [
+      {
+        "uid": "22fc307dabed485e8a53b6a3543842f8",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/22fc307dabed485e8a53b6a3543842f8/sample.npz",
+        "metadata": "objects/22fc307dabed485e8a53b6a3543842f8/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 825,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "5f4be4801fe1492aaea2dd7ecfa8d053",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "metal"
+        ],
+        "sample": "objects/5f4be4801fe1492aaea2dd7ecfa8d053/sample.npz",
+        "metadata": "objects/5f4be4801fe1492aaea2dd7ecfa8d053/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1834,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "600fabed95e74d0ab17c2900f6df92da",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "wood"
+        ],
+        "sample": "objects/600fabed95e74d0ab17c2900f6df92da/sample.npz",
+        "metadata": "objects/600fabed95e74d0ab17c2900f6df92da/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1753,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "65df7c2d34ca47d4ae0c0e2b91850ee7",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "plant"
+        ],
+        "sample": "objects/65df7c2d34ca47d4ae0c0e2b91850ee7/sample.npz",
+        "metadata": "objects/65df7c2d34ca47d4ae0c0e2b91850ee7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1318,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "6efbbf91583d420fac26038349b1c596",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "metal",
+          "organic_food",
+          "plastic",
+          "stone_concrete"
+        ],
+        "sample": "objects/6efbbf91583d420fac26038349b1c596/sample.npz",
+        "metadata": "objects/6efbbf91583d420fac26038349b1c596/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1432,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "6fd9f3ac8bf8489ea63c25fc6ef24878",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather",
+          "metal"
+        ],
+        "sample": "objects/6fd9f3ac8bf8489ea63c25fc6ef24878/sample.npz",
+        "metadata": "objects/6fd9f3ac8bf8489ea63c25fc6ef24878/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1371,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "792af9325efe4e89a0b07fc17c80abe1",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "leather",
+          "organic_food",
+          "plastic",
+          "stone_concrete"
+        ],
+        "sample": "objects/792af9325efe4e89a0b07fc17c80abe1/sample.npz",
+        "metadata": "objects/792af9325efe4e89a0b07fc17c80abe1/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1883,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "81926c42e7bf4bbab00b0b38bc08fef8",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid",
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "glass",
+          "organic_food",
+          "plastic"
+        ],
+        "sample": "objects/81926c42e7bf4bbab00b0b38bc08fef8/sample.npz",
+        "metadata": "objects/81926c42e7bf4bbab00b0b38bc08fef8/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1488,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ac48d3cc29e24e6d82088104935ee5cf",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "stone_concrete"
+        ],
+        "sample": "objects/ac48d3cc29e24e6d82088104935ee5cf/sample.npz",
+        "metadata": "objects/ac48d3cc29e24e6d82088104935ee5cf/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1553,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "b4eaea5155df432bbd01fb2a34204191",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "ceramic"
+        ],
+        "sample": "objects/b4eaea5155df432bbd01fb2a34204191/sample.npz",
+        "metadata": "objects/b4eaea5155df432bbd01fb2a34204191/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1314,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "b5d22010f2ab4123a72d7b2a7d6643d7",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "sample": "objects/b5d22010f2ab4123a72d7b2a7d6643d7/sample.npz",
+        "metadata": "objects/b5d22010f2ab4123a72d7b2a7d6643d7/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1382,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      },
+      {
+        "uid": "ccac9ded5666488c9355d2ed3575fae9",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "wood"
+        ],
+        "sample": "objects/ccac9ded5666488c9355d2ed3575fae9/sample.npz",
+        "metadata": "objects/ccac9ded5666488c9355d2ed3575fae9/metadata.json",
+        "point_count": 2048,
+        "frame_count": 61,
+        "trajectory_count": 8,
+        "dino_valid_point_count": 1102,
+        "force_action": "impulse",
+        "floor_z_m": 0.0
+      }
+    ]
+  },
+  "excluded": [
+    {
+      "uid": "008c5e7b77f74be99e41cfdf04fbde0d",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "00b78f7c14184e76805e0cea44aa5acb",
+      "reasons": [
+        "legacy_validation_uid"
+      ]
+    },
+    {
+      "uid": "01098ad7973647a9b558f41d2ebc5193",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "015f736a3c6b4daf83a7eaa49b351c45",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "02bd4de0a76b4f788863b2ef719f0bbd",
+      "reasons": [
+        "legacy_validation_uid"
+      ]
+    },
+    {
+      "uid": "05df4712251a423fbf50ed209ff3fb71",
+      "reasons": [
+        "legacy_test_uid"
+      ]
+    },
+    {
+      "uid": "072b3493e70944d5b2eab80a97334823",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    },
+    {
+      "uid": "0885c00ffa75478e9c6abe6b0370d285",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "0affb3436519401db2bad31cfced95c1",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "0d80a357e2a4422883c6dc4b6095b7d3",
+      "reasons": [
+        "legacy_test_uid"
+      ]
+    },
+    {
+      "uid": "0f48b720913c4cbd96e216673dabd5e4",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "0f888399a49444ad84cc8d6b89b449e7",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "10af3fd3ce804eaaa3ea4fffb085bb42",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "14bfd106baf14d62aebf6eafbe25b3c3",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "161967f1a4b7463389fa7546ef4907b2",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "1a4debe682fc485190bd33dd6929a860",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    },
+    {
+      "uid": "22fd79319bee4c978882ced425737402",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "23197344dd544a679176e3a16fc8a544",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    },
+    {
+      "uid": "24f14334625f4e5ab214ca85ada37df0",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "26ccafaddb2745ceb56ae5cfc65bfed5",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "28a4678567c84fbca9fc178583610ebb",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "31a023461b2f4b1fb912b25e86acb586",
+      "reasons": [
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "32acbe50ba0f4abc99af88e0d76f28f9",
+      "reasons": [
+        "legacy_train_uid",
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "331af300e15946f3bc5870c58b0066e4",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "349e4388ca794d1fa5a1e0332dbdc34c",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "35f421cf57794d50b34709b48f784089",
+      "reasons": [
+        "legacy_validation_uid"
+      ]
+    },
+    {
+      "uid": "372bb6781922471cada4e0a9bd5c61fb",
+      "reasons": [
+        "dino_valid_below_25_percent",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "4082acb429b042b5bd993b638c0e7a04",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "4ae7679c50db4cf9a058b86d82124740",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "4ca6639319a149d686d050a3f5ea3e02",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "4df4d2a8a556486a85e3b3336843d0ae",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "4f2332ee93874d59a55fb60ed2873ec2",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "4f264fd48fae4ee68525e77516fef122",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "52cfa66a533b4f1da2fe83a7adaca3d7",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "551a894f7fa4487fa9fe98469b921629",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "57113d79a15b409986182e304f303520",
+      "reasons": [
+        "legacy_validation_uid"
+      ]
+    },
+    {
+      "uid": "58e1d961afb34cc2bd438526435c216b",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "5ec1da29362447e9957eabffb724bbeb",
+      "reasons": [
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "5f9d01287261458e913249c96e1718da",
+      "reasons": [
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "6d8eae57c17f4a81a23301ee0afda8cf",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "7364b06e116748d8b16046442613749a",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "78a554a4813f4a07be3479d84aefe678",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "7b0f81b82f474f51a382eaa8dd822c4b",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "7c8783e30a214258bbd1f03e09ec644b",
+      "reasons": [
+        "legacy_test_uid"
+      ]
+    },
+    {
+      "uid": "7e8485a272784e6cb3b5bda68ff319fa",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "7fd7543c58994fd09344d761978eecfa",
+      "reasons": [
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "821dedf6966848819ac096a290f96c13",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    },
+    {
+      "uid": "825cbc3f3b4c4862820e1e20c7113eba",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "82f393a2e6c048ad80c171ce3b3a7b87",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "84094e8d5e724b5c882cf576ca12e44e",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "85ea7208651a47f6a3b2924dadaeb955",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "868ad08b11e245078410ae8aa70a7068",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "880bea7e2614458194e72acebe23f652",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "8edf174437494f0080b4cd5aa0f0509c",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "9aeda33a945c42f0bdebe3d1ef91da06",
+      "reasons": [
+        "legacy_train_uid"
+      ]
+    },
+    {
+      "uid": "9f43ac852cc5423d8d26badd131d0259",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    },
+    {
+      "uid": "a2b2645701c94fa49e65661806219c6b",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "a310221f274b4189901f165731939ec1",
+      "reasons": [
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "a48ec772fe3a43b8998836f5fafc4087",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    },
+    {
+      "uid": "a50aec79e6414c00b1a98a841b117879",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "a5b1dc49808b40a9b94f9a4a3073d548",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "a6d4580e699c4fa1a5967dff3cd4609f",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "abc21eee368448a4884376ef1fc444fa",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "afb71024325c40eaacf2032868ca6f88",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "b37939147c854e61857f5b248f9efd29",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "b4cc8c9b0e07495bb710c842b35ec600",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "bba1547659574d4fad26da6e6d00f77f",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "bf9a19aae6914a2c866311887edc8b3e",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "c0a0aa8b12d347b5a75b65be0bcb406f",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "c1ddb9d942124ffe855732bda26115cf",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "cfe0ad26828a42cebf49aea928ea8a15",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "d2018d9c48334a8c9cd0a95ce9ac6dac",
+      "reasons": [
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "d2b0caa77a41441fbf8a0357eaebd67b",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "d44222f5e9994ad6b4a975951c0ada44",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "d5041ed691e24f3c98ab36ad17ce8a48",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "d8bf11eda7494e0ebf73f252399bc055",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "db4aa67fe1164ec088083d7dac2d273f",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "de7b429669e34b2ca5a04e18c5d9e55d",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "ded9aed552c444ef91ab0a5bed65c463",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "e2c9e15507f4476cb8f1e2d05d2863ac",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "e99f98d0ce2a4e248c195d66642367df",
+      "reasons": [
+        "unsupported_material_family",
+        "vlm_repair_used"
+      ]
+    },
+    {
+      "uid": "e9bae0fdbd614c7e94098a7c20e8706a",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "f420ea9edb914e1b9b7adebbacecc7d8",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "f606d751e51341bb807209c6404208ed",
+      "reasons": [
+        "unsupported_material_family"
+      ]
+    },
+    {
+      "uid": "fe00cb0ecaca4e4595874b70de7e116b",
+      "reasons": [
+        "dino_valid_below_25_percent"
+      ]
+    }
+  ],
+  "manifest_content_sha256": "9e07be4ef4b737ef8d718157c72c6bcf44fabca7c31e9483f431f4b3ba4a4b97"
+}

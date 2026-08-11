@@ -128,3 +128,16 @@ dmm train --help
 ```
 
 Only `shared-global`, `shared-interaction`, and `shared-memory-first` are exposed.
+
+## Selected external-force cohort
+
+The separately frozen `realistic_1k` rigid/soft-solid cohort is described in
+[`docs/NEW_DATASET_COMPATIBILITY.md`](docs/NEW_DATASET_COMPATIBILITY.md). Its
+three-seed launcher is:
+
+```csh
+csh -f scripts/train_external_force.csh /absolute/path/to/realistic_1k
+```
+
+This path adapts data to the unchanged V5 model. It does not add force or
+family/material inputs.

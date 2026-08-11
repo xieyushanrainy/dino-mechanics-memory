@@ -53,6 +53,19 @@ def test_bank_scope_and_leave_one_uid_out_top3(tmp_path):
         V5MemoryBank(bad, UIDS)
 
 
+def test_external_descriptor_can_survive_an_empty_phase():
+    entry = source("external", 2)
+    entry = SourcePhase(
+        uid=entry.uid, split=entry.split, phase=entry.phase,
+        coordinates=entry.coordinates, deformation=entry.deformation,
+        contact=entry.contact,
+        point_valid=torch.zeros_like(entry.point_valid),
+        dino=entry.dino, dino_valid=entry.dino_valid,
+        descriptor_uses_point_valid=False,
+    )
+    assert torch.isfinite(entry.object_descriptor()).all()
+
+
 def test_compact_encoder_returns_32_tokens_without_dino():
     encoder = CompactSourceEncoder(hidden_dim=16, heads=4)
     entry = source("uid00", 2)

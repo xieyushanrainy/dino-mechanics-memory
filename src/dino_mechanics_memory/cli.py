@@ -67,11 +67,19 @@ def main(argv=None):
         return 0
     if args.command == "audit":
         manifest = load_manifest(args.manifest)
+        uid_counts = {
+            name: len(
+                manifest["splits"][name].get("uids", [])
+                if isinstance(manifest["splits"][name], dict)
+                else manifest["splits"][name]
+            )
+            for name in ("train", "validation", "test")
+        }
         print(json.dumps({
             "status": "pass",
             "canonical_manifest_content_sha256": manifest["manifest_content_sha256"],
             "physical_manifest_file_sha256": file_sha256(args.manifest),
-            "uid_counts": {name: len(manifest["splits"][name]["uids"]) for name in ("train", "validation", "test")},
+            "uid_counts": uid_counts,
             "test_trajectories_loaded": False,
         }, indent=2))
         return 0
@@ -83,6 +91,8 @@ def main(argv=None):
 
     config = _read_config(args.config)
     manifest = load_manifest(args.manifest)
+    if manifest["manifest_content_sha256"] != config.training.split_content_sha256:
+        parser.error("config split_content_sha256 does not match the manifest")
     common = (args.dataset, manifest, args.output, args.seed)
     keyword = {"config": config, "options": _options(args), "device": args.device}
     if args.stage == "shared-global":

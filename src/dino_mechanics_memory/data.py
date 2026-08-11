@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 
 import torch
@@ -9,6 +10,7 @@ from torch import Tensor
 from .canonical_geometry import CanonicalTargets, canonical_targets
 from .event_stages import StageMetadata, derive_impact_stages
 from .trajectory_dataset import MODEL_INPUT_KEYS, V41TrajectoryDataset, validate_v41_manifest
+from .realistic_dataset import RealisticImpulseDataset
 
 from .config import MANIFEST_FILE_SHA256, SPLIT_CONTENT_SHA256
 from .provenance import file_sha256, validate_split_manifest
@@ -16,9 +18,25 @@ from .provenance import file_sha256, validate_split_manifest
 
 def load_manifest(path: str | Path) -> dict:
     path = Path(path)
+    manifest = json.loads(path.read_text())
+    if manifest.get("name") == "dmm_external_force_v1":
+        claimed = manifest.get("manifest_content_sha256")
+        content = dict(manifest)
+        content.pop("manifest_content_sha256", None)
+        actual = hashlib.sha256(
+            json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        if claimed != actual:
+            raise ValueError("external-force manifest content hash mismatch")
+        groups = [
+            {row["uid"] for row in manifest["splits"][split]}
+            for split in ("train", "validation", "test")
+        ]
+        if any(left & right for i, left in enumerate(groups) for right in groups[i + 1:]):
+            raise ValueError("UID leakage across external-force splits")
+        return manifest
     if file_sha256(path) != MANIFEST_FILE_SHA256:
         raise ValueError("split manifest physical file hash mismatch")
-    manifest = json.loads(path.read_text())
     validate_v41_manifest(manifest)
     validate_split_manifest(manifest, SPLIT_CONTENT_SHA256)
     return manifest
@@ -27,6 +45,11 @@ def load_manifest(path: str | Path) -> dict:
 def dataset(root: str | Path, manifest: dict, split: str, *, families=None, seed: int = 42) -> V41TrajectoryDataset:
     if split == "test":
         raise ValueError("sealed test loading requires a separate explicit workflow")
+    if manifest.get("name") == "dmm_external_force_v1":
+        return RealisticImpulseDataset(
+            root, manifest, split, dino_mode="real", seed=seed,
+            families=families,
+        )
     return V41TrajectoryDataset(
         root, manifest, split, dino_mode="real", seed=seed, families=families,
     )

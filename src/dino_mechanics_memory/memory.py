@@ -25,6 +25,7 @@ class SourcePhase:
     point_valid: Tensor
     dino: Tensor
     dino_valid: Tensor
+    descriptor_uses_point_valid: bool = True
 
     def validate(self) -> None:
         if self.split != "train":
@@ -40,7 +41,9 @@ class SourcePhase:
             raise ValueError("DINO arrays must share the point dimension")
 
     def object_descriptor(self) -> Tensor:
-        valid = self.point_valid & self.dino_valid
+        valid = self.dino_valid
+        if getattr(self, "descriptor_uses_point_valid", True):
+            valid = valid & self.point_valid
         if not valid.any():
             raise ValueError(f"source {self.uid} has no valid DINO")
         return F.normalize(self.dino[valid].float().mean(0), dim=0)
@@ -49,8 +52,8 @@ class V5MemoryBank:
     def __init__(self, entries: Iterable[SourcePhase], permitted_uids: Iterable[str]):
         self.entries = tuple(entries)
         self.permitted_uids = frozenset(permitted_uids)
-        if len(self.permitted_uids) != 20:
-            raise ValueError("V5 bank requires exactly the permitted 20 UIDs")
+        if len(self.permitted_uids) < 4:
+            raise ValueError("memory bank requires at least four permitted UIDs")
         if not self.entries:
             raise ValueError("memory bank cannot be empty")
         for entry in self.entries:
@@ -68,6 +71,8 @@ class V5MemoryBank:
         digest = hashlib.sha256()
         for entry in sorted(self.entries, key=lambda item: (item.uid, item.phase)):
             digest.update(json.dumps({"uid": entry.uid, "split": entry.split, "phase": entry.phase}, sort_keys=True).encode())
+            if not getattr(entry, "descriptor_uses_point_valid", True):
+                digest.update(b"descriptor_uses_point_valid:false")
             for value in (entry.coordinates, entry.deformation, entry.contact, entry.point_valid, entry.dino, entry.dino_valid):
                 tensor = value.detach().cpu().contiguous()
                 digest.update(str(tensor.dtype).encode())
@@ -249,5 +254,3 @@ class V5MemoryFirstModule(nn.Module):
         source_tokens = self.encode_sources(bank, selected_uids, query.device)
         memory = interpolate_phase_tokens(source_tokens, event_time)
         return self.reader(query, memory, point_mask, radius)
-
-
