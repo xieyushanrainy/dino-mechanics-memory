@@ -76,7 +76,6 @@ foreach seed (42 123 456)
     --output "$INTERACTION_RUNS/seed${seed}" --seed "$seed" \
     --config "$DEFAULT_CONFIG" --device cuda \
     --global-checkpoint "$GLOBAL_RUNS/seed${seed}/best.pt" \
-    --identity-rotation \
     --epochs 120 --draws 80 --lr 0.0002 --patience 20 --accumulation 4
   if ($status != 0) exit 1
 end
@@ -97,7 +96,7 @@ foreach seed (42 123 456)
     --config "$MEMORY_CONFIG" --device cuda \
     --global-checkpoint "$GLOBAL_RUNS/seed${seed}/best.pt" \
     --interaction-checkpoint "$INTERACTION_RUNS/seed${seed}/best.pt" \
-    --bank "$BANK" --identity-rotation \
+    --bank "$BANK" \
     --epochs 120 --draws 80 --lr 0.0002 --patience 20 --accumulation 4
   if ($status != 0) exit 1
 end

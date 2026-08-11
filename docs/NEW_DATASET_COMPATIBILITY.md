@@ -138,6 +138,10 @@ soft-inclusive queries so zero-deformation rigid targets do not dilute the
 deformation objective. The training-only bank nevertheless contains all 120
 training UIDs: 80 soft-inclusive and 40 rigid-only.
 
+Unlike the retained legacy winning run, the external-force launcher uses the
+learned rotation predicted by the matching-seed Stage-1 checkpoint throughout
+Stages 2 and 3. It does not enable the identity-rotation fallback.
+
 The bank still stores three floor-impact phases. When a phase is absent it is
 represented as an empty mechanical entry. Retrieval DINO remains object-level
 and valid even when phase 2 is absent. This permits training to run without
