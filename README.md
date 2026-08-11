@@ -1,0 +1,117 @@
+# DINO Mechanics Memory
+
+DINO Mechanics Memory is the standalone implementation of the selected
+Memory-first causal deformation architecture. DINO retrieves training objects;
+their compact mechanical memories provide the complete deformation prediction.
+There is no deformation base before retrieval and no ground-truth query contact,
+stage, or event-time conditioning at inference.
+
+The supported training pipeline contains exactly three stages:
+
+1. shared global physics: ballistic-plus-residual COM and rotation share one
+   random-initialized physical trunk;
+2. causal interaction: predict pointwise interaction features, contact, and
+   event-relative time from the rigid reference trajectory;
+3. Memory-first deformation: retrieve the top three training objects and jointly
+   train the interaction query, compact source encoder, and memory reader.
+
+See [the architecture specification](docs/MEMORY_FIRST_ARCHITECTURE.md) for the
+complete model and causal contract. Removed research branches and their measured
+failure reasons are recorded in [failed experiments](docs/FAILED_EXPERIMENTS.md).
+
+## Repository layout
+
+```text
+src/dino_mechanics_memory/  complete model, physics, geometry, data and training code
+config/                     fixed model and memory configurations
+data/manifests/             frozen UID split manifest
+scripts/train_all.csh       three-stage, three-seed CUDA launcher
+tests/                      architecture and causal-contract tests
+```
+
+The graph operations, canonical geometry, trajectory loader, physical backbone,
+and global losses are ordinary internal modules of the main package. The project
+does not import code from the old POC repository, and no V4 checkpoint weights
+are used.
+
+## Environment setup
+
+On a CUDA lab machine:
+
+```csh
+cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
+conda env create -f environment.yml
+conda activate dino-mechanics-memory
+python -m pip install -e .
+python -m pytest -q
+```
+
+If the environment already exists:
+
+```csh
+conda activate dino-mechanics-memory
+conda env update -f environment.yml --prune
+python -m pip install -e .
+```
+
+## Dataset
+
+Training currently expects the frozen trajectory dataset schema described by the
+included manifest. The dataset itself is intentionally not duplicated in this
+repository. Supply its absolute directory to the launcher. The directory must
+contain the trajectory files and subset metadata expected by the dataset loader.
+
+For the existing lab copy, this is normally:
+
+```text
+/cs/student/project_msc/2025/cgvi/yushaxie/mpm-dino-poc/v41/dataset
+```
+
+The code and environment are standalone; using that path only reuses the large
+dataset files. The model does not import the old repository.
+
+## Run all training stages
+
+The launcher requires an otherwise free GPU with at least approximately 12 GiB
+available for the most demanding Memory-first stage.
+
+```csh
+cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
+mkdir -p runs/memory_first
+
+nohup csh -f scripts/train_all.csh \
+  /cs/student/project_msc/2025/cgvi/yushaxie/mpm-dino-poc/v41/dataset \
+  >& runs/memory_first/console.log &
+
+echo $! >! runs/memory_first/launcher.pid
+```
+
+Monitor it with:
+
+```csh
+tail -f runs/memory_first/console.log
+```
+
+Outputs are written to:
+
+```text
+runs/memory_first/global/seed*/best.pt
+runs/memory_first/interaction/seed*/best.pt
+runs/memory_first/bank/training_bank.pt
+runs/memory_first/deformation/seed*/best.pt
+```
+
+Each downstream stage requires the matching-seed checkpoint from the preceding
+stage. The shared physical model is frozen during Memory-first deformation
+training; the interaction encoder is jointly fine-tuned with memory.
+
+## Individual commands
+
+After editable installation, inspect the supported interface with:
+
+```csh
+dmm --help
+dmm train --help
+```
+
+Only `shared-global`, `shared-interaction`, and `shared-memory-first` are exposed.

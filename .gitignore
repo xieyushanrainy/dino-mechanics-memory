@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+runs/
+/dataset/
+/datasets/
+/checkpoints/
+/new_dataset/
+/new_datasets/
+*.log
+*.pid
+.DS_Store

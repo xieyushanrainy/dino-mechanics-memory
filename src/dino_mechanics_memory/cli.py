@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from .bank_builder import build_training_bank
+from .config import V5Config
+from .data import load_manifest
+from .training import (
+    TrainOptions,
+    train_shared_global,
+    train_shared_interaction,
+    train_shared_memory_first,
+)
+
+
+def _read_config(path: str | None) -> V5Config:
+    return V5Config() if path is None else V5Config.from_dict(json.loads(Path(path).read_text()))
+
+
+def _options(args) -> TrainOptions:
+    return TrainOptions(
+        epochs=args.epochs, draws_per_epoch=args.draws,
+        learning_rate=args.lr, patience=args.patience,
+        accumulation=args.accumulation, max_batches=args.max_batches,
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="V5 Memory-first causal deformation")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    init = sub.add_parser("init-config")
+    init.add_argument("output")
+    audit = sub.add_parser("audit")
+    audit.add_argument("manifest")
+    bank = sub.add_parser("build-bank")
+    bank.add_argument("--dataset", required=True)
+    bank.add_argument("--manifest", required=True)
+    bank.add_argument("--output", required=True)
+    bank.add_argument("--seed", type=int, default=42, choices=(42, 123, 456))
+
+    train = sub.add_parser("train")
+    train.add_argument("stage", choices=("shared-global", "shared-interaction", "shared-memory-first"))
+    train.add_argument("--dataset", required=True)
+    train.add_argument("--manifest", required=True)
+    train.add_argument("--output", required=True)
+    train.add_argument("--seed", type=int, choices=(42, 123, 456), required=True)
+    train.add_argument("--config")
+    train.add_argument("--device", default="cpu")
+    train.add_argument("--epochs", type=int, default=120)
+    train.add_argument("--draws", type=int, default=40)
+    train.add_argument("--lr", type=float, default=2e-4)
+    train.add_argument("--patience", type=int, default=20)
+    train.add_argument("--accumulation", type=int, default=4)
+    train.add_argument("--max-batches", type=int)
+    train.add_argument("--global-checkpoint")
+    train.add_argument("--interaction-checkpoint")
+    train.add_argument("--bank")
+    train.add_argument("--identity-rotation", action="store_true")
+
+    args = parser.parse_args(argv)
+    if args.command == "init-config":
+        Path(args.output).write_text(json.dumps(V5Config().to_dict(), indent=2) + "\n")
+        return 0
+    if args.command == "audit":
+        manifest = load_manifest(args.manifest)
+        print(json.dumps({
+            "status": "pass",
+            "manifest_content_sha256": manifest["manifest_content_sha256"],
+            "uid_counts": {name: len(manifest["splits"][name]["uids"]) for name in ("train", "validation", "test")},
+            "test_trajectories_loaded": False,
+        }, indent=2))
+        return 0
+    if args.command == "build-bank":
+        manifest = load_manifest(args.manifest)
+        built = build_training_bank(args.dataset, manifest, args.output, args.seed)
+        print(json.dumps(built.manifest(), indent=2))
+        return 0
+
+    config = _read_config(args.config)
+    manifest = load_manifest(args.manifest)
+    common = (args.dataset, manifest, args.output, args.seed)
+    keyword = {"config": config, "options": _options(args), "device": args.device}
+    if args.stage == "shared-global":
+        score = train_shared_global(*common, **keyword)
+    elif args.stage == "shared-interaction":
+        if not args.global_checkpoint:
+            parser.error("shared-interaction requires --global-checkpoint")
+        score = train_shared_interaction(
+            *common, args.global_checkpoint,
+            use_identity_rotation=args.identity_rotation, **keyword,
+        )
+    else:
+        if not args.global_checkpoint or not args.interaction_checkpoint or not args.bank:
+            parser.error("shared-memory-first requires --global-checkpoint, --interaction-checkpoint and --bank")
+        score = train_shared_memory_first(
+            *common, args.global_checkpoint, args.interaction_checkpoint,
+            args.bank, use_identity_rotation=args.identity_rotation, **keyword,
+        )
+    print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+from torch import Tensor, nn
+
+from .physical_trunk import V42RotationAwareSurrogate
+from .trajectory_dataset import MODEL_INPUT_KEYS
+
+
+def masked_mean(value: Tensor, mask: Tensor, dim: int = 1) -> Tensor:
+    weight = mask.to(value.dtype)
+    while weight.ndim < value.ndim:
+        weight = weight.unsqueeze(-1)
+    return (value * weight).sum(dim) / weight.sum(dim).clamp_min(1)
+
+
+def centered_reference(reference: Tensor, mask: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    centre = masked_mean(reference, mask)
+    shape = reference - centre[:, None]
+    radius = torch.linalg.vector_norm(shape, dim=-1).masked_fill(~mask, 0).amax(1).clamp_min(1e-6)
+    return shape, centre, radius
+
+
+def ballistic_com(x0: Tensor, x1: Tensor, mask: Tensor, dt: Tensor, gravity: Tensor, frames: int = 59) -> Tensor:
+    """Analytic COM continuation from the two observed frames."""
+    c0 = masked_mean(x0, mask)
+    c1 = masked_mean(x1, mask)
+    step = dt.reshape(-1, 1).clamp_min(1e-8)
+    velocity = (c1 - c0) / step
+    horizon = torch.arange(1, frames + 1, device=x1.device, dtype=x1.dtype)[None, :, None]
+    seconds = horizon * step[:, None]
+    return c1[:, None] + velocity[:, None] * seconds + 0.5 * gravity[:, None] * seconds.square()
+
+
+def reconstruct_positions(com: Tensor, rotation: Tensor, reference_shape: Tensor, deformation: Tensor) -> Tensor:
+    canonical = reference_shape[:, None] + deformation
+    return com[:, :, None] + torch.einsum("btni,btij->btnj", canonical, rotation)
+
+
+class V5SharedPhysicalModel(nn.Module):
+    """Random-initialized trunk shared by ballistic-residual COM and rotation."""
+
+    contract_version = "v5_shared_physical_v3"
+
+    def __init__(self, hidden_dim: int = 128, frames: int = 59, dropout: float = 0.1, blocks: int = 4, heads: int = 4):
+        super().__init__()
+        self.frames = frames
+        self.hidden_dim = hidden_dim
+        self.core = V42RotationAwareSurrogate(
+            local_mode="zero", hidden_dim=hidden_dim, blocks=blocks,
+            heads=heads, dropout=dropout, frames=frames,
+            local_trunk_alpha=0.0, gradient_checkpointing=True,
+            rotation_parameterization="6d", rotation_attention=False,
+            rotation_dynamics=False,
+        )
+
+    def forward(self, **inputs):
+        missing = set(MODEL_INPUT_KEYS) - inputs.keys()
+        if missing:
+            raise ValueError(f"shared physical input is missing {sorted(missing)}")
+        return self.core(**{key: inputs[key] for key in MODEL_INPUT_KEYS})
+
+    def trunk_parameters(self):
+        prefixes = ("initial_node.", "initial_graph.", "time_projection.", "token.", "blocks.")
+        return [parameter for name, parameter in self.core.named_parameters() if name.startswith(prefixes)]
+
+    def global_head_parameters(self):
+        prefixes = ("v42_com_head.", "rotation_head.")
+        return [parameter for name, parameter in self.core.named_parameters() if name.startswith(prefixes)]
+
+
+class ResidualBlock(nn.Module):
+    def __init__(self, hidden_dim: int, dropout: float):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.LayerNorm(hidden_dim), nn.Linear(hidden_dim, hidden_dim * 2),
+            nn.SiLU(), nn.Dropout(dropout), nn.Linear(hidden_dim * 2, hidden_dim),
+        )
+
+    def forward(self, value: Tensor) -> Tensor:
+        return value + self.net(value)
+
+
+@dataclass
+class InteractionOutput:
+    latent: Tensor
+    contact_logits: Tensor
+    event_time: Tensor
+
+
+class V5InteractionEncoder(nn.Module):
+    """Causal pointwise latent with training-only contact/time auxiliaries."""
+
+    contract_version = "v5_shared_interaction_v3"
+
+    def __init__(self, hidden_dim: int = 128, blocks: int = 4, dropout: float = 0.1, physical_dim: int = 0):
+        super().__init__()
+        self.physical_dim = int(physical_dim)
+        self.input = nn.Linear(10 + self.physical_dim, hidden_dim)
+        self.blocks = nn.ModuleList(ResidualBlock(hidden_dim, dropout) for _ in range(blocks))
+        self.contact_head = nn.Sequential(nn.LayerNorm(hidden_dim), nn.Linear(hidden_dim, 1))
+        self.time_head = nn.Sequential(
+            nn.LayerNorm(hidden_dim), nn.Linear(hidden_dim, hidden_dim), nn.SiLU(),
+            nn.Linear(hidden_dim, 1), nn.Tanh(),
+        )
+
+    def forward(self, reference_shape: Tensor, rigid_position: Tensor, point_mask: Tensor, floor_z: Tensor, physical_hidden: Tensor | None = None) -> InteractionOutput:
+        radius = torch.linalg.vector_norm(reference_shape, dim=-1).masked_fill(~point_mask, 0).amax(1).clamp_min(1e-6)
+        q = reference_shape / radius[:, None, None]
+        rigid = rigid_position / radius[:, None, None, None]
+        floor = floor_z[:, None, None, None].expand(*rigid.shape[:-1], 1) / radius[:, None, None, None]
+        q_time = q[:, None].expand(-1, rigid.shape[1], -1, -1)
+        features = [q_time, rigid, floor, q_time * rigid]
+        if self.physical_dim:
+            if physical_hidden is None or physical_hidden.shape[-1] != self.physical_dim:
+                raise ValueError("shared physical_hidden is required by the interaction encoder")
+            features.append(physical_hidden)
+        value = self.input(torch.cat(features, -1))
+        mask = point_mask[:, None, :, None].to(value.dtype)
+        value = value * mask
+        for block in self.blocks:
+            value = block(value) * mask
+        contact = self.contact_head(value).squeeze(-1).masked_fill(~point_mask[:, None], -20)
+        expanded_mask = point_mask[:, None].expand(-1, value.shape[1], -1)
+        pooled = masked_mean(value, expanded_mask, dim=2)
+        event_time = self.time_head(pooled).squeeze(-1)
+        return InteractionOutput(value, contact, event_time)
