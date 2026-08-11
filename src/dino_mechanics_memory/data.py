@@ -10,14 +10,17 @@ from .canonical_geometry import CanonicalTargets, canonical_targets
 from .event_stages import StageMetadata, derive_impact_stages
 from .trajectory_dataset import MODEL_INPUT_KEYS, V41TrajectoryDataset, validate_v41_manifest
 
-from .config import SPLIT_SHA256
-from .provenance import validate_split_manifest
+from .config import MANIFEST_FILE_SHA256, SPLIT_CONTENT_SHA256
+from .provenance import file_sha256, validate_split_manifest
 
 
 def load_manifest(path: str | Path) -> dict:
-    manifest = json.loads(Path(path).read_text())
+    path = Path(path)
+    if file_sha256(path) != MANIFEST_FILE_SHA256:
+        raise ValueError("split manifest physical file hash mismatch")
+    manifest = json.loads(path.read_text())
     validate_v41_manifest(manifest)
-    validate_split_manifest(manifest, SPLIT_SHA256)
+    validate_split_manifest(manifest, SPLIT_CONTENT_SHA256)
     return manifest
 
 

@@ -118,10 +118,16 @@ The winning experiment uses top-3 retrieval and identity rotation.
 
 ## Causal and provenance contract
 
-At inference the query may use observed geometry, graph/physics inputs, DINO,
-the causally predicted rigid trajectory, interaction latent, predicted contact
-logits, and predicted event-relative time. It must not use ground-truth query
-contact, stage, event time, future trajectory, deformation, or family label.
+At inference the query may use observed geometry, DINO, graph tensors, time
+step, gravity, floor height, the causally predicted rigid trajectory, interaction
+latent, and predicted event-relative time. The interaction encoder also computes
+causal contact logits, but the deformation pathway does not consume those logits
+directly: they are an auxiliary training output whose loss shapes the shared
+interaction latent. Predicted event-relative time is consumed directly for
+memory-phase interpolation.
+
+The query must not use ground-truth contact, stage, event time, future
+trajectory, deformation, target validity, or family/material labels.
 
 Stored source geometry, deformation, contact, and phase annotations come only
 from permitted training UIDs. Checkpoints record the bank content hash, retrieval

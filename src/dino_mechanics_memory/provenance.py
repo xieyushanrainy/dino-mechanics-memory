@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 from typing import Iterable
 
+from .trajectory_dataset import MODEL_INPUT_KEYS
 
-INFERENCE_KEYS = frozenset({
-    "x0", "x1", "input_mask", "reference", "dt", "gravity", "floor_z",
-})
+# One authoritative deployed physical-model input contract. This includes DINO
+# retrieval features and graph tensors, while target-derived fields remain
+# explicitly forbidden below.
+INFERENCE_KEYS = frozenset(MODEL_INPUT_KEYS)
 FORBIDDEN_QUERY_KEYS = frozenset({
     "target", "target_mask", "future_positions", "contact_target",
     "stage_labels", "event_time_target", "canonical_target", "family",
@@ -47,4 +49,3 @@ def validate_split_manifest(manifest: dict, expected_content_sha256: str) -> Non
         raise ValueError("V5 requires 40/10/10 UID splits")
     if any(left & right for i, left in enumerate(groups) for right in groups[i + 1:]):
         raise ValueError("UID leakage across splits")
-

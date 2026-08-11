@@ -70,6 +70,19 @@ For the existing lab copy, this is normally:
 The code and environment are standalone; using that path only reuses the large
 dataset files. The model does not import the old repository.
 
+The frozen split has two deliberately distinct integrity identifiers:
+
+```text
+canonical manifest content SHA-256:
+2f4add1aa6f6f68b965d031cf12bf60f981a10f628a09bdc7f75a574cd42949b
+
+physical data/manifests/uid_splits.json file SHA-256:
+ae610c7a2f38c8db6fa07fcdf535167eacf2a759767dd63ae893df0d3589214e
+```
+
+The loader verifies both. The canonical hash identifies the split content stored
+inside the JSON; the file hash also fixes its exact serialization.
+
 ## Run all training stages
 
 The launcher requires an otherwise free GPU with at least approximately 12 GiB

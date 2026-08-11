@@ -16,8 +16,6 @@
       3,
       4
     ],
-    "residual_bound": 0.05,
-    "gate_logit": -4.0,
     "permitted_uids": 20
   },
   "training": {
@@ -28,7 +26,7 @@
     ],
     "base_qualification": 0.91098,
     "final_target": 0.7025,
-    "split_sha256": "2f4add1aa6f6f68b965d031cf12bf60f981a10f628a09bdc7f75a574cd42949b",
+    "split_content_sha256": "2f4add1aa6f6f68b965d031cf12bf60f981a10f628a09bdc7f75a574cd42949b",
     "allow_v4_weights": false
   },
   "schema_version": "v5_causal_deformation_v1"

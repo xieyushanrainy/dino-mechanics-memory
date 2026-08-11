@@ -7,6 +7,7 @@ from pathlib import Path
 from .bank_builder import build_training_bank
 from .config import V5Config
 from .data import load_manifest
+from .provenance import file_sha256
 from .training import (
     TrainOptions,
     train_shared_global,
@@ -68,7 +69,8 @@ def main(argv=None):
         manifest = load_manifest(args.manifest)
         print(json.dumps({
             "status": "pass",
-            "manifest_content_sha256": manifest["manifest_content_sha256"],
+            "canonical_manifest_content_sha256": manifest["manifest_content_sha256"],
+            "physical_manifest_file_sha256": file_sha256(args.manifest),
             "uid_counts": {name: len(manifest["splits"][name]["uids"]) for name in ("train", "validation", "test")},
             "test_trajectories_loaded": False,
         }, indent=2))

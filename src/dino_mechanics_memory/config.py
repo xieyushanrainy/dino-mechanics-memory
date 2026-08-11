@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 
-SPLIT_SHA256 = "2f4add1aa6f6f68b965d031cf12bf60f981a10f628a09bdc7f75a574cd42949b"
+SPLIT_CONTENT_SHA256 = "2f4add1aa6f6f68b965d031cf12bf60f981a10f628a09bdc7f75a574cd42949b"
+MANIFEST_FILE_SHA256 = "ae610c7a2f38c8db6fa07fcdf535167eacf2a759767dd63ae893df0d3589214e"
 SEEDS = (42, 123, 456)
 
 
@@ -35,8 +36,6 @@ class MemoryConfig:
     top_k: int = 3
     tokens_per_source: int = 32
     phases: tuple[int, ...] = (2, 3, 4)
-    residual_bound: float = 0.05
-    gate_logit: float = -4.0
     permitted_uids: int = 20
 
     def validate(self) -> None:
@@ -46,10 +45,6 @@ class MemoryConfig:
             raise ValueError("memory may contain only onset/compression/peak phases")
         if self.permitted_uids != 20:
             raise ValueError("memory scope is fixed to 20 training soft UIDs")
-        if self.residual_bound <= 0:
-            raise ValueError("residual_bound must be positive")
-        if self.gate_logit >= 0:
-            raise ValueError("memory gate must initialize conservatively below zero")
 
 
 @dataclass(frozen=True)
@@ -57,7 +52,7 @@ class TrainingConfig:
     seeds: tuple[int, ...] = SEEDS
     base_qualification: float = 0.91098
     final_target: float = 0.7025
-    split_sha256: str = SPLIT_SHA256
+    split_content_sha256: str = SPLIT_CONTENT_SHA256
     allow_v4_weights: bool = False
 
     def validate(self) -> None:
@@ -65,8 +60,8 @@ class TrainingConfig:
             raise ValueError(f"V5 promotion seeds are fixed to {SEEDS}")
         if self.allow_v4_weights:
             raise ValueError("V5 forbids V4 neural-weight initialization")
-        if self.split_sha256 != SPLIT_SHA256:
-            raise ValueError("unexpected split manifest hash")
+        if self.split_content_sha256 != SPLIT_CONTENT_SHA256:
+            raise ValueError("unexpected canonical split-manifest content hash")
         if not self.final_target < self.base_qualification:
             raise ValueError("final target must be stricter than base qualification")
 
@@ -91,6 +86,12 @@ class V5Config:
     def from_dict(cls, values: dict[str, Any]) -> "V5Config":
         memory = dict(values.get("memory", {}))
         training = dict(values.get("training", {}))
+        # Historical checkpoints serialized fields used only by removed
+        # residual-memory variants. Accept, but do not retain or re-emit them.
+        memory.pop("residual_bound", None)
+        memory.pop("gate_logit", None)
+        if "split_sha256" in training:
+            training.setdefault("split_content_sha256", training.pop("split_sha256"))
         if "phases" in memory:
             memory["phases"] = tuple(memory["phases"])
         if "seeds" in training:

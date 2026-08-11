@@ -1,4 +1,5 @@
 import copy
+import json
 
 import pytest
 import torch
@@ -7,6 +8,7 @@ from torch import nn
 from dino_mechanics_memory.config import V5Config
 from dino_mechanics_memory.losses import event_normalized_deformation_mse
 from dino_mechanics_memory.provenance import validate_inference_keys, validate_split_manifest
+from dino_mechanics_memory.trajectory_dataset import MODEL_INPUT_KEYS
 from dino_mechanics_memory.staging import (
     assert_unchanged,
     choose_rotation,
@@ -23,12 +25,33 @@ def test_default_config_and_checkpoint_rejection():
         config.reject_checkpoint("v42/best.pt")
 
 
+def test_removed_memory_fields_are_accepted_only_for_checkpoint_compatibility():
+    historical = V5Config().to_dict()
+    historical["memory"].update({"residual_bound": .05, "gate_logit": -4.0})
+    historical["training"]["split_sha256"] = historical["training"].pop(
+        "split_content_sha256",
+    )
+    loaded = V5Config.from_dict(historical)
+    emitted = loaded.to_dict()
+    assert "residual_bound" not in emitted["memory"]
+    assert "gate_logit" not in emitted["memory"]
+    assert "split_sha256" not in emitted["training"]
+
+    for path in ("config/default.json", "config/memory.json"):
+        current = json.loads(open(path).read())
+        assert "residual_bound" not in current["memory"]
+        assert "gate_logit" not in current["memory"]
+
+
 def test_inference_key_contract_rejects_labels_and_family():
-    validate_inference_keys({"x0", "x1", "input_mask", "reference", "dt", "gravity", "floor_z"})
+    validate_inference_keys(MODEL_INPUT_KEYS)
+    assert "dino" in MODEL_INPUT_KEYS and "neighbour_indices" in MODEL_INPUT_KEYS
     with pytest.raises(ValueError, match="forbidden"):
         validate_inference_keys({"x0", "target"})
     with pytest.raises(ValueError, match="forbidden"):
         validate_inference_keys({"x0", "family"})
+    with pytest.raises(ValueError, match="undeclared"):
+        validate_inference_keys({"x0", "unreviewed_sensor"})
 
 
 def test_split_validation_checks_hash_counts_and_disjointness():
