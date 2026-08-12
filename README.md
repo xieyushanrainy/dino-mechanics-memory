@@ -179,3 +179,11 @@ This path adapts data to the unchanged V5 model. It does not add force or
 family/material inputs. The retained fast rotation adaptation is the
 weighted-Kabsch experiment documented in
 [`docs/NEW_DATASET_COMPATIBILITY.md`](docs/NEW_DATASET_COMPATIBILITY.md).
+
+The matched explicit floor-boundary graph MVP is documented in
+[`docs/FLOOR_BOUNDARY_GRAPH_EXPERIMENT.md`](docs/FLOOR_BOUNDARY_GRAPH_EXPERIMENT.md)
+and launched with:
+
+```csh
+csh -f scripts/train_floor_boundary_graph.csh /absolute/path/to/realistic_1k
+```
