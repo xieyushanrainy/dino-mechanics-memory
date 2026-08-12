@@ -177,11 +177,14 @@ def build_shared_modules(config: V5Config, device="cpu"):
     return (
         V5SharedPhysicalModel(
             values.hidden_dim, values.frames, values.dropout,
-            values.blocks, values.heads,
+            values.blocks, values.heads, values.generic_boundaries,
+            values.boundary_message_dim, values.boundary_top_k,
+            values.kabsch_rotation,
         ).to(device),
         V5InteractionEncoder(
             values.interaction_dim, values.blocks, values.dropout,
             physical_dim=values.hidden_dim,
+            generic_boundaries=values.generic_boundaries,
         ).to(device),
     )
 
@@ -270,6 +273,8 @@ def train_shared_interaction(root, manifest, output, seed, global_checkpoint, us
             reference_shape, rigid_position,
             batch["input_mask"], batch["floor_z"],
             global_output.physical_hidden,
+            batch.get("boundary_point"), batch.get("boundary_normal"),
+            batch.get("boundary_mask"),
         )
         return interaction_auxiliary_loss(
             result.contact_logits, result.event_time, contact, event_time,
@@ -338,6 +343,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
         interaction_output = interaction(
             shape, rigid, batch["input_mask"], batch["floor_z"],
             global_output.physical_hidden,
+            batch.get("boundary_point"), batch.get("boundary_normal"),
+            batch.get("boundary_mask"),
         )
         q = (shape / radius[:, None, None])[:, None].expand(
             -1, config.model.frames, -1, -1,

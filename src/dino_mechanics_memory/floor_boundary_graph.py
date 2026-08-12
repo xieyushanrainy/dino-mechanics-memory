@@ -5,129 +5,111 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor, nn
 
-from .model import masked_mean
-from .rotation_kabsch import PointwiseKabschRotation
+
+BOUNDARY_KEYS = (
+    "boundary_point", "boundary_normal", "boundary_velocity", "boundary_mask",
+)
+
+
+def floor_as_boundary(floor_z: Tensor) -> dict[str, Tensor]:
+    """Backward-compatible one-plane representation of the legacy floor."""
+    batch = floor_z.shape[0]
+    point = floor_z.new_zeros(batch, 1, 3)
+    point[..., 2] = floor_z[:, None]
+    normal = floor_z.new_zeros(batch, 1, 3)
+    normal[..., 2] = 1
+    return {
+        "boundary_point": point,
+        "boundary_normal": normal,
+        "boundary_velocity": floor_z.new_zeros(batch, 1, 3),
+        "boundary_mask": torch.ones(
+            batch, 1, dtype=torch.bool, device=floor_z.device,
+        ),
+    }
 
 
 @dataclass
-class FloorBoundaryOutput:
+class BoundaryGraphOutput:
     point_message: Tensor
     global_message: Tensor
-    edge_weight: Tensor
-    signed_gap: Tensor
+    signed_distance: Tensor
+    selected_weight: Tensor
 
 
-class FloorBoundaryGraph(nn.Module):
-    """Analytic plane node with dynamic point-to-floor interaction edges."""
+class GenericBoundaryGraph(nn.Module):
+    """Permutation-invariant dynamic graph from points to plane boundaries."""
 
-    contract_version = "analytic_floor_boundary_graph_v1"
+    contract_version = "generic_plane_boundary_graph_v1"
 
     def __init__(
-        self, physical_dim: int = 128, message_dim: int = 32,
-        floor_dim: int = 16, cutoff_fraction: float = 0.25,
-        temperature: float = 0.05,
+        self, physical_dim=128, message_dim=32, top_k=2,
+        cutoff_fraction=0.25, temperature=0.05,
     ):
         super().__init__()
         self.message_dim = int(message_dim)
+        self.top_k = int(top_k)
         self.cutoff_fraction = float(cutoff_fraction)
         self.temperature = float(temperature)
-        self.floor_node = nn.Parameter(torch.zeros(floor_dim))
-        # physical + reference xyz + point velocity xyz + signed gap + floor node
+        # hidden + normal(3) + signed distance + normal velocity + tangent(3)
         self.edge = nn.Sequential(
-            nn.LayerNorm(physical_dim + 7 + floor_dim),
-            nn.Linear(physical_dim + 7 + floor_dim, physical_dim), nn.SiLU(),
+            nn.LayerNorm(physical_dim + 8),
+            nn.Linear(physical_dim + 8, physical_dim), nn.SiLU(),
             nn.Linear(physical_dim, message_dim), nn.SiLU(),
         )
 
     def forward(
-        self, physical_hidden: Tensor, provisional_position: Tensor,
-        reference_shape: Tensor, point_mask: Tensor, radius: Tensor,
-        floor_z: Tensor,
-    ) -> FloorBoundaryOutput:
-        frames = provisional_position.shape[1]
-        normalized_position = provisional_position / radius[:, None, None, None]
-        previous = torch.cat((
-            normalized_position[:, :1], normalized_position[:, :-1],
-        ), 1)
-        velocity = normalized_position - previous
-        gap = (
-            provisional_position[..., 2] - floor_z[:, None, None]
-        ) / radius[:, None, None]
-        proximity = torch.sigmoid(
-            (self.cutoff_fraction - gap) / self.temperature,
+        self, physical_hidden: Tensor, position: Tensor, point_mask: Tensor,
+        radius: Tensor, boundary_point: Tensor, boundary_normal: Tensor,
+        boundary_velocity: Tensor, boundary_mask: Tensor,
+    ) -> BoundaryGraphOutput:
+        if not all(value.ndim == expected for value, expected in (
+            (boundary_point, 3), (boundary_normal, 3),
+            (boundary_velocity, 3), (boundary_mask, 2),
+        )):
+            raise ValueError("boundary tensors must have [B,M,3]/[B,M] shape")
+        normal = torch.nn.functional.normalize(boundary_normal, dim=-1, eps=1e-8)
+        relative = position[:, :, :, None] - boundary_point[:, None, None]
+        signed = torch.einsum("btnmi,bmi->btnm", relative, normal)
+        previous = torch.cat((position[:, :1], position[:, :-1]), 1)
+        point_velocity = position - previous
+        relative_velocity = (
+            point_velocity[:, :, :, None] - boundary_velocity[:, None, None]
+        ) / radius[:, None, None, None, None]
+        normal_velocity = torch.einsum(
+            "btnmi,bmi->btnm", relative_velocity, normal,
         )
-        proximity = proximity * point_mask[:, None].to(proximity.dtype)
-        reference = (reference_shape / radius[:, None, None])[:, None].expand(
-            -1, frames, -1, -1,
-        )
-        floor = self.floor_node.view(1, 1, 1, -1).expand(
-            physical_hidden.shape[0], frames, physical_hidden.shape[2], -1,
-        )
-        edge_features = torch.cat((
-            physical_hidden, reference, velocity, gap[..., None], floor,
+        tangent = relative_velocity - normal_velocity[..., None] * normal[:, None, None]
+        normalized_signed = signed / radius[:, None, None, None]
+        valid = boundary_mask[:, None, None].expand_as(normalized_signed)
+        valid = valid & point_mask[:, None, :, None]
+        distance_for_topk = normalized_signed.abs().masked_fill(~valid, torch.inf)
+        k = min(self.top_k, boundary_point.shape[1])
+        _, indices = torch.topk(distance_for_topk, k, dim=-1, largest=False)
+        selected_valid = torch.gather(valid, -1, indices)
+        def select(value):
+            index = indices[..., None].expand(*indices.shape, value.shape[-1])
+            return torch.gather(value, 3, index)
+        selected_normal = select(normal[:, None, None].expand_as(relative))
+        selected_tangent = select(tangent)
+        selected_distance = torch.gather(normalized_signed, -1, indices)
+        selected_velocity = torch.gather(normal_velocity, -1, indices)
+        selected_hidden = physical_hidden[:, :, :, None].expand(-1, -1, -1, k, -1)
+        features = torch.cat((
+            selected_hidden, selected_normal,
+            selected_distance[..., None], selected_velocity[..., None],
+            selected_tangent,
         ), -1)
-        message = self.edge(edge_features) * proximity[..., None]
-        expanded_mask = point_mask[:, None].expand(-1, frames, -1)
-        pooled = masked_mean(message, expanded_mask, dim=2)
-        return FloorBoundaryOutput(message, pooled, proximity, gap)
-
-
-class BoundaryConditionedMotion(nn.Module):
-    """Matched adapter with optional explicit floor-boundary messages."""
-
-    contract_version = "boundary_conditioned_com_kabsch_v1"
-
-    def __init__(
-        self, physical_dim: int = 128, message_dim: int = 32,
-        hidden_dim: int = 128, use_boundary: bool = True,
-    ):
-        super().__init__()
-        self.use_boundary = bool(use_boundary)
-        self.boundary = FloorBoundaryGraph(physical_dim, message_dim)
-        self.rotation_message = nn.Linear(message_dim, physical_dim, bias=False)
-        nn.init.zeros_(self.rotation_message.weight)
-        self.rotation = PointwiseKabschRotation(physical_dim, hidden_dim)
-        self.com_delta = nn.Sequential(
-            nn.LayerNorm(physical_dim + message_dim),
-            nn.Linear(physical_dim + message_dim, hidden_dim), nn.SiLU(),
-            nn.Linear(hidden_dim, 3),
+        weight = torch.sigmoid(
+            (self.cutoff_fraction - selected_distance) / self.temperature,
+        ) * selected_valid
+        messages = self.edge(features) * weight[..., None]
+        point_message = messages.sum(3) / selected_valid.sum(3, keepdim=True).clamp_min(1)
+        point_message = point_message * point_mask[:, None, :, None]
+        point_weight = point_mask[:, None, :, None].to(point_message.dtype)
+        global_message = (
+            (point_message * point_weight).sum(2)
+            / point_weight.sum(2).clamp_min(1)
         )
-        nn.init.zeros_(self.com_delta[-1].weight)
-        nn.init.zeros_(self.com_delta[-1].bias)
-
-    def initialize_rotation(self, source: PointwiseKabschRotation) -> None:
-        self.rotation.load_state_dict(source.state_dict(), strict=True)
-
-    def forward(
-        self, base_com: Tensor, physical_hidden: Tensor,
-        provisional_rotation: Tensor, reference_shape: Tensor,
-        observed_step: Tensor, ballistic_floor_gap: Tensor,
-        point_mask: Tensor, radius: Tensor, floor_z: Tensor,
-    ) -> tuple[Tensor, Tensor, FloorBoundaryOutput]:
-        provisional_position = base_com[:, :, None] + torch.einsum(
-            "bni,btij->btnj", reference_shape, provisional_rotation,
+        return BoundaryGraphOutput(
+            point_message, global_message, normalized_signed, weight,
         )
-        boundary = self.boundary(
-            physical_hidden, provisional_position, reference_shape,
-            point_mask, radius, floor_z,
-        )
-        point_message = boundary.point_message
-        global_message = boundary.global_message
-        if not self.use_boundary:
-            point_message = torch.zeros_like(point_message)
-            global_message = torch.zeros_like(global_message)
-        frames = physical_hidden.shape[1]
-        expanded_mask = point_mask[:, None].expand(-1, frames, -1)
-        pooled_physical = masked_mean(physical_hidden, expanded_mask, dim=2)
-        delta = 0.5 * radius[:, None, None] * torch.tanh(
-            self.com_delta(torch.cat((pooled_physical, global_message), -1))
-        )
-        delta = delta.clone()
-        delta[:, 0] = 0
-        com = base_com + delta
-        rotation, _, _ = self.rotation(
-            physical_hidden + self.rotation_message(point_message),
-            reference_shape, observed_step, ballistic_floor_gap,
-            point_mask, radius,
-        )
-        return com, rotation, boundary

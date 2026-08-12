@@ -87,4 +87,11 @@ def interaction_labels(batch: dict, targets: CanonicalTargets, stages: StageMeta
 
 
 def model_inputs(batch: dict) -> dict:
-    return {key: batch[key] for key in MODEL_INPUT_KEYS}
+    result = {key: batch[key] for key in MODEL_INPUT_KEYS}
+    for key in (
+        "boundary_point", "boundary_normal",
+        "boundary_velocity", "boundary_mask",
+    ):
+        if key in batch:
+            result[key] = batch[key]
+    return result

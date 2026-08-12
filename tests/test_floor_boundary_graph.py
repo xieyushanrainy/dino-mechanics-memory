@@ -1,47 +1,46 @@
 import torch
 
 from dino_mechanics_memory.floor_boundary_graph import (
-    BoundaryConditionedMotion, FloorBoundaryGraph,
+    GenericBoundaryGraph, floor_as_boundary,
 )
-from dino_mechanics_memory.rotation_kabsch import PointwiseKabschRotation
 
 
-def _values():
+def _scene():
     physical = torch.randn(1, 3, 5, 8)
-    reference = torch.randn(1, 5, 3)
-    reference -= reference.mean(1, keepdim=True)
-    position = reference[:, None].expand(-1, 3, -1, -1).clone()
+    position = torch.randn(1, 3, 5, 3)
     mask = torch.ones(1, 5, dtype=torch.bool)
-    return physical, reference, position, mask
+    radius = torch.ones(1)
+    point = torch.tensor([[[0., 0., 0.], [1., 0., 0.]]])
+    normal = torch.tensor([[[0., 0., 1.], [-1., 0., 0.]]])
+    velocity = torch.zeros(1, 2, 3)
+    valid = torch.ones(1, 2, dtype=torch.bool)
+    return physical, position, mask, radius, point, normal, velocity, valid
 
 
-def test_floor_graph_builds_stronger_edges_near_the_plane():
-    physical, reference, position, mask = _values()
-    position[..., 2] = torch.tensor([1.0, 0.2, 0.0])[None, :, None]
-    graph = FloorBoundaryGraph(8, 4, floor_dim=3)
-    output = graph(
-        physical, position, reference, mask, torch.ones(1), torch.zeros(1),
-    )
+def test_legacy_floor_adapter():
+    values = floor_as_boundary(torch.tensor([0.3, -0.2]))
+    assert values["boundary_point"].shape == (2, 1, 3)
+    assert torch.allclose(values["boundary_point"][:, 0, 2], torch.tensor([0.3, -0.2]))
+    assert torch.allclose(values["boundary_normal"][..., 2], torch.ones(2, 1))
+
+
+def test_boundary_graph_accepts_multiple_planes_and_padding():
+    graph = GenericBoundaryGraph(8, 4, top_k=2)
+    values = list(_scene())
+    values[-1][:, 1] = False
+    output = graph(*values)
     assert output.point_message.shape == (1, 3, 5, 4)
     assert output.global_message.shape == (1, 3, 4)
-    assert output.edge_weight[:, 2].mean() > output.edge_weight[:, 0].mean()
+    assert torch.isfinite(output.point_message).all()
 
 
-def test_matched_arms_have_identical_initial_predictions():
-    physical, reference, _, mask = _values()
-    old = PointwiseKabschRotation(8, 16)
-    control = BoundaryConditionedMotion(8, 4, 16, use_boundary=False)
-    boundary = BoundaryConditionedMotion(8, 4, 16, use_boundary=True)
-    control.initialize_rotation(old)
-    boundary.load_state_dict(control.state_dict())
-    base_com = torch.randn(1, 3, 3)
-    provisional_rotation = torch.eye(3).expand(1, 3, 3, 3).clone()
-    args = (
-        base_com, physical, provisional_rotation, reference,
-        torch.randn(1, 5, 3), torch.randn(1, 3, 5),
-        mask, torch.ones(1), torch.zeros(1),
-    )
-    left = control(*args)[:2]
-    right = boundary(*args)[:2]
-    for control_value, boundary_value in zip(left, right):
-        assert torch.allclose(control_value, boundary_value, atol=1e-6)
+def test_boundary_permutation_does_not_change_messages():
+    graph = GenericBoundaryGraph(8, 4, top_k=2)
+    values = _scene()
+    first = graph(*values).point_message
+    order = torch.tensor([1, 0])
+    permuted = graph(
+        *values[:4], values[4][:, order], values[5][:, order],
+        values[6][:, order], values[7][:, order],
+    ).point_message
+    assert torch.allclose(first, permuted, atol=1e-6)

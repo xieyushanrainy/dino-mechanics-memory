@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import torch
 from torch import Tensor, nn
 
 from .physical_trunk import V42RotationAwareSurrogate
 from .trajectory_dataset import MODEL_INPUT_KEYS
+from .floor_boundary_graph import BOUNDARY_KEYS, GenericBoundaryGraph, floor_as_boundary
+from .rotation_kabsch import PointwiseKabschRotation
 
 
 def masked_mean(value: Tensor, mask: Tensor, dim: int = 1) -> Tensor:
@@ -42,12 +44,16 @@ def reconstruct_positions(com: Tensor, rotation: Tensor, reference_shape: Tensor
 class V5SharedPhysicalModel(nn.Module):
     """Random-initialized trunk shared by ballistic-residual COM and rotation."""
 
-    contract_version = "v5_shared_physical_v3"
-
-    def __init__(self, hidden_dim: int = 128, frames: int = 59, dropout: float = 0.1, blocks: int = 4, heads: int = 4):
+    def __init__(self, hidden_dim: int = 128, frames: int = 59, dropout: float = 0.1, blocks: int = 4, heads: int = 4, generic_boundaries: bool = False, boundary_message_dim: int = 32, boundary_top_k: int = 2, kabsch_rotation: bool = False):
         super().__init__()
         self.frames = frames
         self.hidden_dim = hidden_dim
+        self.generic_boundaries = bool(generic_boundaries)
+        self.kabsch_rotation = bool(kabsch_rotation)
+        self.contract_version = (
+            "v5_generic_boundary_kabsch_physical_v1"
+            if self.generic_boundaries else "v5_shared_physical_v3"
+        )
         self.core = V42RotationAwareSurrogate(
             local_mode="zero", hidden_dim=hidden_dim, blocks=blocks,
             heads=heads, dropout=dropout, frames=frames,
@@ -55,12 +61,74 @@ class V5SharedPhysicalModel(nn.Module):
             rotation_parameterization="6d", rotation_attention=False,
             rotation_dynamics=False,
         )
+        if self.generic_boundaries:
+            self.boundary = GenericBoundaryGraph(
+                hidden_dim, boundary_message_dim, boundary_top_k,
+            )
+            self.boundary_to_point = nn.Linear(
+                boundary_message_dim, hidden_dim, bias=False,
+            )
+            self.boundary_to_com = nn.Sequential(
+                nn.LayerNorm(hidden_dim + boundary_message_dim),
+                nn.Linear(hidden_dim + boundary_message_dim, hidden_dim),
+                nn.SiLU(), nn.Linear(hidden_dim, 3),
+            )
+            nn.init.zeros_(self.boundary_to_point.weight)
+            nn.init.zeros_(self.boundary_to_com[-1].weight)
+            nn.init.zeros_(self.boundary_to_com[-1].bias)
+            self.kabsch = PointwiseKabschRotation(hidden_dim, hidden_dim)
 
     def forward(self, **inputs):
         missing = set(MODEL_INPUT_KEYS) - inputs.keys()
         if missing:
             raise ValueError(f"shared physical input is missing {sorted(missing)}")
-        return self.core(**{key: inputs[key] for key in MODEL_INPUT_KEYS})
+        output = self.core(**{key: inputs[key] for key in MODEL_INPUT_KEYS})
+        if not self.generic_boundaries:
+            return output
+        boundaries = (
+            {key: inputs[key] for key in BOUNDARY_KEYS}
+            if all(key in inputs for key in BOUNDARY_KEYS)
+            else floor_as_boundary(inputs["floor_z"])
+        )
+        reference_shape, _, radius = centered_reference(
+            inputs["x1"], inputs["input_mask"],
+        )
+        graph = self.boundary(
+            output.physical_hidden, output.position, inputs["input_mask"], radius,
+            **boundaries,
+        )
+        expanded_mask = inputs["input_mask"][:, None].expand(
+            -1, self.frames, -1,
+        )
+        pooled = masked_mean(output.physical_hidden, expanded_mask, dim=2)
+        com_delta = 0.5 * radius[:, None, None] * torch.tanh(
+            self.boundary_to_com(torch.cat((pooled, graph.global_message), -1))
+        )
+        com_delta = com_delta.clone()
+        com_delta[:, 0] = 0
+        com = output.com + com_delta
+        observed_step = inputs["x1"] - inputs["x0"]
+        ballistic_gap = (
+            output.ballistic_com[:, :, None, 2]
+            + reference_shape[:, None, :, 2]
+            - inputs["floor_z"][:, None, None]
+        )
+        rotation, representation, _ = self.kabsch(
+            output.physical_hidden + self.boundary_to_point(graph.point_message),
+            reference_shape, observed_step, ballistic_gap,
+            inputs["input_mask"], radius,
+        )
+        position = com[:, :, None] + torch.einsum(
+            "bni,btij->btnj", reference_shape, rotation,
+        )
+        return replace(
+            output, com=com, rotation=rotation,
+            rotation_representation=representation, position=position,
+            physical_hidden=(
+                output.physical_hidden
+                + self.boundary_to_point(graph.point_message)
+            ),
+        )
 
     def trunk_parameters(self):
         prefixes = ("initial_node.", "initial_graph.", "time_projection.", "token.", "blocks.")
@@ -93,11 +161,14 @@ class InteractionOutput:
 class V5InteractionEncoder(nn.Module):
     """Causal pointwise latent with training-only contact/time auxiliaries."""
 
-    contract_version = "v5_shared_interaction_v3"
-
-    def __init__(self, hidden_dim: int = 128, blocks: int = 4, dropout: float = 0.1, physical_dim: int = 0):
+    def __init__(self, hidden_dim: int = 128, blocks: int = 4, dropout: float = 0.1, physical_dim: int = 0, generic_boundaries: bool = False):
         super().__init__()
         self.physical_dim = int(physical_dim)
+        self.generic_boundaries = bool(generic_boundaries)
+        self.contract_version = (
+            "v5_generic_boundary_interaction_v1"
+            if self.generic_boundaries else "v5_shared_interaction_v3"
+        )
         self.input = nn.Linear(10 + self.physical_dim, hidden_dim)
         self.blocks = nn.ModuleList(ResidualBlock(hidden_dim, dropout) for _ in range(blocks))
         self.contact_head = nn.Sequential(nn.LayerNorm(hidden_dim), nn.Linear(hidden_dim, 1))
@@ -106,11 +177,23 @@ class V5InteractionEncoder(nn.Module):
             nn.Linear(hidden_dim, 1), nn.Tanh(),
         )
 
-    def forward(self, reference_shape: Tensor, rigid_position: Tensor, point_mask: Tensor, floor_z: Tensor, physical_hidden: Tensor | None = None) -> InteractionOutput:
+    def forward(self, reference_shape: Tensor, rigid_position: Tensor, point_mask: Tensor, floor_z: Tensor, physical_hidden: Tensor | None = None, boundary_point: Tensor | None = None, boundary_normal: Tensor | None = None, boundary_mask: Tensor | None = None) -> InteractionOutput:
         radius = torch.linalg.vector_norm(reference_shape, dim=-1).masked_fill(~point_mask, 0).amax(1).clamp_min(1e-6)
         q = reference_shape / radius[:, None, None]
         rigid = rigid_position / radius[:, None, None, None]
-        floor = floor_z[:, None, None, None].expand(*rigid.shape[:-1], 1) / radius[:, None, None, None]
+        if self.generic_boundaries:
+            if boundary_point is None or boundary_normal is None or boundary_mask is None:
+                values = floor_as_boundary(floor_z)
+                boundary_point = values["boundary_point"]
+                boundary_normal = values["boundary_normal"]
+                boundary_mask = values["boundary_mask"]
+            normal = torch.nn.functional.normalize(boundary_normal, dim=-1, eps=1e-8)
+            delta = rigid_position[:, :, :, None] - boundary_point[:, None, None]
+            distance = torch.einsum("btnmi,bmi->btnm", delta, normal)
+            distance = distance.masked_fill(~boundary_mask[:, None, None], torch.inf)
+            floor = distance.amin(-1, keepdim=True) / radius[:, None, None, None]
+        else:
+            floor = floor_z[:, None, None, None].expand(*rigid.shape[:-1], 1) / radius[:, None, None, None]
         q_time = q[:, None].expand(-1, rigid.shape[1], -1, -1)
         features = [q_time, rigid, floor, q_time * rigid]
         if self.physical_dim:

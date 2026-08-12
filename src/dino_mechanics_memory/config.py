@@ -18,6 +18,10 @@ class ModelConfig:
     blocks: int = 4
     heads: int = 4
     dropout: float = 0.1
+    generic_boundaries: bool = False
+    boundary_message_dim: int = 32
+    boundary_top_k: int = 2
+    kabsch_rotation: bool = False
 
     def validate(self) -> None:
         if self.frames != 59:
@@ -28,6 +32,10 @@ class ModelConfig:
             raise ValueError("hidden_dim must be divisible by heads")
         if not 0 <= self.dropout < 1:
             raise ValueError("dropout must lie in [0, 1)")
+        if self.boundary_message_dim <= 0 or self.boundary_top_k <= 0:
+            raise ValueError("boundary dimensions must be positive")
+        if self.kabsch_rotation and not self.generic_boundaries:
+            raise ValueError("integrated Kabsch requires generic boundaries")
 
 
 @dataclass(frozen=True)

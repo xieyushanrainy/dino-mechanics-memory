@@ -326,3 +326,14 @@ mechanism for changing momentum or state transitions. This result rejects this
 specific conditioning implementation, not every possible structured contact
 or boundary model. The implementation was removed; historical checkpoints may
 remain under `runs/prospective_contact_ablation_v1/`.
+
+## Frozen explicit floor-boundary adapter
+
+This removed matched ablation placed an analytic point-to-floor graph after
+the frozen global and weighted-Kabsch predictors. The boundary graph was active
+but produced negligible rigid improvements over its parameter-matched control:
+two-seed COM `0.779082 -> 0.779079`, rotation `41.564 -> 41.549` degrees,
+floor-gap MAE `0.111747 -> 0.111723`, and penetration rate `66.886% -> 66.758%`.
+Every run selected epoch 1. The result showed that a post-hoc frozen correction
+interface was insufficient; that implementation was replaced by the generic
+boundary capability integrated into the from-scratch global pipeline.

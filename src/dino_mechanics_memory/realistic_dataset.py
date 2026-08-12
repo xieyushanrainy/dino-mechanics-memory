@@ -130,5 +130,13 @@ class RealisticImpulseDataset(Dataset):
             "dt": torch.tensor(static["dt"], dtype=torch.float32),
             "gravity": static["gravity"],
             "floor_z": torch.tensor(static["floor_z"], dtype=torch.float32),
+            "boundary_point": torch.tensor(
+                [[0.0, 0.0, static["floor_z"]]], dtype=torch.float32,
+            ),
+            "boundary_normal": torch.tensor(
+                [[0.0, 0.0, 1.0]], dtype=torch.float32,
+            ),
+            "boundary_velocity": torch.zeros(1, 3, dtype=torch.float32),
+            "boundary_mask": torch.ones(1, dtype=torch.bool),
             **graph,
         }
