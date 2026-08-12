@@ -192,3 +192,25 @@ cumulative stage time; each completed seed reports end-to-end and total
 pipeline minutes. These measurements, rather than an assumed GPU throughput,
 determine whether a particular RTX 4060 installation can finish within the
 11-hour window.
+
+### Fast weighted-Kabsch rotation MVP
+
+The optional fast rotation experiment protects each matching-seed global
+checkpoint and trains only a shallow pointwise adapter. The adapter predicts
+per-point motion evidence and confidence; differentiable weighted Kabsch
+produces the proper rotation matrix. Its objective is pi-normalized SO(3)
+geodesic error plus a `0.25` key-horizon term. COM and the physical trunk are
+hash-protected and cannot change. This experiment does not replace the global
+checkpoint or automatically alter Stages 2 and 3.
+
+```csh
+mkdir -p runs/rotation_kabsch_fast_v1
+nohup csh -f scripts/train_rotation_kabsch_fast.csh \
+  /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
+  >& runs/rotation_kabsch_fast_v1/console.log &
+echo $! >! runs/rotation_kabsch_fast_v1/launcher.pid
+```
+
+It runs seeds 42 and 123 for at most 30 epochs each, with early stopping after
+8 non-improving epochs. Use the printed epoch durations to verify the local
+two-hour budget.
