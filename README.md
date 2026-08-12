@@ -177,3 +177,13 @@ csh -f scripts/train_external_force.csh /absolute/path/to/realistic_1k
 
 This path adapts data to the unchanged V5 model. It does not add force or
 family/material inputs.
+
+The optional seed-42 floor-aware COM/Kabsch fine-tuning stage is launched with:
+
+```csh
+csh -f scripts/finetune_floor_kabsch.csh /absolute/path/to/realistic_1k
+```
+
+It initializes from the matching seed-42 global and weighted-Kabsch
+checkpoints, freezes the physical trunk, and writes a separate combined
+checkpoint under `runs/floor_aware_kabsch_v1/seed42/`.
