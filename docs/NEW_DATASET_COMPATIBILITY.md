@@ -215,25 +215,6 @@ It runs seeds 42 and 123 for at most 30 epochs each, with early stopping after
 8 non-improving epochs. Use the printed epoch durations to verify the local
 two-hour budget.
 
-### Floor-aware seed-42 fine-tuning MVP
-
-After the weighted-Kabsch seed-42 run, the optional floor-aware stage freezes
-the physical feature trunk and updates only the COM residual head and Kabsch
-adapter. It retains the original COM and geodesic rotation supervision, then
-adds radius-normalized rigid-envelope clearance matching, an asymmetric floor
-penetration penalty, and contact-phase clearance-velocity matching. This is a
-separate experiment and does not overwrite the global or Kabsch checkpoints.
-
-```csh
-mkdir -p runs/floor_aware_kabsch_v1
-nohup csh -f scripts/finetune_floor_kabsch.csh \
-  /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
-  >& runs/floor_aware_kabsch_v1/console.log &
-echo $! >! runs/floor_aware_kabsch_v1/launcher.pid
-```
-
-The launcher expects the matching inputs at
-`runs/external_force_geodesic_v1/global/seed42/best.pt` and
-`runs/rotation_kabsch_fast_v1/seed42/best.pt`. It trains for at most 20 epochs
-at learning rate `5e-5`, with early stopping after 6 non-improving epochs, and
-writes `runs/floor_aware_kabsch_v1/seed42/best.pt`.
+The later floor-aware and prospective-contact adaptations did not improve the
+retained motion model and have been removed from supported code. Their exact
+results are preserved in [`FAILED_EXPERIMENTS.md`](FAILED_EXPERIMENTS.md).

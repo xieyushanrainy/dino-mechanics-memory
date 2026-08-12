@@ -265,3 +265,64 @@ that mandatory memory can predict a substantial full deformation field.
 
 Its remaining seed instability is documented in the architecture record and is
 not resolved by the failed experiments above.
+
+## External-force floor-aware COM/Kabsch fine-tuning
+
+This removed seed-42 experiment initialized from the retained global and
+weighted-Kabsch checkpoints. It froze the physical trunk and fine-tuned only
+the COM residual head and Kabsch adapter. The original COM and geodesic
+rotation objectives were augmented with rigid-envelope floor-gap matching, an
+asymmetric penetration penalty, and contact-phase clearance-velocity matching.
+
+The best composite validation checkpoint occurred at epoch 5 (`0.823112`), and
+training stopped at epoch 11. Full unsealed validation evaluation over 120
+trajectories gave:
+
+| Metric | Retained Kabsch | Floor-aware | Relative change |
+|---|---:|---:|---:|
+| Radius-normalized COM error | 0.472029 | 0.479915 | +1.67% |
+| SO(3) rotation error | 29.361 degrees | 29.396 degrees | +0.12% |
+| Rigid-envelope floor-gap MAE | 0.133200 | 0.138595 | +4.05% |
+| Penetrating-frame rate | 53.77% | 47.84% | -11.03% |
+| Mean penetration over all frames | 0.085920 | 0.074218 | -13.62% |
+| Floating-at-target-contact rate | 26.74% | 34.63% | +29.52% |
+
+Observed: penetration frequency and average penetration decreased, but COM and
+gap accuracy worsened and floating increased substantially. The loss therefore
+encouraged an upward-clearance shortcut rather than better contact dynamics.
+The checkpoint was not promoted and the implementation was removed. Run
+artifacts may remain under `runs/floor_aware_kabsch_v1/` as historical evidence.
+
+## External-force prospective-contact matched ablation
+
+This removed two-seed experiment tested whether causal contact predictions
+could improve COM and weighted-Kabsch rotation. A prospective encoder consumed
+only observations, geometry, frozen physical features, ballistic rollout and
+floor information. For each seed, identically initialized motion adapters were
+trained with either the predicted contact features (`contact`) or exactly zero
+in the same channels (`control`).
+
+On the rigid validation cohort, the two-seed means were:
+
+| Metric | Zero-contact control | Prospective contact | Contact minus control |
+|---|---:|---:|---:|
+| Radius-normalized COM error | 0.778828 | 0.778807 | -0.000021 |
+| SO(3) rotation error | 41.730 degrees | 41.735 degrees | +0.005 degrees |
+| Rigid-envelope floor-gap MAE | 0.111839 | 0.111720 | -0.000120 |
+| Penetrating-frame rate | 67.966% | 67.924% | -0.042 percentage points |
+| Floating-at-target-contact rate | 14.189% | 14.189% | unchanged |
+| Excess-bounce rate | 7.502% | 7.549% | +0.047 percentage points |
+
+Both motion arms selected epoch 1. Their composite validation scores were
+nearly identical: `0.923043` versus `0.923049` for seed 42, and `0.930378`
+versus `0.929984` for seed 123. The predictor retained weak ranking signal on
+rigid point contact (approximate AUC `0.723` and `0.669`) but produced no
+probability above `0.5`; best pointwise F1 was only `0.113` and `0.060`.
+
+Observed: the contact treatment produced no meaningful or reproducible rigid
+motion improvement over the parameter-matched control. Interpretation: the
+weak, imbalanced auxiliary contact representation provided no effective
+mechanism for changing momentum or state transitions. This result rejects this
+specific conditioning implementation, not every possible structured contact
+or boundary model. The implementation was removed; historical checkpoints may
+remain under `runs/prospective_contact_ablation_v1/`.
