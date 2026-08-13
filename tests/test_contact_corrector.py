@@ -2,7 +2,8 @@ import torch
 
 from dino_mechanics_memory.contact_corrector import (
     GaussianAngularContactCorrector, GaussianContactRigidCorrector,
-    axis_angle_rotation, point_plane_distance,
+    JointGaussianContactStateCorrector, axis_angle_rotation,
+    point_plane_distance,
 )
 
 
@@ -84,3 +85,14 @@ def test_angular_corrector_preserves_rigidity_and_nonpenetration():
         "bni,btij->btnj", shape, output.rotation,
     )
     assert torch.allclose(output.position, reconstructed, atol=1e-6)
+
+
+def test_joint_corrector_updates_one_rigid_state_and_preserves_constraints():
+    com, rotation, shape, physical, mask, radius, observed, point, normal, valid = _inputs()
+    model = JointGaussianContactStateCorrector(physical_dim=8, hidden_dim=16)
+    output = model(com, rotation, shape, physical, mask, radius, observed, point, normal, valid)
+    reconstructed = output.com[:, :, None] + torch.einsum("bni,btij->btnj", shape, output.rotation)
+    assert torch.allclose(output.position, reconstructed, atol=1e-6)
+    assert output.position[..., 2].amin() >= -1e-6
+    assert output.linear_correction.shape == (2, 5, 3)
+    assert output.angular_correction.shape == (2, 5, 3)

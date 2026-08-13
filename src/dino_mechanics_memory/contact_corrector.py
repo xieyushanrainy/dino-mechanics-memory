@@ -376,3 +376,173 @@ def angular_contact_loss(
     pre_contact_change = (proposal_change * pre).sum() / pre.sum().clamp_min(1)
     total = post_rotation + 0.5 * late_rotation + 0.25 * post_points + 0.5 * pre_contact_change
     return AngularContactLoss(total, post_rotation, late_rotation, post_points, pre_contact_change)
+
+
+@dataclass
+class JointContactOutput:
+    com: Tensor
+    rotation: Tensor
+    position: Tensor
+    contact_strength: Tensor
+    minimum_distance: Tensor
+    linear_correction: Tensor
+    angular_correction: Tensor
+
+
+class JointGaussianContactStateCorrector(nn.Module):
+    """One recurrent contact state jointly updating translation and rotation."""
+
+    contract_version = "joint_gaussian_contact_state_corrector_v1"
+
+    def __init__(self, physical_dim=128, hidden_dim=128, sigma=0.08, max_angle=0.35):
+        super().__init__()
+        self.sigma = float(sigma)
+        self.max_angle = float(max_angle)
+        # context + strength/distance + normal/arm/torque + proposal/current
+        # linear velocity + proposal rotation 6D + previous angular residual + time
+        feature_dim = physical_dim + 2 + 3 + 3 + 3 + 3 + 3 + 6 + 3 + 1
+        self.input = nn.Sequential(
+            nn.LayerNorm(feature_dim), nn.Linear(feature_dim, hidden_dim), nn.SiLU(),
+        )
+        self.recurrent = nn.GRUCell(hidden_dim, hidden_dim)
+        self.linear_delta = nn.Linear(hidden_dim, 3)
+        self.angular_delta = nn.Linear(hidden_dim, 3)
+        self.activation = nn.Linear(hidden_dim, 1)
+        for head in (self.linear_delta, self.angular_delta, self.activation):
+            nn.init.zeros_(head.weight)
+            nn.init.zeros_(head.bias)
+        nn.init.constant_(self.activation.bias, -2.0)
+
+    def forward(
+        self, proposal_com: Tensor, proposal_rotation: Tensor,
+        reference_shape: Tensor, physical_hidden: Tensor, point_mask: Tensor,
+        radius: Tensor, observed_com: Tensor, boundary_point: Tensor,
+        boundary_normal: Tensor, boundary_mask: Tensor | None = None,
+        boundary_velocity: Tensor | None = None,
+    ) -> JointContactOutput:
+        del boundary_velocity
+        if boundary_mask is None:
+            boundary_mask = torch.ones(
+                boundary_point.shape[:2], dtype=torch.bool,
+                device=boundary_point.device,
+            )
+        batch, frames = proposal_com.shape[:2]
+        normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+        hidden = proposal_com.new_zeros(batch, self.recurrent.hidden_size)
+        previous_com = observed_com
+        previous_velocity = proposal_com[:, 0] - observed_com
+        previous_proposal = observed_com
+        previous_angular = proposal_com.new_zeros(batch, 3)
+        batch_index = torch.arange(batch, device=proposal_com.device)
+        coms, rotations, positions = [], [], []
+        strengths, minima, linear_changes, angular_changes = [], [], [], []
+
+        for frame in range(frames):
+            proposal_velocity = proposal_com[:, frame] - previous_proposal
+            proposal_points = previous_com[:, None] + proposal_velocity[:, None] + torch.einsum(
+                "bni,bij->bnj", reference_shape, proposal_rotation[:, frame],
+            )
+            distance = point_plane_distance(proposal_points, boundary_point, normal)
+            valid = point_mask[:, :, None] & boundary_mask[:, None]
+            normalized = distance.masked_fill(~valid, torch.inf) / radius[:, None, None]
+            gaussian = torch.exp(-0.5 * (normalized.clamp_min(0) / self.sigma).square())
+            gaussian = torch.where(normalized < 0, torch.ones_like(gaussian), gaussian)
+            incoming = torch.einsum("bi,bmi->bm", proposal_velocity, normal)
+            approach = torch.sigmoid(-incoming / (0.02 * radius[:, None]).clamp_min(1e-6))
+            weight = (gaussian * approach[:, None]).masked_fill(~valid, 0.0)
+            strength = weight.amax((1, 2))
+            flat_index = weight.reshape(batch, -1).argmax(1)
+            boundary_index = flat_index.remainder(boundary_point.shape[1])
+            point_index = torch.div(flat_index, boundary_point.shape[1], rounding_mode="floor")
+            selected_normal = normal[batch_index, boundary_index]
+            selected_point = proposal_points[batch_index, point_index]
+            arm = (selected_point - previous_com) / radius[:, None]
+            torque = torch.linalg.cross(arm, selected_normal, dim=-1)
+            pooled = (physical_hidden[:, frame] * point_mask[..., None]).sum(1)
+            pooled = pooled / point_mask.sum(1, keepdim=True).clamp_min(1)
+            feature = torch.cat((
+                pooled, strength[:, None], normalized.amin((1, 2))[:, None].clamp(-1, 2),
+                selected_normal, arm, torque,
+                proposal_velocity / radius[:, None], previous_velocity / radius[:, None],
+                proposal_rotation[:, frame, :2].reshape(batch, 6), previous_angular,
+                proposal_com.new_full((batch, 1), frame / max(frames - 1, 1)),
+            ), -1)
+            hidden = self.recurrent(self.input(feature), hidden)
+            gate = strength[:, None] * torch.sigmoid(self.activation(hidden))
+            linear_delta = gate * 0.25 * radius[:, None] * torch.tanh(self.linear_delta(hidden))
+            angular_delta = gate * self.max_angle * torch.tanh(self.angular_delta(hidden))
+            velocity = proposal_velocity + linear_delta
+            rotation = proposal_rotation[:, frame] @ axis_angle_rotation(angular_delta)
+            com, position, minimum = GaussianContactRigidCorrector._project(
+                previous_com + velocity, rotation, reference_shape, point_mask,
+                boundary_point, normal, boundary_mask,
+            )
+            coms.append(com); rotations.append(rotation); positions.append(position)
+            strengths.append(strength); minima.append(minimum / radius)
+            linear_changes.append(com - proposal_com[:, frame]); angular_changes.append(angular_delta)
+            previous_velocity = com - previous_com
+            previous_com = com
+            previous_proposal = proposal_com[:, frame]
+            previous_angular = angular_delta
+        return JointContactOutput(
+            torch.stack(coms, 1), torch.stack(rotations, 1), torch.stack(positions, 1),
+            torch.stack(strengths, 1), torch.stack(minima, 1),
+            torch.stack(linear_changes, 1), torch.stack(angular_changes, 1),
+        )
+
+
+@dataclass
+class JointContactLoss:
+    total: Tensor
+    post_com: Tensor
+    post_rotation: Tensor
+    late_rotation: Tensor
+    post_points: Tensor
+    contact_gap: Tensor
+    pre_change: Tensor
+
+
+def joint_contact_loss(
+    output: JointContactOutput, target_com: Tensor, target_rotation: Tensor,
+    target_position: Tensor, target_mask: Tensor, valid_rotation: Tensor,
+    proposal_com: Tensor, proposal_rotation: Tensor, radius: Tensor,
+    boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
+    contact_fraction=0.02,
+) -> JointContactLoss:
+    from .canonical_geometry import rotation_geodesic
+    target_distance = point_plane_distance(target_position, boundary_point, boundary_normal)
+    boundary_valid = target_mask[..., None] & boundary_mask[:, None, None]
+    target_minimum = target_distance.masked_fill(~boundary_valid, torch.inf).amin((2, 3))
+    contact = target_minimum <= contact_fraction * radius[:, None]
+    occurred = contact.long().cumsum(1).gt(0)
+    frame_valid = target_mask.any(2)
+    post = occurred & frame_valid
+    post_rotation_valid = post & valid_rotation
+    com_error = F.smooth_l1_loss(
+        (output.com - target_com) / radius[:, None, None],
+        torch.zeros_like(output.com), reduction="none", beta=0.02,
+    ).sum(-1)
+    post_com = (com_error * post).sum() / post.sum().clamp_min(1)
+    angle = rotation_geodesic(output.rotation, target_rotation) / torch.pi
+    post_rotation = (angle * post_rotation_valid).sum() / post_rotation_valid.sum().clamp_min(1)
+    late = post_rotation_valid & (
+        torch.arange(post.shape[1], device=post.device)[None] >= max(post.shape[1] - 12, 0)
+    )
+    late_rotation = (angle * late).sum() / late.sum().clamp_min(1)
+    point_error = torch.linalg.vector_norm(output.position - target_position, dim=-1) / radius[:, None, None]
+    post_points = (point_error * target_mask * occurred[..., None]).sum()
+    post_points = post_points / (target_mask * occurred[..., None]).sum().clamp_min(1)
+    gap = torch.relu(output.minimum_distance - contact_fraction)
+    contact_gap = (gap.square() * contact).sum() / contact.sum().clamp_min(1)
+    linear_change = torch.linalg.vector_norm(output.com - proposal_com, dim=-1) / radius[:, None]
+    angular_change = rotation_geodesic(output.rotation, proposal_rotation) / torch.pi
+    pre = (~occurred) & frame_valid
+    pre_change = ((linear_change + angular_change) * pre).sum() / pre.sum().clamp_min(1)
+    total = (
+        post_com + post_rotation + 0.5 * late_rotation + 0.25 * post_points
+        + 5.0 * contact_gap + 0.5 * pre_change
+    )
+    return JointContactLoss(
+        total, post_com, post_rotation, late_rotation, post_points,
+        contact_gap, pre_change,
+    )
