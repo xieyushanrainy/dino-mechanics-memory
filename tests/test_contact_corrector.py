@@ -64,6 +64,16 @@ def test_axis_angle_rotation_is_proper():
     assert torch.allclose(torch.linalg.det(rotation), torch.ones(1), atol=1e-5)
 
 
+def test_axis_angle_rotation_has_first_order_gradient_at_identity():
+    vector = torch.zeros(1, 3, requires_grad=True)
+    rotation = axis_angle_rotation(vector)
+    # Off-diagonal entries are first-order in the corresponding rotation
+    # vector component; a zero gradient here makes a zero-initialized head dead.
+    rotation[0, 0, 1].backward()
+    assert vector.grad is not None
+    assert vector.grad.abs().sum() > 0
+
+
 def test_angular_corrector_preserves_rigidity_and_nonpenetration():
     com, rotation, shape, physical, mask, radius, _, point, normal, valid = _inputs()
     model = GaussianAngularContactCorrector(physical_dim=8, hidden_dim=16)

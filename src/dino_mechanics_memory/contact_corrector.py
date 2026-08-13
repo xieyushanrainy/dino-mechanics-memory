@@ -209,20 +209,36 @@ def contact_corrector_loss(
 
 
 def axis_angle_rotation(vector: Tensor) -> Tensor:
-    """Differentiable row-vector SO(3) exponential map."""
-    angle = torch.linalg.vector_norm(vector, dim=-1, keepdim=True)
-    axis = vector / angle.clamp_min(1e-8)
-    x, y, z = axis.unbind(-1)
+    """Differentiable SO(3) exponential map with a finite identity gradient.
+
+    Rodrigues is written directly in terms of the rotation-vector matrix K,
+    avoiding axis normalization at zero. Taylor branches keep sin(a)/a and
+    (1-cos(a))/a² differentiable around the identity.
+    """
+    angle_squared = vector.square().sum(-1, keepdim=True)
+    angle = torch.sqrt(angle_squared.clamp_min(1e-16))
+    x, y, z = vector.unbind(-1)
     zero = torch.zeros_like(x)
-    skew = torch.stack((
+    skew_vector = torch.stack((
         zero, -z, y, z, zero, -x, -y, x, zero,
     ), -1).reshape(*vector.shape[:-1], 3, 3)
     identity = torch.eye(3, dtype=vector.dtype, device=vector.device)
     identity = identity.expand(*vector.shape[:-1], 3, 3)
-    sine = torch.sin(angle)[..., None]
-    cosine = torch.cos(angle)[..., None]
-    rotation = identity + sine * skew + (1 - cosine) * (skew @ skew)
-    return torch.where((angle > 1e-7)[..., None], rotation, identity + skew * angle[..., None])
+    small = angle_squared < 1e-6
+    sinc = torch.where(
+        small,
+        1 - angle_squared / 6 + angle_squared.square() / 120,
+        torch.sin(angle) / angle.clamp_min(1e-8),
+    )
+    cosc = torch.where(
+        small,
+        0.5 - angle_squared / 24 + angle_squared.square() / 720,
+        (1 - torch.cos(angle)) / angle_squared.clamp_min(1e-16),
+    )
+    return (
+        identity + sinc[..., None] * skew_vector
+        + cosc[..., None] * (skew_vector @ skew_vector)
+    )
 
 
 @dataclass
