@@ -25,7 +25,9 @@ def _inputs(floor=0.0):
 def test_corrector_is_finite_and_nonpenetrating():
     model = GaussianContactRigidCorrector(physical_dim=8, hidden_dim=16)
     values = _inputs()
-    output = model(*values)
+    output = model(
+        *values, boundary_velocity=torch.zeros(2, 1, 3),
+    )
     assert output.position.shape == (2, 5, 6, 3)
     assert torch.isfinite(output.position).all()
     assert output.position[..., 2].amin() >= -1e-6

@@ -86,8 +86,18 @@ class GaussianContactRigidCorrector(nn.Module):
         self, proposal_com: Tensor, proposal_rotation: Tensor,
         reference_shape: Tensor, physical_hidden: Tensor, point_mask: Tensor,
         radius: Tensor, observed_com: Tensor, boundary_point: Tensor,
-        boundary_normal: Tensor, boundary_mask: Tensor,
+        boundary_normal: Tensor, boundary_mask: Tensor | None = None,
+        boundary_velocity: Tensor | None = None,
     ) -> ContactCorrectionOutput:
+        # Reserved for moving-plane contact. The current MVP datasets contain
+        # static boundaries, but accepting the complete boundary contract keeps
+        # this module compatible with model_inputs/floor_as_boundary.
+        del boundary_velocity
+        if boundary_mask is None:
+            boundary_mask = torch.ones(
+                boundary_point.shape[:2], dtype=torch.bool,
+                device=boundary_point.device,
+            )
         batch, frames = proposal_com.shape[:2]
         normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
         hidden = proposal_com.new_zeros(batch, self.recurrent.hidden_size)
