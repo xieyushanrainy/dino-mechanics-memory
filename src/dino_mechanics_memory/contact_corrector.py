@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F
+
+
+@dataclass
+class ContactCorrectionOutput:
+    com: Tensor
+    position: Tensor
+    contact_strength: Tensor
+    minimum_distance: Tensor
+    correction: Tensor
+
+
+def point_plane_distance(
+    position: Tensor, boundary_point: Tensor, boundary_normal: Tensor,
+) -> Tensor:
+    """Signed point-to-plane distance for [...,N,3] and [B,M,3]."""
+    normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    boundary_shape = (
+        boundary_point.shape[0], *([1] * (position.ndim - 2)),
+        boundary_point.shape[1], boundary_point.shape[2],
+    )
+    relative = position[..., None, :] - boundary_point.view(boundary_shape)
+    expanded_normal = normal.view(
+        normal.shape[0], *([1] * (position.ndim - 2)),
+        normal.shape[1], normal.shape[2],
+    )
+    return (relative * expanded_normal).sum(-1)
+
+
+class GaussianContactRigidCorrector(nn.Module):
+    """Contact-local recurrent correction of a frozen rigid trajectory proposal.
+
+    The learned state changes COM velocity only. Rotation remains the frozen
+    weighted-Kabsch proposal, and an explicit plane projection guarantees that
+    the reconstructed rigid body is not left behind a valid boundary plane.
+    """
+
+    contract_version = "gaussian_contact_rigid_corrector_v1"
+
+    def __init__(self, physical_dim: int = 128, hidden_dim: int = 96, sigma=0.08):
+        super().__init__()
+        self.sigma = float(sigma)
+        # physical context + contact strength/distance + normal/contact arm +
+        # proposal/current velocity + normalized time
+        feature_dim = physical_dim + 2 + 3 + 3 + 3 + 3 + 1
+        self.input = nn.Sequential(
+            nn.LayerNorm(feature_dim), nn.Linear(feature_dim, hidden_dim), nn.SiLU(),
+        )
+        self.recurrent = nn.GRUCell(hidden_dim, hidden_dim)
+        self.velocity_delta = nn.Linear(hidden_dim, 3)
+        self.activation = nn.Linear(hidden_dim, 1)
+        nn.init.zeros_(self.velocity_delta.weight)
+        nn.init.zeros_(self.velocity_delta.bias)
+        nn.init.zeros_(self.activation.weight)
+        nn.init.constant_(self.activation.bias, -2.0)
+
+    @staticmethod
+    def _project(
+        com: Tensor, rotation: Tensor, reference_shape: Tensor,
+        point_mask: Tensor, boundary_point: Tensor, boundary_normal: Tensor,
+        boundary_mask: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+        rotated = torch.einsum("bni,bij->bnj", reference_shape, rotation)
+        position = com[:, None] + rotated
+        distance = point_plane_distance(position, boundary_point, normal)
+        valid = point_mask[:, :, None] & boundary_mask[:, None, :]
+        minimum = distance.masked_fill(~valid, torch.inf).amin(1)
+        depth = torch.relu(-minimum).masked_fill(~boundary_mask, 0.0)
+        # Simultaneously resolving active planes is permutation invariant and
+        # is exact for the common single-floor case.
+        projection = (depth[..., None] * normal).sum(1)
+        com = com + projection
+        position = com[:, None] + rotated
+        final_distance = point_plane_distance(position, boundary_point, normal)
+        final_minimum = final_distance.masked_fill(~valid, torch.inf).amin((1, 2))
+        return com, position, final_minimum
+
+    def forward(
+        self, proposal_com: Tensor, proposal_rotation: Tensor,
+        reference_shape: Tensor, physical_hidden: Tensor, point_mask: Tensor,
+        radius: Tensor, observed_com: Tensor, boundary_point: Tensor,
+        boundary_normal: Tensor, boundary_mask: Tensor,
+    ) -> ContactCorrectionOutput:
+        batch, frames = proposal_com.shape[:2]
+        normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+        hidden = proposal_com.new_zeros(batch, self.recurrent.hidden_size)
+        previous_com = observed_com
+        previous_velocity = proposal_com[:, 0] - observed_com
+        previous_proposal = observed_com
+        outputs, strengths, minima, corrections = [], [], [], []
+
+        for frame in range(frames):
+            proposal_velocity = proposal_com[:, frame] - previous_proposal
+            rotated = torch.einsum(
+                "bni,bij->bnj", reference_shape, proposal_rotation[:, frame],
+            )
+            candidate_points = previous_com[:, None] + proposal_velocity[:, None] + rotated
+            distance = point_plane_distance(candidate_points, boundary_point, normal)
+            valid = point_mask[:, :, None] & boundary_mask[:, None, :]
+            distance = distance.masked_fill(~valid, torch.inf)
+            normalized = distance / radius[:, None, None]
+            gaussian = torch.exp(-0.5 * (normalized.clamp_min(0) / self.sigma).square())
+            gaussian = torch.where(normalized < 0, torch.ones_like(gaussian), gaussian)
+            gaussian = gaussian.masked_fill(~valid, 0.0)
+            incoming = torch.einsum("bi,bmi->bm", proposal_velocity, normal)
+            approach = torch.sigmoid(-incoming / (0.02 * radius[:, None]).clamp_min(1e-6))
+            weight = gaussian * approach[:, None]
+            strength = weight.amax((1, 2))
+            flat = weight.reshape(batch, -1)
+            flat_index = flat.argmax(1)
+            boundary_index = flat_index.remainder(boundary_point.shape[1])
+            point_index = torch.div(flat_index, boundary_point.shape[1], rounding_mode="floor")
+            selected_normal = normal[torch.arange(batch, device=normal.device), boundary_index]
+            selected_point = candidate_points[
+                torch.arange(batch, device=normal.device), point_index,
+            ]
+            contact_arm = (selected_point - previous_com) / radius[:, None]
+            minimum = normalized.amin((1, 2))
+            pooled = (physical_hidden[:, frame] * point_mask[..., None]).sum(1)
+            pooled = pooled / point_mask.sum(1, keepdim=True).clamp_min(1)
+            feature = torch.cat((
+                pooled, strength[:, None], minimum[:, None].clamp(-1, 2),
+                selected_normal, contact_arm,
+                proposal_velocity / radius[:, None],
+                previous_velocity / radius[:, None],
+                proposal_com.new_full((batch, 1), frame / max(frames - 1, 1)),
+            ), -1)
+            hidden = self.recurrent(self.input(feature), hidden)
+            gate = strength[:, None] * torch.sigmoid(self.activation(hidden))
+            delta = 0.25 * radius[:, None] * torch.tanh(self.velocity_delta(hidden))
+            velocity = proposal_velocity + gate * delta
+            raw_com = previous_com + velocity
+            corrected_com, position, projected_minimum = self._project(
+                raw_com, proposal_rotation[:, frame], reference_shape,
+                point_mask, boundary_point, normal, boundary_mask,
+            )
+            outputs.append(corrected_com)
+            strengths.append(strength)
+            minima.append(projected_minimum / radius)
+            corrections.append(corrected_com - proposal_com[:, frame])
+            previous_velocity = corrected_com - previous_com
+            previous_com = corrected_com
+            previous_proposal = proposal_com[:, frame]
+
+        com = torch.stack(outputs, 1)
+        position = com[:, :, None] + torch.einsum(
+            "bni,btij->btnj", reference_shape, proposal_rotation,
+        )
+        return ContactCorrectionOutput(
+            com, position, torch.stack(strengths, 1),
+            torch.stack(minima, 1), torch.stack(corrections, 1),
+        )
+
+
+@dataclass
+class ContactCorrectorLoss:
+    total: Tensor
+    post_contact: Tensor
+    penetration: Tensor
+    contact_gap: Tensor
+    pre_contact_change: Tensor
+
+
+def contact_corrector_loss(
+    output: ContactCorrectionOutput, target: Tensor, target_mask: Tensor,
+    proposal_com: Tensor, radius: Tensor, boundary_point: Tensor,
+    boundary_normal: Tensor, boundary_mask: Tensor, contact_fraction=0.02,
+) -> ContactCorrectorLoss:
+    target_distance = point_plane_distance(target, boundary_point, boundary_normal)
+    valid = target_mask[..., None] & boundary_mask[:, None, None]
+    target_minimum = target_distance.masked_fill(~valid, torch.inf).amin((2, 3))
+    target_contact = target_minimum <= contact_fraction * radius[:, None]
+    # From first ground-truth contact onward; samples without contact contribute
+    # no post-contact fitting term but still retain the correction regularizer.
+    occurred = target_contact.to(torch.int64).cumsum(1).gt(0)
+    frame_valid = target_mask.any(2)
+    post_valid = occurred & frame_valid
+    com_target = (target * target_mask[..., None]).sum(2) / target_mask.sum(2, keepdim=True).clamp_min(1)
+    post_error = F.smooth_l1_loss(
+        (output.com - com_target) / radius[:, None, None],
+        torch.zeros_like(output.com), reduction="none", beta=0.02,
+    ).sum(-1)
+    post_contact = (post_error * post_valid).sum() / post_valid.sum().clamp_min(1)
+    penetration = torch.relu(-output.minimum_distance).square().mean()
+    gap = torch.relu(output.minimum_distance - contact_fraction)
+    contact_gap = (gap.square() * target_contact).sum() / target_contact.sum().clamp_min(1)
+    change = ((output.com - proposal_com) / radius[:, None, None]).square().sum(-1)
+    pre = (~occurred) & frame_valid
+    pre_contact_change = (change * pre).sum() / pre.sum().clamp_min(1)
+    total = post_contact + 10.0 * penetration + 5.0 * contact_gap + 0.25 * pre_contact_change
+    return ContactCorrectorLoss(total, post_contact, penetration, contact_gap, pre_contact_change)

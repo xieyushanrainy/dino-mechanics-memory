@@ -187,3 +187,38 @@ and launched with:
 ```csh
 csh -f scripts/train_generic_boundaries.csh /absolute/path/to/realistic_1k
 ```
+
+## Gaussian contact-corrector MVP
+
+The post-contact credibility experiment freezes the matching generic-boundary
+global checkpoint and trains only a small recurrent COM/velocity corrector.
+Weighted-Kabsch rotation remains frozen. A Gaussian point-to-plane activation
+localises learned corrections, and deterministic plane projection prevents a
+rigid proposal from remaining behind a valid boundary. Checkpoint selection is
+rigid-only; the generated report separately audits rigid and soft-inclusive
+validation trajectories. The sealed test split is never loaded.
+
+Run both seeds sequentially with:
+
+```csh
+cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
+mkdir -p runs/gaussian_contact_corrector_v1
+
+nohup csh -f scripts/train_contact_corrector_mvp.csh \
+  /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
+  >& runs/gaussian_contact_corrector_v1/console.log &
+
+echo $! >! runs/gaussian_contact_corrector_v1/launcher.pid
+tail -f runs/gaussian_contact_corrector_v1/console.log
+```
+
+This expects matching frozen baselines at:
+
+```text
+runs/generic_boundary_kabsch_v1/global/seed42/best.pt
+runs/generic_boundary_kabsch_v1/global/seed123/best.pt
+```
+
+Each output directory contains `best.pt`, `history.json`, and
+`credibility_metrics.json`. The latter compares penetration, false floating,
+and false rebound rates against the uncorrected global checkpoint.

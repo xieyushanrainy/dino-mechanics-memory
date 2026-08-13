@@ -1,0 +1,55 @@
+import torch
+
+from dino_mechanics_memory.contact_corrector import (
+    GaussianContactRigidCorrector, point_plane_distance,
+)
+
+
+def _inputs(floor=0.0):
+    batch, frames, points, hidden = 2, 5, 6, 8
+    shape = torch.randn(batch, points, 3) * 0.1
+    shape = shape - shape.mean(1, keepdim=True)
+    com = torch.zeros(batch, frames, 3)
+    com[..., 2] = torch.linspace(0.15, -0.1, frames)
+    rotation = torch.eye(3).expand(batch, frames, 3, 3).clone()
+    physical = torch.randn(batch, frames, points, hidden)
+    mask = torch.ones(batch, points, dtype=torch.bool)
+    radius = torch.linalg.vector_norm(shape, dim=-1).amax(1)
+    observed = torch.tensor([[0., 0., 0.2], [0., 0., 0.2]])
+    point = torch.tensor([[[0., 0., floor]]]).expand(batch, -1, -1).clone()
+    normal = torch.tensor([[[0., 0., 1.]]]).expand(batch, -1, -1).clone()
+    valid = torch.ones(batch, 1, dtype=torch.bool)
+    return com, rotation, shape, physical, mask, radius, observed, point, normal, valid
+
+
+def test_corrector_is_finite_and_nonpenetrating():
+    model = GaussianContactRigidCorrector(physical_dim=8, hidden_dim=16)
+    values = _inputs()
+    output = model(*values)
+    assert output.position.shape == (2, 5, 6, 3)
+    assert torch.isfinite(output.position).all()
+    assert output.position[..., 2].amin() >= -1e-6
+
+
+def test_corrector_accepts_multiple_permuted_planes():
+    model = GaussianContactRigidCorrector(physical_dim=8, hidden_dim=16).eval()
+    values = list(_inputs())
+    wall_point = torch.tensor([[[0.3, 0., 0.]]]).expand(2, -1, -1)
+    wall_normal = torch.tensor([[[-1., 0., 0.]]]).expand(2, -1, -1)
+    values[-3] = torch.cat((values[-3], wall_point), 1)
+    values[-2] = torch.cat((values[-2], wall_normal), 1)
+    values[-1] = torch.ones(2, 2, dtype=torch.bool)
+    first = model(*values).com
+    order = torch.tensor([1, 0])
+    values[-3], values[-2], values[-1] = (
+        values[-3][:, order], values[-2][:, order], values[-1][:, order],
+    )
+    second = model(*values).com
+    assert torch.allclose(first, second, atol=1e-6)
+
+
+def test_point_plane_distance_accepts_trajectories():
+    position = torch.randn(2, 5, 6, 3)
+    point = torch.randn(2, 3, 3)
+    normal = torch.randn(2, 3, 3)
+    assert point_plane_distance(position, point, normal).shape == (2, 5, 6, 3)
