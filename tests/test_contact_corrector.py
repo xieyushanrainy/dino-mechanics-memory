@@ -1,7 +1,8 @@
 import torch
 
 from dino_mechanics_memory.contact_corrector import (
-    GaussianContactRigidCorrector, point_plane_distance,
+    GaussianAngularContactCorrector, GaussianContactRigidCorrector,
+    axis_angle_rotation, point_plane_distance,
 )
 
 
@@ -55,3 +56,21 @@ def test_point_plane_distance_accepts_trajectories():
     point = torch.randn(2, 3, 3)
     normal = torch.randn(2, 3, 3)
     assert point_plane_distance(position, point, normal).shape == (2, 5, 6, 3)
+
+
+def test_axis_angle_rotation_is_proper():
+    rotation = axis_angle_rotation(torch.tensor([[0.2, -0.1, 0.3]]))
+    assert torch.allclose(rotation @ rotation.transpose(-1, -2), torch.eye(3)[None], atol=1e-5)
+    assert torch.allclose(torch.linalg.det(rotation), torch.ones(1), atol=1e-5)
+
+
+def test_angular_corrector_preserves_rigidity_and_nonpenetration():
+    com, rotation, shape, physical, mask, radius, _, point, normal, valid = _inputs()
+    model = GaussianAngularContactCorrector(physical_dim=8, hidden_dim=16)
+    output = model(com, rotation, shape, physical, mask, radius, point, normal, valid)
+    assert output.rotation.shape == (2, 5, 3, 3)
+    assert output.position[..., 2].amin() >= -1e-6
+    reconstructed = output.com[:, :, None] + torch.einsum(
+        "bni,btij->btnj", shape, output.rotation,
+    )
+    assert torch.allclose(output.position, reconstructed, atol=1e-6)
