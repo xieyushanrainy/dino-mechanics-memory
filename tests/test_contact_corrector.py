@@ -3,7 +3,7 @@ import torch
 from dino_mechanics_memory.contact_corrector import (
     GaussianAngularContactCorrector, GaussianContactRigidCorrector,
     JointGaussianContactStateCorrector, axis_angle_rotation,
-    point_plane_distance,
+    balanced_contact_losses, point_plane_distance,
 )
 
 
@@ -96,3 +96,18 @@ def test_joint_corrector_updates_one_rigid_state_and_preserves_constraints():
     assert output.position[..., 2].amin() >= -1e-6
     assert output.linear_correction.shape == (2, 5, 3)
     assert output.angular_correction.shape == (2, 5, 3)
+
+
+def test_balanced_losses_are_finite():
+    com, rotation, shape, physical, mask, radius, observed, point, normal, valid = _inputs()
+    model = JointGaussianContactStateCorrector(physical_dim=8, hidden_dim=16)
+    output = model(com, rotation, shape, physical, mask, radius, observed, point, normal, valid)
+    target = output.position.detach().clone()
+    target_mask = mask[:, None].expand(-1, target.shape[1], -1)
+    losses = balanced_contact_losses(
+        output, output.com.detach(), rotation, target, target_mask,
+        torch.ones(2, 5, dtype=torch.bool), com, rotation, radius,
+        point, normal, valid,
+    )
+    assert torch.isfinite(losses.linear)
+    assert torch.isfinite(losses.angular)

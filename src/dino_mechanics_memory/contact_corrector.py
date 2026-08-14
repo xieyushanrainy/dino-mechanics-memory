@@ -546,3 +546,166 @@ def joint_contact_loss(
         total, post_com, post_rotation, late_rotation, post_points,
         contact_gap, pre_change,
     )
+
+
+@dataclass
+class BalancedContactLoss:
+    linear: Tensor
+    angular: Tensor
+    selection: Tensor
+    post_com: Tensor
+    post_points: Tensor
+    contact_gap: Tensor
+    post_rotation: Tensor
+    relative_rotation: Tensor
+    angular_rest: Tensor
+    support_stability: Tensor
+    pre_linear: Tensor
+    pre_angular: Tensor
+
+
+def balanced_contact_losses(
+    output: JointContactOutput, target_com: Tensor, target_rotation: Tensor,
+    target_position: Tensor, target_mask: Tensor, valid_rotation: Tensor,
+    proposal_com: Tensor, proposal_rotation: Tensor, radius: Tensor,
+    boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
+    contact_fraction=0.02,
+) -> BalancedContactLoss:
+    """Separated linear/angular objectives for alternating optimization."""
+    from .canonical_geometry import rotation_geodesic
+
+    normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    target_distance = point_plane_distance(target_position, boundary_point, normal)
+    boundary_valid = target_mask[..., None] & boundary_mask[:, None, None]
+    target_minimum = target_distance.masked_fill(~boundary_valid, torch.inf).amin((2, 3))
+    contact = target_minimum <= contact_fraction * radius[:, None]
+    occurred = contact.long().cumsum(1).gt(0)
+    frame_valid = target_mask.any(2)
+    post = occurred & frame_valid
+    rotation_valid = post & valid_rotation
+
+    com_error = F.smooth_l1_loss(
+        (output.com - target_com) / radius[:, None, None],
+        torch.zeros_like(output.com), reduction="none", beta=0.02,
+    ).sum(-1)
+    post_com = (com_error * post).sum() / post.sum().clamp_min(1)
+    point_error = torch.linalg.vector_norm(
+        output.position - target_position, dim=-1,
+    ) / radius[:, None, None]
+    post_points = (point_error * target_mask * occurred[..., None]).sum()
+    post_points = post_points / (target_mask * occurred[..., None]).sum().clamp_min(1)
+    gap = torch.relu(output.minimum_distance - contact_fraction)
+    contact_gap = (gap.square() * contact).sum() / contact.sum().clamp_min(1)
+
+    angle = rotation_geodesic(output.rotation, target_rotation) / torch.pi
+    post_rotation = (angle * rotation_valid).sum() / rotation_valid.sum().clamp_min(1)
+    if output.rotation.shape[1] > 1:
+        predicted_step = output.rotation[:, :-1].transpose(-1, -2) @ output.rotation[:, 1:]
+        target_step = target_rotation[:, :-1].transpose(-1, -2) @ target_rotation[:, 1:]
+        step_valid = rotation_valid[:, :-1] & rotation_valid[:, 1:]
+        relative_error = rotation_geodesic(predicted_step, target_step) / torch.pi
+        relative_rotation = (
+            (relative_error * step_valid).sum() / step_valid.sum().clamp_min(1)
+        )
+        predicted_speed = rotation_geodesic(
+            output.rotation[:, :-1], output.rotation[:, 1:],
+        ) / torch.pi
+        target_speed = rotation_geodesic(
+            target_rotation[:, :-1], target_rotation[:, 1:],
+        )
+        target_com_speed = torch.linalg.vector_norm(
+            target_com[:, 1:] - target_com[:, :-1], dim=-1,
+        ) / radius[:, None]
+        settled = (
+            contact[:, 1:] & contact[:, :-1] & step_valid
+            & (target_speed < torch.deg2rad(target_speed.new_tensor(2.0)))
+            & (target_com_speed < 0.01)
+        )
+        angular_rest = (
+            (predicted_speed.square() * settled).sum()
+            / settled.sum().clamp_min(1)
+        )
+    else:
+        relative_rotation = post_rotation.new_zeros(())
+        angular_rest = post_rotation.new_zeros(())
+
+    # Differentiable support-disc approximation. A contact posture is unstable
+    # when the projected COM lies outside the tangential spread of contact points.
+    predicted_distance = point_plane_distance(output.position, boundary_point, normal)
+    gaussian = torch.exp(
+        -0.5 * (predicted_distance.clamp_min(0) / (0.04 * radius[:, None, None, None])).square()
+    ).masked_fill(~boundary_valid, 0.0)
+    weights = gaussian / gaussian.sum(2, keepdim=True).clamp_min(1e-6)
+    contact_centre = (weights[..., None] * output.position[..., None, :]).sum(2)
+    com_to_plane = output.com[:, :, None] - boundary_point[:, None]
+    normal_offset = (com_to_plane * normal[:, None]).sum(-1, keepdim=True)
+    projected_com = output.com[:, :, None] - normal_offset * normal[:, None]
+    tangent = output.position[..., None, :] - contact_centre[:, :, None]
+    tangent = tangent - (tangent * normal[:, None, None]).sum(-1, keepdim=True) * normal[:, None, None]
+    support_radius = torch.sqrt(
+        (weights * tangent.square().sum(-1)).sum(2).clamp_min(1e-8)
+    )
+    centre_gap = torch.linalg.vector_norm(projected_com - contact_centre, dim=-1)
+    instability = torch.relu((centre_gap - support_radius) / radius[:, None, None])
+    late = torch.arange(post.shape[1], device=post.device)[None, :] >= max(post.shape[1] - 12, 0)
+    support_valid = contact[..., None] & boundary_mask[:, None] & late[..., None]
+    support_stability = (
+        (instability.square() * support_valid).sum()
+        / support_valid.sum().clamp_min(1)
+    )
+
+    pre = (~occurred) & frame_valid
+    linear_change = torch.linalg.vector_norm(
+        output.com - proposal_com, dim=-1,
+    ) / radius[:, None]
+    angular_change = rotation_geodesic(output.rotation, proposal_rotation) / torch.pi
+    pre_linear = (linear_change.square() * pre).sum() / pre.sum().clamp_min(1)
+    pre_angular = (angular_change.square() * pre).sum() / pre.sum().clamp_min(1)
+
+    linear = post_com + 0.25 * post_points + 5.0 * contact_gap + 0.5 * pre_linear
+    angular = (
+        post_rotation + 0.75 * relative_rotation + 2.0 * angular_rest
+        + 0.5 * support_stability + 0.5 * pre_angular
+    )
+    # Fixed reporting/selection score; training itself alternates the two groups.
+    selection = linear + angular
+    return BalancedContactLoss(
+        linear, angular, selection, post_com, post_points, contact_gap,
+        post_rotation, relative_rotation, angular_rest, support_stability,
+        pre_linear, pre_angular,
+    )
+
+
+def task_gradient_diagnostics(
+    linear_loss: Tensor, angular_loss: Tensor,
+    parameters: list[Tensor],
+) -> dict[str, float]:
+    """MVP-A gradient magnitude and conflict diagnostics on shared weights."""
+    linear = torch.autograd.grad(
+        linear_loss, parameters, retain_graph=True, allow_unused=True,
+    )
+    angular = torch.autograd.grad(
+        angular_loss, parameters, retain_graph=True, allow_unused=True,
+    )
+    linear_flat = torch.cat([
+        (torch.zeros_like(p) if g is None else g).reshape(-1)
+        for p, g in zip(parameters, linear)
+    ])
+    angular_flat = torch.cat([
+        (torch.zeros_like(p) if g is None else g).reshape(-1)
+        for p, g in zip(parameters, angular)
+    ])
+    linear_norm = torch.linalg.vector_norm(linear_flat)
+    angular_norm = torch.linalg.vector_norm(angular_flat)
+    cosine = torch.dot(linear_flat, angular_flat) / (
+        linear_norm * angular_norm
+    ).clamp_min(1e-12)
+    return {
+        "linear_gradient_norm": float(linear_norm.detach().cpu()),
+        "angular_gradient_norm": float(angular_norm.detach().cpu()),
+        "linear_to_angular_ratio": float(
+            (linear_norm / angular_norm.clamp_min(1e-12)).detach().cpu()
+        ),
+        "gradient_cosine": float(cosine.detach().cpu()),
+        "gradient_conflict": float((cosine < 0).detach().cpu()),
+    }
