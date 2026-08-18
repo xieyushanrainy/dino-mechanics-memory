@@ -69,7 +69,6 @@ def main(argv=None):
     train.add_argument("--global-checkpoint")
     train.add_argument("--interaction-checkpoint")
     train.add_argument("--bank")
-    train.add_argument("--identity-rotation", action="store_true")
 
     args = parser.parse_args(argv)
     if args.command == "init-config":
@@ -110,16 +109,13 @@ def main(argv=None):
     elif args.stage == "shared-interaction":
         if not args.global_checkpoint:
             parser.error("shared-interaction requires --global-checkpoint")
-        score = train_shared_interaction(
-            *common, args.global_checkpoint,
-            use_identity_rotation=args.identity_rotation, **keyword,
-        )
+        score = train_shared_interaction(*common, args.global_checkpoint, **keyword)
     else:
         if not args.global_checkpoint or not args.interaction_checkpoint or not args.bank:
             parser.error("shared-memory-first requires --global-checkpoint, --interaction-checkpoint and --bank")
         score = train_shared_memory_first(
             *common, args.global_checkpoint, args.interaction_checkpoint,
-            args.bank, use_identity_rotation=args.identity_rotation, **keyword,
+            args.bank, **keyword,
         )
     print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
     return 0

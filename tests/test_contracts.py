@@ -39,7 +39,10 @@ def test_removed_memory_fields_are_accepted_only_for_checkpoint_compatibility():
     assert "gate_logit" not in emitted["memory"]
     assert "split_sha256" not in emitted["training"]
 
-    for path in ("config/default.json", "config/memory.json"):
+    for path in (
+        "config/generic_boundary_default.json",
+        "config/generic_boundary_memory.json",
+    ):
         current = json.loads(open(path).read())
         assert "residual_bound" not in current["memory"]
         assert "gate_logit" not in current["memory"]

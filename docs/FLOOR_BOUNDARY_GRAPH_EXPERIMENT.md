@@ -45,44 +45,43 @@ interface supports multiple planes, but multi-wall collision performance must
 not be claimed until trajectories generated with those walls are available.
 Current contact/event labels and memory phases also remain floor-derived.
 
-## Sequential two-seed training
+## Selected training use
 
-The launcher completes all three stages for seed 42 before starting seed 123:
+The boundary-conditioned global model is the first stage of the selected rigid
+path. The complete launcher runs the following sequence for each seed:
 
 ```text
-seed42 global -> seed42 interaction -> seed42 deformation
-seed123 global -> seed123 interaction -> seed123 deformation
+global COM + weighted Kabsch
+    -> Gaussian linear contact correction
+    -> SO(3) angular contact correction
 ```
 
-Each stage is capped at 120 epochs with early stopping. Global training uses
-`1x` COM and `2x` direct geodesic Kabsch rotation supervision and reduce-on-
-plateau scheduling. The sealed test split is not loaded.
+Global training uses `1x` COM and `2x` direct geodesic Kabsch rotation
+supervision with reduce-on-plateau scheduling. The sealed test split is not
+loaded.
 
 ```csh
 cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
-mkdir -p runs/generic_boundary_kabsch_v1
+mkdir -p runs/official_rigid_path_v1
 
-nohup csh -f scripts/train_generic_boundaries.csh \
+nohup csh -f scripts/train_official_rigid_path.csh \
   /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
-  >& runs/generic_boundary_kabsch_v1/console.log &
+  >& runs/official_rigid_path_v1/console.log &
 
-echo $! >! runs/generic_boundary_kabsch_v1/launcher.pid
+echo $! >! runs/official_rigid_path_v1/launcher.pid
 ```
 
 Monitor with:
 
 ```csh
-tail -f runs/generic_boundary_kabsch_v1/console.log
+tail -f runs/official_rigid_path_v1/console.log
 ```
 
 Expected outputs:
 
 ```text
-runs/generic_boundary_kabsch_v1/global/seed42/best.pt
-runs/generic_boundary_kabsch_v1/interaction/seed42/best.pt
-runs/generic_boundary_kabsch_v1/deformation/seed42/best.pt
-runs/generic_boundary_kabsch_v1/global/seed123/best.pt
-runs/generic_boundary_kabsch_v1/interaction/seed123/best.pt
-runs/generic_boundary_kabsch_v1/deformation/seed123/best.pt
-runs/generic_boundary_kabsch_v1/bank/training_bank.pt
+runs/official_rigid_path_v1/global/seed*/best.pt
+runs/official_rigid_path_v1/linear_contact/seed*/best.pt
+runs/official_rigid_path_v1/angular_contact/seed*/best.pt
+runs/official_rigid_path_v1/stage_timings.tsv
 ```

@@ -9,7 +9,7 @@ from .losses import event_normalized_deformation_mse, rotation_geodesic_mean
 
 
 @torch.no_grad()
-def evaluate_causal_model(model, loader, device="cpu", use_identity_rotation=False) -> dict:
+def evaluate_causal_model(model, loader, device="cpu") -> dict:
     device = torch.device(device)
     model.eval()
     totals = defaultdict(float)
@@ -18,7 +18,7 @@ def evaluate_causal_model(model, loader, device="cpu", use_identity_rotation=Fal
     for raw in loader:
         batch = {key: value.to(device) if torch.is_tensor(value) else value for key, value in raw.items()}
         targets, stages = targets_and_stages(batch)
-        output = model(**model_inputs(batch), use_identity_rotation=use_identity_rotation)
+        output = model(**model_inputs(batch))
         objective = event_normalized_deformation_mse(
             output.canonical_displacement, targets.displacement,
             batch["target_mask"], targets.valid_rotation,
@@ -63,4 +63,3 @@ def aggregate_seed_scores(results: dict[int, dict]) -> dict:
         "success": mean <= 0.7025,
         "memory_eligible": 0.7025 < mean < 0.91098,
     }
-

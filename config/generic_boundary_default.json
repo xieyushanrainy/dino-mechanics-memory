@@ -6,10 +6,8 @@
     "blocks": 4,
     "heads": 4,
     "dropout": 0.1,
-    "generic_boundaries": true,
     "boundary_message_dim": 32,
-    "boundary_top_k": 2,
-    "kabsch_rotation": true
+    "boundary_top_k": 2
   },
   "memory": {
     "enabled": false,

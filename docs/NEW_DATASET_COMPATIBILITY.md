@@ -146,7 +146,7 @@ labels are not passed into the model or used to branch the loss.
 
 Unlike the retained legacy winning run, the external-force launcher uses the
 learned rotation predicted by the matching-seed Stage-1 checkpoint throughout
-Stages 2 and 3. It does not enable the identity-rotation fallback.
+Stages 2 and 3. The removed identity-rotation fallback is not exposed.
 
 External Stage 1 is capped at 120 epochs and starts AdamW at `2e-4`. Validation
 plateaus reduce the learning rate by a factor of `0.5` after 5 non-improving
@@ -162,7 +162,7 @@ represented as an empty mechanical entry. Retrieval DINO remains object-level
 and valid even when phase 2 is absent. This permits training to run without
 claiming that every impulse rollout contains every impact phase.
 
-### Lab execution
+### Selected executable path
 
 ```csh
 cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
@@ -170,51 +170,26 @@ csh -f scripts/create_lab_venv.csh
 
 .venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.version.cuda)"
 
-mkdir -p runs/external_force_geodesic_v1
-nohup csh -f scripts/train_external_force.csh \
+mkdir -p runs/official_rigid_path_v1
+nohup csh -f scripts/train_official_rigid_path.csh \
   /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
-  >& runs/external_force_geodesic_v1/console.log &
-echo $! >! runs/external_force_geodesic_v1/launcher.pid
+  >& runs/official_rigid_path_v1/console.log &
+echo $! >! runs/official_rigid_path_v1/launcher.pid
 ```
 
 Monitor with:
 
 ```csh
-tail -f runs/external_force_geodesic_v1/console.log
+tail -f runs/official_rigid_path_v1/console.log
 ```
 
-The launcher runs seeds 42 and 123 sequentially, completing all three stages
-for seed 42 before starting seed 123. It writes matching-seed global,
-interaction, and deformation checkpoints under
-`runs/external_force_geodesic_v1/`, plus the shared mixed mechanics bank under
-`runs/external_force_geodesic_v1/bank/`. Every epoch reports its duration and
-cumulative stage time; each completed seed reports end-to-end and total
-pipeline minutes. These measurements, rather than an assumed GPU throughput,
-determine whether a particular RTX 4060 installation can finish within the
-11-hour window.
+The launcher runs seeds 42 and 123 sequentially. For each seed it trains global
+COM plus integrated weighted-Kabsch rotation from scratch, then the frozen-
+global Gaussian linear corrector, then the frozen-global/frozen-linear SO(3)
+angular corrector. The earlier external-force, fast-adaptation, joint, and
+balanced-joint launchers are no longer supported executable paths. Their
+results remain in [`FAILED_EXPERIMENTS.md`](FAILED_EXPERIMENTS.md).
 
-### Fast weighted-Kabsch rotation MVP
-
-The optional fast rotation experiment protects each matching-seed global
-checkpoint and trains only a shallow pointwise adapter. The adapter predicts
-per-point motion evidence and confidence; differentiable weighted Kabsch
-produces the proper rotation matrix. Its objective is pi-normalized SO(3)
-geodesic error plus a `0.25` key-horizon term. COM and the physical trunk are
-hash-protected and cannot change. This experiment does not replace the global
-checkpoint or automatically alter Stages 2 and 3.
-
-```csh
-mkdir -p runs/rotation_kabsch_fast_v1
-nohup csh -f scripts/train_rotation_kabsch_fast.csh \
-  /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets/realistic_1k \
-  >& runs/rotation_kabsch_fast_v1/console.log &
-echo $! >! runs/rotation_kabsch_fast_v1/launcher.pid
-```
-
-It runs seeds 42 and 123 for at most 30 epochs each, with early stopping after
-8 non-improving epochs. Use the printed epoch durations to verify the local
-two-hour budget.
-
-The later floor-aware and prospective-contact adaptations did not improve the
-retained motion model and have been removed from supported code. Their exact
-results are preserved in [`FAILED_EXPERIMENTS.md`](FAILED_EXPERIMENTS.md).
+Interaction and Memory-first deformation remain deferred. Their retained
+strategy and the current corrected-rigid-path integration boundary are recorded
+in [`OFFICIAL_RIGID_PATH_HANDOVER.md`](OFFICIAL_RIGID_PATH_HANDOVER.md).

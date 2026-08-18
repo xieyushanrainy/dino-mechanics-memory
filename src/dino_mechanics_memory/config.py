@@ -18,10 +18,8 @@ class ModelConfig:
     blocks: int = 4
     heads: int = 4
     dropout: float = 0.1
-    generic_boundaries: bool = False
     boundary_message_dim: int = 32
     boundary_top_k: int = 2
-    kabsch_rotation: bool = False
 
     def validate(self) -> None:
         if self.frames != 59:
@@ -34,8 +32,6 @@ class ModelConfig:
             raise ValueError("dropout must lie in [0, 1)")
         if self.boundary_message_dim <= 0 or self.boundary_top_k <= 0:
             raise ValueError("boundary dimensions must be positive")
-        if self.kabsch_rotation and not self.generic_boundaries:
-            raise ValueError("integrated Kabsch requires generic boundaries")
 
 
 @dataclass(frozen=True)
@@ -44,7 +40,7 @@ class MemoryConfig:
     top_k: int = 3
     tokens_per_source: int = 32
     phases: tuple[int, ...] = (2, 3, 4)
-    permitted_uids: int = 20
+    permitted_uids: int = 120
 
     def validate(self) -> None:
         if self.top_k != 3 or self.tokens_per_source != 32:
@@ -60,7 +56,7 @@ class TrainingConfig:
     seeds: tuple[int, ...] = SEEDS
     base_qualification: float = 0.91098
     final_target: float = 0.7025
-    split_content_sha256: str = SPLIT_CONTENT_SHA256
+    split_content_sha256: str = "9e07be4ef4b737ef8d718157c72c6bcf44fabca7c31e9483f431f4b3ba4a4b97"
     allow_v4_weights: bool = False
 
     def validate(self) -> None:
@@ -82,7 +78,7 @@ class V5Config:
     model: ModelConfig = field(default_factory=ModelConfig)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     training: TrainingConfig = field(default_factory=TrainingConfig)
-    schema_version: str = "v5_causal_deformation_v1"
+    schema_version: str = "v5_generic_boundary_kabsch_v1"
 
     def validate(self) -> None:
         self.model.validate()
@@ -95,6 +91,14 @@ class V5Config:
 
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> "V5Config":
+        model = dict(values.get("model", {}))
+        # Winning checkpoints predate removal of these architecture switches.
+        # Accept only the selected values as inert serialization metadata.
+        for retired in ("generic_boundaries", "kabsch_rotation"):
+            if retired in model and model.pop(retired) is not True:
+                raise ValueError(
+                    f"retired {retired} metadata does not describe the selected architecture"
+                )
         memory = dict(values.get("memory", {}))
         training = dict(values.get("training", {}))
         # Historical checkpoints serialized fields used only by removed
@@ -108,10 +112,10 @@ class V5Config:
         if "seeds" in training:
             training["seeds"] = tuple(training["seeds"])
         config = cls(
-            model=ModelConfig(**values.get("model", {})),
+            model=ModelConfig(**model),
             memory=MemoryConfig(**memory),
             training=TrainingConfig(**training),
-            schema_version=values.get("schema_version", "v5_causal_deformation_v1"),
+            schema_version=values.get("schema_version", "v5_generic_boundary_kabsch_v1"),
         )
         config.validate()
         return config

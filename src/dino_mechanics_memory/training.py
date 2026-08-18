@@ -177,14 +177,12 @@ def build_shared_modules(config: V5Config, device="cpu"):
     return (
         V5SharedPhysicalModel(
             values.hidden_dim, values.frames, values.dropout,
-            values.blocks, values.heads, values.generic_boundaries,
-            values.boundary_message_dim, values.boundary_top_k,
-            values.kabsch_rotation,
+            values.blocks, values.heads, values.boundary_message_dim,
+            values.boundary_top_k,
         ).to(device),
         V5InteractionEncoder(
             values.interaction_dim, values.blocks, values.dropout,
             physical_dim=values.hidden_dim,
-            generic_boundaries=values.generic_boundaries,
         ).to(device),
     )
 
@@ -244,7 +242,7 @@ def train_shared_global(root, manifest, output, seed, config=V5Config(), options
     )
 
 
-def train_shared_interaction(root, manifest, output, seed, global_checkpoint, use_identity_rotation=False, config=V5Config(), options=TrainOptions(), device="cpu"):
+def train_shared_interaction(root, manifest, output, seed, global_checkpoint, config=V5Config(), options=TrainOptions(), device="cpu"):
     seed_all(seed)
     device = torch.device(device)
     families = (
@@ -264,10 +262,7 @@ def train_shared_interaction(root, manifest, output, seed, global_checkpoint, us
             reference_shape, _, _ = centered_reference(
                 batch["x1"], batch["input_mask"],
             )
-            rigid_position = (
-                global_output.com[:, :, None] + reference_shape[:, None]
-                if use_identity_rotation else global_output.position
-            )
+            rigid_position = global_output.position
             contact, event_time, event_valid = interaction_labels(batch, targets, stages)
         result = interaction(
             reference_shape, rigid_position,
@@ -285,11 +280,11 @@ def train_shared_interaction(root, manifest, output, seed, global_checkpoint, us
         "shared_interaction", interaction, train_loader, validation_loader,
         device, step, Path(output), seed, config, options,
         (("shared_physical", physical),),
-        {"rotation_policy": "identity" if use_identity_rotation else "learned"},
+        {"rotation_policy": "integrated_weighted_kabsch"},
     )
 
 
-def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, interaction_checkpoint, bank_path, use_identity_rotation=False, config=V5Config(), options=TrainOptions(), device="cpu"):
+def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, interaction_checkpoint, bank_path, config=V5Config(), options=TrainOptions(), device="cpu"):
     """Train mandatory compact memory as the complete deformation predictor."""
     if not config.memory.enabled:
         raise ValueError("memory-first training requires memory.enabled=true")
@@ -328,10 +323,7 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
             shape, _, radius = centered_reference(
                 batch["x1"], batch["input_mask"],
             )
-            rigid = (
-                global_output.com[:, :, None] + shape[:, None]
-                if use_identity_rotation else global_output.position
-            )
+            rigid = global_output.position
             contact, event_time, event_valid = interaction_labels(
                 batch, targets, stages,
             )
@@ -383,7 +375,7 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
             "normalized_output_bound": 1.0,
             "bank_content_sha256": bank.content_sha256,
             "retrieval_top_k": 3,
-            "rotation_policy": "identity" if use_identity_rotation else "learned",
+            "rotation_policy": "integrated_weighted_kabsch",
             "interaction_policy": "joint_memory_finetune",
             "contact_auxiliary_weight": 0.01,
             "event_time_auxiliary_weight": 0.05,

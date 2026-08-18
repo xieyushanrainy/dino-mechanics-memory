@@ -43,12 +43,11 @@ def test_shared_trunk_receives_com_and_rotation_gradients():
     values = inputs(batch=1)
     model = V5SharedPhysicalModel(16, 7, 0, 1, 4)
     torch.nn.init.normal_(model.core.v42_com_head[-1].weight, std=1e-3)
-    torch.nn.init.normal_(model.core.rotation_head[-1].weight, std=1e-3)
     output = model(**values)
     (output.com.square().mean() + output.rotation[..., 0, 1].square().mean()).backward()
     assert sum(float(p.grad.abs().sum()) for p in model.trunk_parameters() if p.grad is not None) > 0
     assert model.core.v42_com_head[-1].weight.grad.abs().sum() > 0
-    assert model.core.rotation_head[-1].weight.grad.abs().sum() > 0
+    assert model.kabsch.motion.weight.grad.abs().sum() > 0
 
 
 def test_interaction_encoder_outputs_causal_pointwise_latent_and_auxiliaries():
