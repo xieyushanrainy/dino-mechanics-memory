@@ -1,0 +1,17 @@
+{
+  "train": {
+    "cloth_fabric": 3,
+    "rubber": 2,
+    "unknown": 3,
+    "organic_food": 1,
+    "leather": 3
+  },
+  "validation": {
+    "cloth_fabric": 1,
+    "rubber": 1
+  },
+  "test": {
+    "rubber": 1,
+    "organic_food": 1
+  }
+}

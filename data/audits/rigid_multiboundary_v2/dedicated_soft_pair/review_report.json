@@ -1,0 +1,758 @@
+{
+  "flagged": [
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "floor",
+      "rollout": 0,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.26007983088493347,
+        "maximum_rigid_group_kabsch_residual_radius": 6.181988396747329e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "floor",
+      "rollout": 2,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.9322870373725891,
+        "maximum_rigid_group_kabsch_residual_radius": 9.008823553813272e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "floor",
+      "rollout": 4,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.47419193387031555,
+        "maximum_rigid_group_kabsch_residual_radius": 4.247537503943022e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "floor",
+      "rollout": 5,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.8418205380439758,
+        "maximum_rigid_group_kabsch_residual_radius": 7.99267354523181e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "floor",
+      "rollout": 6,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.8394231796264648,
+        "maximum_rigid_group_kabsch_residual_radius": 9.00482234555966e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "box",
+      "rollout": 5,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.2658565938472748,
+        "maximum_rigid_group_kabsch_residual_radius": 4.845103376283078e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "box",
+      "rollout": 6,
+      "accepted": false,
+      "reasons": [
+        "structural_group_separation_over_25pct_radius"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.4151763617992401,
+        "maximum_rigid_group_kabsch_residual_radius": 6.168642698867188e-07
+      }
+    },
+    {
+      "uid": "dfedfa67d5ba4a0ebf6e2c48c7775b00",
+      "environment": "floor",
+      "rollout": 1,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.6953125,
+        "maximum_structural_group_separation_radius": 2.1344450942706317e-05,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 0,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.012333163060247898,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 1,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.006169789470732212,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 2,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.01114531047642231,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 3,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.006338539998978376,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 4,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.010856250301003456,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 5,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.006478961557149887,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 6,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.003837479744106531,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "floor",
+      "rollout": 7,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.012628927826881409,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 0,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.012332694604992867,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 1,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.006169753149151802,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 2,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.011145202443003654,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 3,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.006338504143059254,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 4,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.010856754146516323,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 5,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.006479250267148018,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 6,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.003837443655356765,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "e3e4e5d289b145039a895bab2465308a",
+      "environment": "box",
+      "rollout": 7,
+      "accepted": false,
+      "reasons": [
+        "persistent_graph_large_component_below_80pct"
+      ],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.359375,
+        "maximum_structural_group_separation_radius": 0.012628711760044098,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    }
+  ],
+  "accepted_controls": [
+    {
+      "uid": "ddd2bb59161d4f8ca65338742e4cc1fd",
+      "environment": "box",
+      "rollout": 3,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "0222b2e45aa64d2198af548ea107a64a",
+      "environment": "floor",
+      "rollout": 4,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "daf4801f72ae4f9eba9c338afbbb2926",
+      "environment": "floor",
+      "rollout": 6,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "bda13be7c7014884b80b632442e3f566",
+      "environment": "floor",
+      "rollout": 2,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 7.653073907931685e-07
+      }
+    },
+    {
+      "uid": "97aee64edf0c4521b82416f3b30c61ce",
+      "environment": "floor",
+      "rollout": 2,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "bb7f1005b8064564804ebec08df4fea9",
+      "environment": "floor",
+      "rollout": 4,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "66fa4ded0b8943549430ac8a494e958c",
+      "environment": "box",
+      "rollout": 2,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "ef670bc18df54f21835619d6778f4c21",
+      "environment": "floor",
+      "rollout": 4,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "144fbe76874541488365d3ca35fb7be4",
+      "environment": "floor",
+      "rollout": 6,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "ddd2bb59161d4f8ca65338742e4cc1fd",
+      "environment": "floor",
+      "rollout": 1,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "b1e50932b5bc496daa1f52837c844556",
+      "environment": "box",
+      "rollout": 0,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "d10aa5d09e8a4ce580b4df72e1abd237",
+      "environment": "box",
+      "rollout": 5,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "bda13be7c7014884b80b632442e3f566",
+      "environment": "floor",
+      "rollout": 6,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 6.03659600528772e-07
+      }
+    },
+    {
+      "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+      "environment": "box",
+      "rollout": 1,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 6.35119647540705e-07
+      }
+    },
+    {
+      "uid": "1ae3077f108d4775afab873f99b2c44b",
+      "environment": "floor",
+      "rollout": 7,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "c21abf2d070e448c917215be6ce2ee21",
+      "environment": "box",
+      "rollout": 1,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "2c12aed403a344bb9151740ac93ad272",
+      "environment": "floor",
+      "rollout": 4,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 0.98828125,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "4a13c0429e35454391c9c79a1361caa1",
+      "environment": "floor",
+      "rollout": 2,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "c39a2b004e7c411fb5e8cd6e48b75327",
+      "environment": "floor",
+      "rollout": 2,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    },
+    {
+      "uid": "2070615c282a45cabaf657adcfd825c0",
+      "environment": "floor",
+      "rollout": 0,
+      "accepted": true,
+      "reasons": [],
+      "metrics": {
+        "input_valid_points": 2048,
+        "minimum_active_retention": 1.0,
+        "nonfinite_active_positions": 0,
+        "out_of_domain_positions": 0,
+        "minimum_graph_largest_component_fraction": 1.0,
+        "maximum_structural_group_separation_radius": 0.0,
+        "maximum_rigid_group_kabsch_residual_radius": 0.0
+      }
+    }
+  ]
+}

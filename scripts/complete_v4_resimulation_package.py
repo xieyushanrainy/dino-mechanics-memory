@@ -29,6 +29,11 @@ def arguments():
     parser.add_argument("--generator", required=True, type=Path)
     parser.add_argument("--blender", default="/Applications/Blender.app/Contents/MacOS/Blender")
     parser.add_argument("--render-samples", type=int, default=0)
+    parser.add_argument(
+        "--simulation-subdir",
+        default="coupled_simulation_cube_colliders",
+        help="Per-object simulation directory containing trajectory.npz and metadata.json",
+    )
     parser.add_argument("--skip-enrichment", action="store_true")
     parser.add_argument("--overwrite-package", action="store_true")
     return parser.parse_args()
@@ -193,12 +198,12 @@ def material_records(asset):
     return records
 
 
-def package_one(asset, destination, render_root):
-    with np.load(asset / "coupled_simulation_cube_colliders" / "trajectory.npz", allow_pickle=False) as z:
+def package_one(asset, destination, render_root, simulation_subdir):
+    with np.load(asset / simulation_subdir / "trajectory.npz", allow_pickle=False) as z:
         trajectory = {name: z[name] for name in z.files}
     with np.load(asset / "inference" / "dino" / "features.npz", allow_pickle=False) as z:
         dino = {name: z[name] for name in z.files}
-    simulation = read(asset / "coupled_simulation_cube_colliders" / "metadata.json")
+    simulation = read(asset / simulation_subdir / "metadata.json")
     dino_meta = read(asset / "inference" / "dino" / "metadata.json")
     vlm_meta = read(asset / "inference" / "vlm" / "metadata.json")
     bodies = read(asset / "bodies.json")
@@ -299,7 +304,8 @@ def package_one(asset, destination, render_root):
         "packaging": {
             "created_at_utc": utc_now(), "sample_sha256": sha256(sample),
             "source_attribution": attribution,
-            "source_fingerprint_sha256": sha256(asset / "coupled_simulation_cube_colliders" / "trajectory.npz"),
+            "source_fingerprint_sha256": sha256(asset / simulation_subdir / "trajectory.npz"),
+            "source_simulation_subdir": simulation_subdir,
         },
     }
     write_json(destination / "metadata.json", metadata)
@@ -314,8 +320,8 @@ def package(args, render_root):
     rejected = []
     assets = object_dirs(args.source)
     for number, asset in enumerate(assets, 1):
-        trajectory = asset / "coupled_simulation_cube_colliders" / "trajectory.npz"
-        simulation_metadata = asset / "coupled_simulation_cube_colliders" / "metadata.json"
+        trajectory = asset / args.simulation_subdir / "trajectory.npz"
+        simulation_metadata = asset / args.simulation_subdir / "metadata.json"
         if not trajectory.is_file() or not simulation_metadata.is_file():
             rejected.append({
                 "uid": asset.name,
@@ -326,7 +332,9 @@ def package(args, render_root):
         required = (asset / "inference" / "dino" / "COMPLETE")
         if not required.is_file():
             raise FileNotFoundError(f"{asset.name}: DINO completion marker missing")
-        records.append(package_one(asset, args.output / "objects" / asset.name, render_root))
+        records.append(package_one(
+            asset, args.output / "objects" / asset.name, render_root, args.simulation_subdir
+        ))
         print(f"[{number}/{len(assets)}] {asset.name}: packaged", flush=True)
     dataset = {
         "schema_version": 1, "name": "V4 resimulation realistic point-physics dataset",
@@ -334,7 +342,11 @@ def package(args, render_root):
         "eligible_before_quality_filter": len(assets),
         "rejected_count": len(rejected), "rejected": rejected,
         "routes": dict(Counter(row["solver_route"] for row in records)), "durations_s": [2.0],
-        "filters": {"source": str(args.source.resolve()), "require_solver_contract_verified": True},
+        "filters": {
+            "source": str(args.source.resolve()),
+            "simulation_subdir": args.simulation_subdir,
+            "require_solver_contract_verified": True,
+        },
         "contents": {
             "sample_arrays": list(expected_package_arrays()),
             "metadata": "time, force, coordinate system, simulation, resolved physics materials, source VLM assignments, DINO model",

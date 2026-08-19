@@ -1,0 +1,31 @@
+{
+  "manifest": "data/audits/rigid_multiboundary_v2/realistic_pair_manifest.json",
+  "manifest_content_sha256": "cb3a6d2d2e6ff9c541c8e741a3b72ec5e48167fdd579cad5959a6c3c45fe6842",
+  "manifest_file_sha256": "c63aa2d188a7ed65ea5c0a2db92a86b576d54e2bfc424e4db009ea9e5776ebd3",
+  "counts": {
+    "paired_candidates": 484,
+    "eligible_before_balancing": 322,
+    "selected_uids": {
+      "train": 60,
+      "validation": 8,
+      "test": 8
+    },
+    "selected_by_cohort": {
+      "train": {
+        "soft_inclusive": 30,
+        "rigid_only": 30
+      },
+      "validation": {
+        "soft_inclusive": 4,
+        "rigid_only": 4
+      },
+      "test": {
+        "soft_inclusive": 4,
+        "rigid_only": 4
+      }
+    }
+  },
+  "flagged_rollouts": 1827,
+  "excluded_uids": 162,
+  "test_payloads_loaded_after_split_assignment": false
+}

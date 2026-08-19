@@ -1,0 +1,2356 @@
+{
+  "schema_version": 2,
+  "name": "dmm_rigid_multiboundary_v2",
+  "selection_seed": "dmm-rigid-multiboundary-v2",
+  "purpose": "paired floor/box rigid path with rollout-level breakup quarantine",
+  "source_roots": {
+    "floor": "v4_resimulation_runs_150_floor_only_packaged",
+    "box": "v4_resimulation_runs_150_packaged"
+  },
+  "selection_policy": {
+    "paired_uids_only": true,
+    "minimum_clean_rollouts_per_environment": 6,
+    "global_family_sampling": "1:1 rigid:soft-inclusive",
+    "corrector_population": "rigid_only",
+    "environment_sampling": "1:1 floor:box",
+    "material_metadata_is_sampling_and_audit_only": true,
+    "test_split_is_sealed": true,
+    "breakup_filter_version": "breakup_rollout_v1"
+  },
+  "views": {
+    "rigid_global": {
+      "train": [
+        "055dd1be2992463cbf3d7ec77b9ae183",
+        "60bc124848d642d49f3ffa9fcdea16b8",
+        "6c901e2258104ca4afd9acebf26e0f95",
+        "856d5f878ce449ada98c2dd44eb8a7fa",
+        "9c4af2420c2e48f58887e296180d88f7",
+        "bda13be7c7014884b80b632442e3f566",
+        "c890b4ec891d473f96e401ec01d5b541",
+        "d83cb7bcf1e34c8da8b08567020707a6",
+        "d994a4d935744bbabb215cacb0b007f5",
+        "e0aec450be8e45ab888613b3a44d26a6",
+        "edb6ef74597c4385b59e23a4eee4e253",
+        "fbc91465203845f7a42b972b80a9c435"
+      ],
+      "validation": [
+        "a865f0ac929c4cfc88ff270f7bf18c43",
+        "c5abbb2029844faeb96542c53b6368e0"
+      ],
+      "test": [
+        "783e6e237f3e4d6faa8538ce5001a143",
+        "af71d7fe4b87409f8d9b81452fcb9847"
+      ]
+    },
+    "rigid_corrector": {
+      "train": [
+        "055dd1be2992463cbf3d7ec77b9ae183",
+        "60bc124848d642d49f3ffa9fcdea16b8",
+        "bda13be7c7014884b80b632442e3f566",
+        "c890b4ec891d473f96e401ec01d5b541",
+        "e0aec450be8e45ab888613b3a44d26a6",
+        "edb6ef74597c4385b59e23a4eee4e253"
+      ],
+      "validation": [
+        "c5abbb2029844faeb96542c53b6368e0"
+      ],
+      "test": [
+        "783e6e237f3e4d6faa8538ce5001a143"
+      ]
+    }
+  },
+  "splits": {
+    "train": [
+      {
+        "uid": "055dd1be2992463cbf3d7ec77b9ae183",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "cloth_fabric"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/055dd1be2992463cbf3d7ec77b9ae183/sample.npz",
+            "metadata": "objects/055dd1be2992463cbf3d7ec77b9ae183/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "9cc2bbe2f3947b1938124475de0cf5020a62cdd7d47a7c0ca998fe26eb902e21",
+            "metadata_sha256": "e57338764e56a6bcf0bb6b3200a8524c2c4fdb72d2895294a84576e0bfdb95eb"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/055dd1be2992463cbf3d7ec77b9ae183/sample.npz",
+            "metadata": "objects/055dd1be2992463cbf3d7ec77b9ae183/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "41520aee5566bb6df7dc6b06eef10900c443bdf80c9a1b0c444b34b1aa6ca2e8",
+            "metadata_sha256": "9a4736a8d8c674e1504ee35f62e194184a6a354297a0bf2dc4ecd029dc5e65d9"
+          }
+        }
+      },
+      {
+        "uid": "60bc124848d642d49f3ffa9fcdea16b8",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "rubber"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/60bc124848d642d49f3ffa9fcdea16b8/sample.npz",
+            "metadata": "objects/60bc124848d642d49f3ffa9fcdea16b8/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "25dede4390006b6e089c4a852a699c3792e7658c7e230d11da5dd30fb7370ee3",
+            "metadata_sha256": "50db9b0e048c0be3f3e6004934e269ce3670fc429deee73bfaff461f5cf8bb92"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/60bc124848d642d49f3ffa9fcdea16b8/sample.npz",
+            "metadata": "objects/60bc124848d642d49f3ffa9fcdea16b8/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "5d9ca0cf6949859560d7a0d7a374c70734bbd55ea6cc8076b37787708d14cde5",
+            "metadata_sha256": "c60fa2ff5e7d1f399ddaa5f2a86b52fae1e4ace00adb135df07cb7649dab789b"
+          }
+        }
+      },
+      {
+        "uid": "6c901e2258104ca4afd9acebf26e0f95",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "unknown"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/6c901e2258104ca4afd9acebf26e0f95/sample.npz",
+            "metadata": "objects/6c901e2258104ca4afd9acebf26e0f95/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "928cc0c05e610ca156fe422b0e3f543111f0daef7f06ea6532910d353beaa423",
+            "metadata_sha256": "e3647262b8e55dc4dd0551c54203efaa109a0e744625164a31125cf4895732bf"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/6c901e2258104ca4afd9acebf26e0f95/sample.npz",
+            "metadata": "objects/6c901e2258104ca4afd9acebf26e0f95/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "e7667d3db5853067274c92cfb9c0e515849a8373295b365382e6575c31547884",
+            "metadata_sha256": "1ce2a09bd904ef8683299bae1090c989e292e84e4100afd7009ba72297ddf69a"
+          }
+        }
+      },
+      {
+        "uid": "856d5f878ce449ada98c2dd44eb8a7fa",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/856d5f878ce449ada98c2dd44eb8a7fa/sample.npz",
+            "metadata": "objects/856d5f878ce449ada98c2dd44eb8a7fa/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "02307d196c6c416b16ffc87f2d9d18f1f2b4589776d29f229373b82cca5f7cd0",
+            "metadata_sha256": "0c8b26a2de8a3d472350242e3cf0442d006b5e3e31f187f1881afe0135f906a8"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/856d5f878ce449ada98c2dd44eb8a7fa/sample.npz",
+            "metadata": "objects/856d5f878ce449ada98c2dd44eb8a7fa/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "3ad6d059c14fc770cc99defd35527ed7bbb25a0085244a9a39bfeb2ccf2187a8",
+            "metadata_sha256": "fa1aae2ade20b14ddebff12df56bd5d74b8a6e64820edb358e41264e82e207d3"
+          }
+        }
+      },
+      {
+        "uid": "9c4af2420c2e48f58887e296180d88f7",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "cloth_fabric"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/9c4af2420c2e48f58887e296180d88f7/sample.npz",
+            "metadata": "objects/9c4af2420c2e48f58887e296180d88f7/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "31b5180026dd97d2e99b9d71e6551ccef57d5edeed4ae72478e5ec628ba5ce35",
+            "metadata_sha256": "6e46c6b5f40322473ee1c315d8499644dfe761980bfdf0ac8fb2a32d3375e8e3"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/9c4af2420c2e48f58887e296180d88f7/sample.npz",
+            "metadata": "objects/9c4af2420c2e48f58887e296180d88f7/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "fe4108300ab422b21f454b93d877db2766bb8856ed4fa18516d210870a37570d",
+            "metadata_sha256": "f6c714d0ca03d5fd5e02641468e771eb03ab3a031ad6373fd31334240b895815"
+          }
+        }
+      },
+      {
+        "uid": "bda13be7c7014884b80b632442e3f566",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "rubber"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/bda13be7c7014884b80b632442e3f566/sample.npz",
+            "metadata": "objects/bda13be7c7014884b80b632442e3f566/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "8023fc765eae27e2151bf43a19e377e74d83c2a00e55ab5fc1559363a4b2d42b",
+            "metadata_sha256": "33dbe6badf1b0c4bef47bdbb6de7fa1468cf1090f2823602db7714b3bf9395b5"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/bda13be7c7014884b80b632442e3f566/sample.npz",
+            "metadata": "objects/bda13be7c7014884b80b632442e3f566/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "8e809a3245cdcf662af57a7d305540a600155a86b5884aa43182b16176b5d8d4",
+            "metadata_sha256": "ca08b8ebea0203a563443462c934fb99cfa5fa9e230bba8a7c388cef523e38c7"
+          }
+        }
+      },
+      {
+        "uid": "c890b4ec891d473f96e401ec01d5b541",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/c890b4ec891d473f96e401ec01d5b541/sample.npz",
+            "metadata": "objects/c890b4ec891d473f96e401ec01d5b541/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "06b2ddca03ca667c79559129e20ab74ad15a846dace8dcd7b86f951d37b3823f",
+            "metadata_sha256": "b942efe33d403cdca1f5288771fad3c81aa684f17a18ba9c36e45e7332bac290"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/c890b4ec891d473f96e401ec01d5b541/sample.npz",
+            "metadata": "objects/c890b4ec891d473f96e401ec01d5b541/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "489c82b37c2a19644403ad81a584556f96c27f7980c758551d373d2176225222",
+            "metadata_sha256": "0c5e02d97a0030566636985d4630c0766c2928180e6d7088386f7463446f1535"
+          }
+        }
+      },
+      {
+        "uid": "d83cb7bcf1e34c8da8b08567020707a6",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "cloth_fabric"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/d83cb7bcf1e34c8da8b08567020707a6/sample.npz",
+            "metadata": "objects/d83cb7bcf1e34c8da8b08567020707a6/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "e3e76ed9ab577c0b5b689baae8828c939355cbc2751b1683b3f2eeb905df76ef",
+            "metadata_sha256": "525c48a2ab34225c92f9f5b8bd98f322185dda91d866e16f6e72a3a0290d4d27"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/d83cb7bcf1e34c8da8b08567020707a6/sample.npz",
+            "metadata": "objects/d83cb7bcf1e34c8da8b08567020707a6/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "5c8d01effa716a50de16428d2a3d0eb2a4870c92ef529a27c983f9d51cf87bb5",
+            "metadata_sha256": "26986b2514e0d350bfaf796276e50a653326d04925b10d23ce3ccee05cae1971"
+          }
+        }
+      },
+      {
+        "uid": "d994a4d935744bbabb215cacb0b007f5",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "unknown"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/d994a4d935744bbabb215cacb0b007f5/sample.npz",
+            "metadata": "objects/d994a4d935744bbabb215cacb0b007f5/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "aef26a730204fff73ec9c8ca3f5d3dbc37e2c9bf7a3f7eb6d8e64b71952b77a0",
+            "metadata_sha256": "f8543f75c79674197c78cafede24f40d98b2dfc662cadb9fcd7cfa01a5f3c86d"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/d994a4d935744bbabb215cacb0b007f5/sample.npz",
+            "metadata": "objects/d994a4d935744bbabb215cacb0b007f5/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "d53c547b1257ab9dd6b55f7a31c90aa1f25d05ceb6b54b716a1a10f25ffa7bb8",
+            "metadata_sha256": "9d1c03d47bf86b1efc154f1f86038343a2db6814fdd127a28282ea959c3b0c3f"
+          }
+        }
+      },
+      {
+        "uid": "e0aec450be8e45ab888613b3a44d26a6",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/e0aec450be8e45ab888613b3a44d26a6/sample.npz",
+            "metadata": "objects/e0aec450be8e45ab888613b3a44d26a6/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "ac4728a477b59607aacdd9dd3489425b3e24045a72f423249633fc52caba04a4",
+            "metadata_sha256": "aa688cacefa842db34ac913b21e0053bb9bc273a30065807d648f8ec380168da"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/e0aec450be8e45ab888613b3a44d26a6/sample.npz",
+            "metadata": "objects/e0aec450be8e45ab888613b3a44d26a6/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "6896a8b4e16a831d65c6d5d1ddfb327c7fb627cd66e4f7f4a2fd79a507543ed5",
+            "metadata_sha256": "f91bd00f248723b1bb2d0b8d640519e58e5e1112ee3c2ad70b292a4d7a90fc1b"
+          }
+        }
+      },
+      {
+        "uid": "edb6ef74597c4385b59e23a4eee4e253",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "leather"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/edb6ef74597c4385b59e23a4eee4e253/sample.npz",
+            "metadata": "objects/edb6ef74597c4385b59e23a4eee4e253/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "641181cd4b4d6b35db5c14b72ee7a782f9500aabc38b1a285862985510716c58",
+            "metadata_sha256": "8701cd38c5020e9483a94da07432fe2aa8c72cae876d0d60b307dd6bb5d9fb40"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/edb6ef74597c4385b59e23a4eee4e253/sample.npz",
+            "metadata": "objects/edb6ef74597c4385b59e23a4eee4e253/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "f97bb1d9db296dd5bead5b27bf86db3711d4f10147c31670d199878763b8169d",
+            "metadata_sha256": "e15f14ba2a6b6427fdab52464d1a32f353746d0644f1d1536963a7d58e44cffb"
+          }
+        }
+      },
+      {
+        "uid": "fbc91465203845f7a42b972b80a9c435",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "unknown"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/fbc91465203845f7a42b972b80a9c435/sample.npz",
+            "metadata": "objects/fbc91465203845f7a42b972b80a9c435/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "0f6879164cf7b90504fd6879afc77ef952ef971918fb42bf8fa4332a4c1ea4d9",
+            "metadata_sha256": "7d11405e4c11d1e04641f96566cab4cba92124df3de61f373b8c1c794cf09ce0"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/fbc91465203845f7a42b972b80a9c435/sample.npz",
+            "metadata": "objects/fbc91465203845f7a42b972b80a9c435/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "20e04eaa7ae8c9d276fb53ff19408687ebd2cd5bf6eb60e55973d782ec43bebc",
+            "metadata_sha256": "d03bc440f29742f4b750fb7556cccbad572d8fccdbd5694d52aeb8e14077873a"
+          }
+        }
+      }
+    ],
+    "validation": [
+      {
+        "uid": "a865f0ac929c4cfc88ff270f7bf18c43",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "cloth_fabric"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/a865f0ac929c4cfc88ff270f7bf18c43/sample.npz",
+            "metadata": "objects/a865f0ac929c4cfc88ff270f7bf18c43/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "df073f4ca815b31608fefac18f1d58f8c75976534462b1cb01e5c24f43489bb2",
+            "metadata_sha256": "8fd7e471090ff3dd97b85b3839106ec0f35ba97ab7e27136ec22f7e5a44d772c"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/a865f0ac929c4cfc88ff270f7bf18c43/sample.npz",
+            "metadata": "objects/a865f0ac929c4cfc88ff270f7bf18c43/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "f06e6c3be7ea42a70ffb0fe3804763c20137dcadbbff2115367107588e31807d",
+            "metadata_sha256": "48f6365323210271f49bcd4c3ff17daaa0cd9cd05abe2491c8d44fe4f069cbb3"
+          }
+        }
+      },
+      {
+        "uid": "c5abbb2029844faeb96542c53b6368e0",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "rubber"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/c5abbb2029844faeb96542c53b6368e0/sample.npz",
+            "metadata": "objects/c5abbb2029844faeb96542c53b6368e0/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "e2c5b5e8ea552f1788b56eb015c79cb82586b95a97f3867cdff9bd1907af5703",
+            "metadata_sha256": "07381c4d48cec5c7875ed26d9de2d15943b5977028e1d3b8e90f546f1f13598d"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/c5abbb2029844faeb96542c53b6368e0/sample.npz",
+            "metadata": "objects/c5abbb2029844faeb96542c53b6368e0/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "b9d354316ae6e9a3f236ad8c09e30c4b542e4bc983cf9fde0fc2637ad7491321",
+            "metadata_sha256": "670d2df5cd735e65a9982e3ce1491deac98a8cc801b3d5a3f1dda3e451a4d805"
+          }
+        }
+      }
+    ],
+    "test": [
+      {
+        "uid": "783e6e237f3e4d6faa8538ce5001a143",
+        "cohort": "rigid_only",
+        "material_types_for_sampling_and_audit_only": [
+          "rigid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "rubber"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/783e6e237f3e4d6faa8538ce5001a143/sample.npz",
+            "metadata": "objects/783e6e237f3e4d6faa8538ce5001a143/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "49725c92da95ed5e9dfdcd4dd460cad4e7122c3f922955153fef6338ecee07c0",
+            "metadata_sha256": "4839da933fd5a7dea9ada70b4ee2fdde223ecceaf28bd4dff91fc4670d9895a4"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/783e6e237f3e4d6faa8538ce5001a143/sample.npz",
+            "metadata": "objects/783e6e237f3e4d6faa8538ce5001a143/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "a113d76f92cedb3c71330221597edbf56b6ad71590d3c26b374962371013564b",
+            "metadata_sha256": "fdc038ff67a744b31360f5b5d92af1de7c0e9bf8578b9ab6ca19ae8312473322"
+          }
+        }
+      },
+      {
+        "uid": "af71d7fe4b87409f8d9b81452fcb9847",
+        "cohort": "soft_inclusive",
+        "material_types_for_sampling_and_audit_only": [
+          "soft_solid"
+        ],
+        "material_categories_for_sampling_and_audit_only": [
+          "organic_food"
+        ],
+        "environments": {
+          "floor": {
+            "source_root": "v4_resimulation_runs_150_floor_only_packaged",
+            "sample": "objects/af71d7fe4b87409f8d9b81452fcb9847/sample.npz",
+            "metadata": "objects/af71d7fe4b87409f8d9b81452fcb9847/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              }
+            ],
+            "sample_sha256": "833b41bc2fdd42e7cccc91d791de218f00692cd2d6a80857cf94d76e62f2c55d",
+            "metadata_sha256": "92af6b0f7d73ecaf61d5a262a8530b9ba2297d3fc4f7edb7b3312d4572dbad63"
+          },
+          "box": {
+            "source_root": "v4_resimulation_runs_150_packaged",
+            "sample": "objects/af71d7fe4b87409f8d9b81452fcb9847/sample.npz",
+            "metadata": "objects/af71d7fe4b87409f8d9b81452fcb9847/metadata.json",
+            "retained_rollouts": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "boundary_planes": [
+              {
+                "name": "floor",
+                "point": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  1.0
+                ]
+              },
+              {
+                "name": "x_min",
+                "point": [
+                  -0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "x_max",
+                "point": [
+                  0.5,
+                  0.0,
+                  0.0
+                ],
+                "normal": [
+                  -1.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_min",
+                "point": [
+                  0.0,
+                  -0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "y_max",
+                "point": [
+                  0.0,
+                  0.5,
+                  0.0
+                ],
+                "normal": [
+                  0.0,
+                  -1.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "z_max",
+                "point": [
+                  0.0,
+                  0.0,
+                  1.0
+                ],
+                "normal": [
+                  0.0,
+                  0.0,
+                  -1.0
+                ]
+              }
+            ],
+            "sample_sha256": "facebc19fb740b638c5712b73a6f362161de042874a19352af7da3dc3491ddff",
+            "metadata_sha256": "512be9fc1d913492668072cedca2f96bf66a0f6aa03982e3aaf9a297158fa372"
+          }
+        }
+      }
+    ]
+  },
+  "counts": {
+    "paired_candidates": 117,
+    "eligible_before_balancing": 94,
+    "selected_uids": {
+      "train": 12,
+      "validation": 2,
+      "test": 2
+    },
+    "selected_by_cohort": {
+      "train": {
+        "rigid_only": 6,
+        "soft_inclusive": 6
+      },
+      "validation": {
+        "soft_inclusive": 1,
+        "rigid_only": 1
+      },
+      "test": {
+        "rigid_only": 1,
+        "soft_inclusive": 1
+      }
+    }
+  },
+  "audit_artifacts": {
+    "rollout_ledger": "data/audits/rigid_multiboundary_v2/dedicated_soft_pair/rollout_ledger.json",
+    "uid_exclusions": "data/audits/rigid_multiboundary_v2/dedicated_soft_pair/uid_exclusions.json",
+    "review_report": "data/audits/rigid_multiboundary_v2/dedicated_soft_pair/review_report.json",
+    "material_distribution": "data/audits/rigid_multiboundary_v2/dedicated_soft_pair/material_distribution.json"
+  },
+  "manifest_content_sha256": "bd3d8f33c050c60f41d87999d93e0950f7def8187616eb9c199da8abddf4fe80"
+}

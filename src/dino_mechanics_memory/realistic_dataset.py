@@ -29,20 +29,32 @@ class RealisticImpulseDataset(Dataset):
         self.seed = seed
         allowed = None if families is None else set(families)
         self.rows = []
+        multi_boundary = manifest.get("name") == "dmm_rigid_multiboundary_v2"
         for source in manifest["splits"][split]:
             family = "soft_body" if source["cohort"] == "soft_inclusive" else "rigid"
             if allowed is not None and family not in allowed:
                 continue
-            for rollout in range(source["trajectory_count"]):
-                self.rows.append({
-                    **source,
-                    "family": family,
-                    "rollout": rollout,
-                    "episode_id": f"{source['uid']}__impulse_{rollout}",
-                })
+            environments = source.get("environments") if multi_boundary else {
+                "floor": {
+                    "sample": source["sample"], "metadata": source["metadata"],
+                    "retained_rollouts": list(range(source["trajectory_count"])),
+                    "boundary_planes": None,
+                }
+            }
+            for environment, episode_source in sorted(environments.items()):
+                for rollout in episode_source["retained_rollouts"]:
+                    self.rows.append({
+                        **source, **episode_source,
+                        "family": family, "environment": environment,
+                        "rollout": rollout,
+                        "episode_id": f"{source['uid']}__{environment}__impulse_{rollout}",
+                    })
         self.by_uid = defaultdict(list)
         for index, row in enumerate(self.rows):
             self.by_uid[row["uid"]].append(index)
+        self.by_uid_environment = defaultdict(lambda: defaultdict(list))
+        for index, row in enumerate(self.rows):
+            self.by_uid_environment[row["uid"]][row["environment"]].append(index)
         self.uids = sorted(self.by_uid)
         ordered = sorted(
             self.uids,
@@ -52,38 +64,37 @@ class RealisticImpulseDataset(Dataset):
             uid: ordered[(index + 1) % len(ordered)]
             for index, uid in enumerate(ordered)
         } if ordered else {}
-        self._static: dict[str, dict] = {}
-        self._graphs: dict[tuple[str, int], dict] = {}
+        self._static: dict[tuple[str, str], dict] = {}
+        self._graphs: dict[tuple[str, str, int], dict] = {}
         self._sources = {row["uid"]: row for row in manifest["splits"][split]}
 
     def __len__(self) -> int:
         return len(self.rows)
 
-    def _sample_path(self, uid: str) -> Path:
-        return self.root / self._sources[uid]["sample"]
+    def _resolve(self, row: dict, field: str) -> Path:
+        source_root = row.get("source_root", "")
+        return self.root / source_root / row[field]
 
-    def _metadata_path(self, uid: str) -> Path:
-        return self.root / self._sources[uid]["metadata"]
-
-    def _load_static(self, uid: str) -> dict:
-        if uid not in self._static:
-            with np.load(self._sample_path(uid), allow_pickle=False) as data:
-                self._static[uid] = {
+    def _load_static(self, row: dict) -> dict:
+        key = (row["uid"], row["environment"])
+        if key not in self._static:
+            with np.load(self._resolve(row, "sample"), allow_pickle=False) as data:
+                self._static[key] = {
                     "dino": torch.from_numpy(data["dino_features"].astype(np.float32)),
                     "dino_valid": torch.from_numpy(data["dino_valid"].astype(bool)),
                 }
-            metadata = json.loads(self._metadata_path(uid).read_text())
-            self._static[uid].update({
+            metadata = json.loads(self._resolve(row, "metadata").read_text())
+            self._static[key].update({
                 "dt": float(metadata["time"]["time_step_s"]),
                 "gravity": torch.tensor(
                     metadata["force"]["gravity_m_s2"], dtype=torch.float32,
                 ),
                 "floor_z": float(metadata["coordinate_system"]["floor_z_m"]),
             })
-        return self._static[uid]
+        return self._static[key]
 
     def _graph(self, row: dict, reference: torch.Tensor, mask: torch.Tensor) -> dict:
-        key = (row["uid"], row["rollout"])
+        key = (row["uid"], row["environment"], row["rollout"])
         if key not in self._graphs:
             self._graphs[key] = build_mutual_knn_graph(
                 reference, mask, candidate_k=12, max_neighbours=8,
@@ -92,16 +103,16 @@ class RealisticImpulseDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict:
         row = self.rows[index]
-        with np.load(self._sample_path(row["uid"]), allow_pickle=False) as data:
+        with np.load(self._resolve(row, "sample"), allow_pickle=False) as data:
             positions = torch.from_numpy(
                 data["trajectory_positions_m"][row["rollout"]].astype(np.float32)
             )
             active = torch.from_numpy(
                 data["point_active"][row["rollout"]].astype(bool)
             )
-        static = self._load_static(row["uid"])
+        static = self._load_static(row)
         donor = (
-            self._load_static(self.donors[row["uid"]])
+            self._load_static(self.rows[self.by_uid[self.donors[row["uid"]]][0]])
             if self.dino_mode == "scene_shuffled" else static
         )
         dino, dino_valid = donor["dino"], donor["dino_valid"]
@@ -112,11 +123,19 @@ class RealisticImpulseDataset(Dataset):
             dino, dino_valid = dino[order], dino_valid[order]
         input_mask = active[0] & active[1]
         graph = self._graph(row, positions[0], input_mask)
+        planes = row.get("boundary_planes")
+        if planes is None:
+            boundary_point = torch.tensor([[0.0, 0.0, static["floor_z"]]])
+            boundary_normal = torch.tensor([[0.0, 0.0, 1.0]])
+        else:
+            boundary_point = torch.tensor([plane["point"] for plane in planes], dtype=torch.float32)
+            boundary_normal = torch.tensor([plane["normal"] for plane in planes], dtype=torch.float32)
         return {
             "uid": row["uid"],
             "episode_id": row["episode_id"],
             "family": row["family"],
             "panel": "impulse",
+            "environment": row["environment"],
             "velocity_regime": "observed_impulse",
             "initial_velocity": torch.zeros(3, dtype=torch.float32),
             "x0": positions[0],
@@ -130,13 +149,9 @@ class RealisticImpulseDataset(Dataset):
             "dt": torch.tensor(static["dt"], dtype=torch.float32),
             "gravity": static["gravity"],
             "floor_z": torch.tensor(static["floor_z"], dtype=torch.float32),
-            "boundary_point": torch.tensor(
-                [[0.0, 0.0, static["floor_z"]]], dtype=torch.float32,
-            ),
-            "boundary_normal": torch.tensor(
-                [[0.0, 0.0, 1.0]], dtype=torch.float32,
-            ),
-            "boundary_velocity": torch.zeros(1, 3, dtype=torch.float32),
-            "boundary_mask": torch.ones(1, dtype=torch.bool),
+            "boundary_point": boundary_point,
+            "boundary_normal": boundary_normal,
+            "boundary_velocity": torch.zeros_like(boundary_point),
+            "boundary_mask": torch.ones(len(boundary_point), dtype=torch.bool),
             **graph,
         }

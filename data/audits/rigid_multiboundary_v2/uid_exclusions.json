@@ -1,0 +1,1160 @@
+[
+  {
+    "uid": "00b78f7c14184e76805e0cea44aa5acb",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "01098ad7973647a9b558f41d2ebc5193",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "015f736a3c6b4daf83a7eaa49b351c45",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "02bd4de0a76b4f788863b2ef719f0bbd",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "04e60428ab2a427593c98c3f289917eb",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "05df4712251a423fbf50ed209ff3fb71",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "067f7702dbaa4ce6b97bca5d15aee6f9",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "072b3493e70944d5b2eab80a97334823",
+    "reasons": [
+      "box_dino_below_25pct",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "07cdf9f5f55c4b7a9be1e0057f7736f0",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "0885c00ffa75478e9c6abe6b0370d285",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "09431a8df4344a84aa83a4095bef10fc",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "0affb3436519401db2bad31cfced95c1",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "0d80a357e2a4422883c6dc4b6095b7d3",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "0f48b720913c4cbd96e216673dabd5e4",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "0f888399a49444ad84cc8d6b89b449e7",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "10af3fd3ce804eaaa3ea4fffb085bb42",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "127471a23e0f4790914b13b9052c4912",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "1381b799cab24733b0871d40c106232c",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "13e1ad39cab9467a9791e9dbde69c19b",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "14bfd106baf14d62aebf6eafbe25b3c3",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "151d8ee40b244a9b9666822ddeb08557",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "15aa0ba566cf4af5abd5b0971ba5df18",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "161967f1a4b7463389fa7546ef4907b2",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "17533f76e6c74d119104b6eb578fb73d",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "17e5f0bae5944ab0ab8cdaeab05a4e79",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "1a4debe682fc485190bd33dd6929a860",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "box_dino_below_25pct",
+      "floor_clean_rollouts_below_6",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "1ca6cd1d4ef64581be6df10cc22ea47f",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "1ee70b47e6bd4cb4a4f8ccee4104df60",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "2040185592db48b29b50d2d6e465bd7c",
+    "reasons": [
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "22e55de3be0c46caad827774109572f5",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "22fd79319bee4c978882ced425737402",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "23197344dd544a679176e3a16fc8a544",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "box_dino_below_25pct",
+      "floor_clean_rollouts_below_6",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "26309b5c2c8044ed8e520f09781c14e9",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "26ccafaddb2745ceb56ae5cfc65bfed5",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "28a4678567c84fbca9fc178583610ebb",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "2b0872d545f943e5aa1fcd23568cc405",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "2b4579e94cb54504a15a7b9c19475931",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "2d817ed11edb478790051fd3a579c619",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "2fb2a6378ca44bd2887438db6c2bd4b6",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "31a023461b2f4b1fb912b25e86acb586",
+    "reasons": [
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "32acbe50ba0f4abc99af88e0d76f28f9",
+    "reasons": [
+      "legacy_uid",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "331af300e15946f3bc5870c58b0066e4",
+    "reasons": [
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "332fbe9772fc4510b1a9dbba8962bbaf",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "33805e7cc2804ea4bab58a5147b4badc",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "349e4388ca794d1fa5a1e0332dbdc34c",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "35179d9e48bc4b7ea350449ad929dfdb",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "35f421cf57794d50b34709b48f784089",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "3670589e70d144ef9d5563adfe119a60",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "372bb6781922471cada4e0a9bd5c61fb",
+    "reasons": [
+      "box_dino_below_25pct",
+      "floor_dino_below_25pct",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "3a77973c239042a0a265df0f4b3ff77f",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "3fc15978037f48ffb113fed0c4c306b0",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "4082acb429b042b5bd993b638c0e7a04",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "429b6ef8516b46dca8992e78c4bf7a55",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "4744ca093e17413390128d92b82c5282",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "4ad2bbb019604b07aa795c6c8b052042",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "4ae7679c50db4cf9a058b86d82124740",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "4ca6639319a149d686d050a3f5ea3e02",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "4df4d2a8a556486a85e3b3336843d0ae",
+    "reasons": [
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "50d33435445e439c95e3b36e9d4bd798",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "52cfa66a533b4f1da2fe83a7adaca3d7",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "5374b8d044b34bf6b9bdc2f3d70e8820",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "539badbc75334887b984950b5cd7fcf2",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "54b2e94353d843eb8daba50b62edd78f",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "551a894f7fa4487fa9fe98469b921629",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "57113d79a15b409986182e304f303520",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "580ec212875a44ba95391762929f609c",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "58e1d961afb34cc2bd438526435c216b",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "5ec1da29362447e9957eabffb724bbeb",
+    "reasons": [
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "5f9d01287261458e913249c96e1718da",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "6d8eae57c17f4a81a23301ee0afda8cf",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "7364b06e116748d8b16046442613749a",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "74520e87c3ed46898668c83356dd9cfa",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "74a05141476d4f6f8ebf83d9636923c5",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "778d3dfe4cc549dd93c9bdc5ad78a420",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "78a554a4813f4a07be3479d84aefe678",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "792af9325efe4e89a0b07fc17c80abe1",
+    "reasons": [
+      "box_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "7c57e1f6b3034194a1e3c8abb3a49df2",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "7c8783e30a214258bbd1f03e09ec644b",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "7e8485a272784e6cb3b5bda68ff319fa",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "7f376ee6799d4f48a92689b801a06c49",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "7fb196a40a6e4697aad9ca2f75c8b33d",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "81926c42e7bf4bbab00b0b38bc08fef8",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "821dedf6966848819ac096a290f96c13",
+    "reasons": [
+      "box_dino_below_25pct",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "825cbc3f3b4c4862820e1e20c7113eba",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "84094e8d5e724b5c882cf576ca12e44e",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "8496b2dfe07d4888a974229da3554725",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "868ad08b11e245078410ae8aa70a7068",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "87693a81c4f9430486be2c24813e98d0",
+    "reasons": [
+      "box_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "880bea7e2614458194e72acebe23f652",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "8edf174437494f0080b4cd5aa0f0509c",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "96979091b0a04022a0e70cd1f9bea26d",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "976f1470c5204a119afdcd9e40f286d9",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "985b698e74b647e7b4968c8d7c13e7f8",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "9aeda33a945c42f0bdebe3d1ef91da06",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "9ef65984d2404dfa9138abb982ab0971",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "9f43ac852cc5423d8d26badd131d0259",
+    "reasons": [
+      "box_dino_below_25pct",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "a01f57189100463cbd9c75a127609e79",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "a2b2645701c94fa49e65661806219c6b",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "a310221f274b4189901f165731939ec1",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "a48ec772fe3a43b8998836f5fafc4087",
+    "reasons": [
+      "box_dino_below_25pct",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "a50aec79e6414c00b1a98a841b117879",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "a5b1dc49808b40a9b94f9a4a3073d548",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "a6d4580e699c4fa1a5967dff3cd4609f",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "a718ce272195440f8a1118b0ea90c37a",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "abc21eee368448a4884376ef1fc444fa",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "afb71024325c40eaacf2032868ca6f88",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "b00cbb09d26449d3ae89f0ec3f534bfe",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "b37939147c854e61857f5b248f9efd29",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "b4cc8c9b0e07495bb710c842b35ec600",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "bb853e7e8bd44a08a9c6090c21000b26",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "bba1547659574d4fad26da6e6d00f77f",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "bc0d7499b8334b309945bd0c585a1954",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "bd161bb708a941f0b436c2e95eafc755",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "bdb9c9cfcf9c4a5eafec9f58b170bf98",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "be98a36d8a904099ac8feda62d9295da",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "bf52d45575e7427988e482c0afaa36b4",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "bf9a19aae6914a2c866311887edc8b3e",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "c02333ab037941ff936e002750030717",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "c0a0aa8b12d347b5a75b65be0bcb406f",
+    "reasons": [
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "c0c2077d4ee04851b202d7428e82e1d4",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "c1ddb9d942124ffe855732bda26115cf",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "c50671f2a8e74de2a2e687103fdc93ab",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "c85c7a1dbb724e9ea1d90abd6445fad4",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "cb43ae86d095480a9649043d0c0dce42",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "cfe0ad26828a42cebf49aea928ea8a15",
+    "reasons": [
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "d0689c93cc2c4ec19fa3449abe45a729",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "d2018d9c48334a8c9cd0a95ce9ac6dac",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "d2b0caa77a41441fbf8a0357eaebd67b",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "d2dd1ee7948343308cd732c665ef1337",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "d44222f5e9994ad6b4a975951c0ada44",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "d46fcca637884f00929c311419d91a63",
+    "reasons": [
+      "box_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "d5041ed691e24f3c98ab36ad17ce8a48",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "d8bf11eda7494e0ebf73f252399bc055",
+    "reasons": [
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "d8c332152d8841e8b0122bc483682434",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "dac5f0670ca94358aa24678d7f88e7ee",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "db4aa67fe1164ec088083d7dac2d273f",
+    "reasons": [
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "dc591fa01da2472d825eb20cdcc8e1b5",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "dd8d4055659c46ae8d09ffde5ffacb25",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "de7b429669e34b2ca5a04e18c5d9e55d",
+    "reasons": [
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "ded3e34ec3084eae9e8321593bfdc41d",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "ded9aed552c444ef91ab0a5bed65c463",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "e2c9e15507f4476cb8f1e2d05d2863ac",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "e3307e04504f4e90a39c326212f5eeba",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "e5f843e9296d4b99b2d5828b91284a21",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "e7e957b26c4b480ab2daf47fe93beede",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "e99f98d0ce2a4e248c195d66642367df",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type",
+      "vlm_repair_used"
+    ]
+  },
+  {
+    "uid": "e9bae0fdbd614c7e94098a7c20e8706a",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "e9fa58a7f25645db99b9519073c88b40",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "ed453cd6b12f4dfa8d4f3dcf68c97cf1",
+    "reasons": [
+      "box_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "efe54ca5b6054b22a050fd94f8a88971",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f04eab114a5a4fb694c5797f7db5dc12",
+    "reasons": [
+      "box_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f0aad4f64925479da3f607b186314eef",
+    "reasons": [
+      "box_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f25f82658d524bd2bd9a82c26bccf8e3",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f2db9dc21de24510b14619442c133ce7",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f39dc69dbbfe49c68045bec2c16e03ba",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f420ea9edb914e1b9b7adebbacecc7d8",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "f5ad948275cd4d13ba3ce2040b72ed47",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f5e8e5a459a14e2fb46f7d79f6ca7edc",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "f606d751e51341bb807209c6404208ed",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "unsupported_material_type"
+    ]
+  },
+  {
+    "uid": "fd462c530d974f33a523d88a7562f1cf",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  },
+  {
+    "uid": "fe00cb0ecaca4e4595874b70de7e116b",
+    "reasons": [
+      "box_dino_below_25pct",
+      "floor_dino_below_25pct"
+    ]
+  },
+  {
+    "uid": "ff1e0cd35f2c4f43b23047e276f902e3",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6"
+    ]
+  }
+]

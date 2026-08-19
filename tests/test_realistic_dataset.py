@@ -1,8 +1,10 @@
 import hashlib
 import json
+from collections import Counter
 
 import numpy as np
 import pytest
+import torch
 
 from dino_mechanics_memory.data import dataset, load_manifest
 from dino_mechanics_memory.trajectory_dataset import MODEL_INPUT_KEYS
@@ -98,3 +100,73 @@ def test_uid_proportional_sampler_visits_every_uid_once_per_full_cycle():
         if any(index in episodes for index in indices)
     }
     assert selected == set(FakeDataset.uids)
+
+
+def test_multiboundary_manifest_resolves_roots_and_planes(tmp_path):
+    base = tmp_path / "datasets"
+    environments = {}
+    for environment, plane_count in (("floor", 1), ("box", 6)):
+        folder = base / environment / "objects" / "uid0"
+        folder.mkdir(parents=True)
+        positions = np.zeros((8, 61, 16, 3), dtype=np.float32)
+        positions[..., 0] = np.arange(16, dtype=np.float32) / 32
+        positions[..., 2] = 0.5
+        np.savez(
+            folder / "sample.npz", trajectory_positions_m=positions,
+            point_active=np.ones((8, 61, 16), dtype=bool),
+            dino_features=np.ones((16, 384), dtype=np.float16),
+            dino_valid=np.ones(16, dtype=bool),
+        )
+        (folder / "metadata.json").write_text(json.dumps({
+            "time": {"time_step_s": 1 / 30},
+            "force": {"gravity_m_s2": [0, 0, -9.81]},
+            "coordinate_system": {"floor_z_m": 0},
+            "dino": {"valid_point_count": 16},
+        }))
+        normals = [[0, 0, 1]] if environment == "floor" else [
+            [0, 0, 1], [1, 0, 0], [-1, 0, 0],
+            [0, 1, 0], [0, -1, 0], [0, 0, -1],
+        ]
+        environments[environment] = {
+            "source_root": environment,
+            "sample": "objects/uid0/sample.npz",
+            "metadata": "objects/uid0/metadata.json",
+            "retained_rollouts": list(range(8)),
+            "boundary_planes": [
+                {"point": [0, 0, 0], "normal": normal}
+                for normal in normals[:plane_count]
+            ],
+        }
+    row = {"uid": "uid0", "cohort": "rigid_only", "environments": environments}
+    manifest = {
+        "name": "dmm_rigid_multiboundary_v2",
+        "splits": {"train": [row], "validation": [], "test": []},
+    }
+    adapted = dataset(base, manifest, "train", families=("rigid",), seed=42)
+    assert len(adapted) == 16
+    assert adapted[0]["boundary_point"].shape == (6, 3) or adapted[0]["boundary_point"].shape == (1, 3)
+    samples = {adapted[index]["environment"]: adapted[index] for index in (0, 8)}
+    assert samples["floor"]["boundary_normal"].shape == (1, 3)
+    assert samples["box"]["boundary_normal"].shape == (6, 3)
+    assert torch.allclose(samples["box"]["boundary_normal"].sum(0), torch.zeros(3))
+
+
+def test_multiboundary_sampler_balances_family_and_environment():
+    class FakeDataset:
+        uids = ["r0", "r1", "s0", "s1"]
+        rows = [
+            {"family": family, "environment": environment}
+            for family in ("rigid", "soft_body")
+            for environment in ("box", "floor")
+            for _ in range(2)
+        ]
+        by_uid = {"r0": [0, 1], "r1": [2, 3], "s0": [4, 5], "s1": [6, 7]}
+        by_uid_environment = {
+            "r0": {"box": [0], "floor": [1]}, "r1": {"box": [2], "floor": [3]},
+            "s0": {"box": [4], "floor": [5]}, "s1": {"box": [6], "floor": [7]},
+        }
+
+    indices = list(UIDBalancedSampler(FakeDataset(), 8, 42, family_balanced=True))
+    selected = [FakeDataset.rows[index] for index in indices]
+    assert Counter(row["family"] for row in selected) == {"rigid": 4, "soft_body": 4}
+    assert Counter(row["environment"] for row in selected) == {"box": 4, "floor": 4}

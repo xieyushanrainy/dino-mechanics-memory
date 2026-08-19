@@ -1,0 +1,36 @@
+{
+  "train": {
+    "leather": 11,
+    "plant": 5,
+    "wood": 8,
+    "metal": 25,
+    "plastic": 22,
+    "ceramic": 5,
+    "glass": 6,
+    "rubber": 4,
+    "organic_food": 8,
+    "stone_concrete": 13
+  },
+  "validation": {
+    "plant": 1,
+    "ceramic": 1,
+    "plastic": 3,
+    "leather": 1,
+    "metal": 4,
+    "rubber": 2,
+    "wood": 3,
+    "organic_food": 1,
+    "stone_concrete": 1,
+    "glass": 1
+  },
+  "test": {
+    "leather": 1,
+    "glass": 1,
+    "metal": 4,
+    "organic_food": 1,
+    "plastic": 2,
+    "rubber": 1,
+    "stone_concrete": 2,
+    "plant": 1
+  }
+}

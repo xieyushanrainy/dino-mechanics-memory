@@ -1,0 +1,29 @@
+{
+  "manifest": "data/manifests/rigid_multiboundary_v2.json",
+  "manifest_content_sha256": "695419f292d0da1d3845d5f165ae708cb32438a714de76e1719cf491bf1dd4c1",
+  "counts": {
+    "available_soft_uids": 124,
+    "available_realistic_rigid_uids": 284,
+    "selected_per_cohort": 124,
+    "selected_uids": {
+      "train": 198,
+      "validation": 26,
+      "test": 24
+    },
+    "selected_by_cohort": {
+      "train": {
+        "soft_inclusive": 99,
+        "rigid_only": 99
+      },
+      "validation": {
+        "rigid_only": 13,
+        "soft_inclusive": 13
+      },
+      "test": {
+        "rigid_only": 12,
+        "soft_inclusive": 12
+      }
+    }
+  },
+  "test_payloads_loaded": false
+}

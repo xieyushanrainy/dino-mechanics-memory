@@ -19,7 +19,7 @@ from .provenance import file_sha256, validate_split_manifest
 def load_manifest(path: str | Path) -> dict:
     path = Path(path)
     manifest = json.loads(path.read_text())
-    if manifest.get("name") == "dmm_external_force_v1":
+    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2"}:
         claimed = manifest.get("manifest_content_sha256")
         content = dict(manifest)
         content.pop("manifest_content_sha256", None)
@@ -45,7 +45,7 @@ def load_manifest(path: str | Path) -> dict:
 def dataset(root: str | Path, manifest: dict, split: str, *, families=None, seed: int = 42) -> V41TrajectoryDataset:
     if split == "test":
         raise ValueError("sealed test loading requires a separate explicit workflow")
-    if manifest.get("name") == "dmm_external_force_v1":
+    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2"}:
         return RealisticImpulseDataset(
             root, manifest, split, dino_mode="real", seed=seed,
             families=families,
@@ -64,6 +64,8 @@ def targets_and_stages(batch: dict) -> tuple[CanonicalTargets, StageMetadata]:
         batch["x1"], batch["target"], batch["input_mask"], batch["target_mask"],
         batch["neighbour_indices"], batch["neighbour_mask"],
         batch["rest_edge_lengths"], batch["dt"], batch["gravity"], batch["floor_z"],
+        batch.get("boundary_point"), batch.get("boundary_normal"),
+        batch.get("boundary_mask"),
     )
     return targets, stages
 
@@ -71,10 +73,15 @@ def targets_and_stages(batch: dict) -> tuple[CanonicalTargets, StageMetadata]:
 @torch.no_grad()
 def interaction_labels(batch: dict, targets: CanonicalTargets, stages: StageMetadata, contact_radius_fraction: float = 0.01) -> tuple[Tensor, Tensor, Tensor]:
     radius = targets.radius[:, None, None]
-    contact = (
-        batch["target"][..., 2] - batch["floor_z"][:, None, None]
-        <= contact_radius_fraction * radius
-    ) & batch["target_mask"]
+    if all(key in batch for key in ("boundary_point", "boundary_normal", "boundary_mask")):
+        normal = torch.nn.functional.normalize(batch["boundary_normal"], dim=-1, eps=1e-8)
+        delta = batch["target"][..., None, :] - batch["boundary_point"][:, None, None]
+        distance = torch.einsum("btnmi,bmi->btnm", delta, normal)
+        distance = distance.masked_fill(~batch["boundary_mask"][:, None, None], torch.inf)
+        gap = distance.amin(-1)
+    else:
+        gap = batch["target"][..., 2] - batch["floor_z"][:, None, None]
+    contact = (gap <= contact_radius_fraction * radius) & batch["target_mask"]
     frames = batch["target"].shape[1]
     saved_index = torch.arange(1, frames + 1, device=batch["target"].device)[None]
     onset = stages.contact_onset[:, None]

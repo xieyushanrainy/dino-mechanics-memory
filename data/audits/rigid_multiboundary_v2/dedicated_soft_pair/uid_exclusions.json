@@ -1,0 +1,143 @@
+[
+  {
+    "uid": "1ae3077f108d4775afab873f99b2c44b",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "341fd3bde213474c9cff8d2665afccfd",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "36308bec464440dd9581859022ba341b",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "38b3b0b7a46e49bd94ed16af9be83c25",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "413d15d460f6401fb911562996dfeaed",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "5952fd586b714b9e98250174dfc419c3",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "64175446a35b4a83bcd2315a31f94a2a",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "683e2043a99d4bddb750098a934e3533",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "9adc77036b434348ae049776c50df624",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "9d9885206b244cadb6d6879cec1a4104",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "b4598d9fa9f54e6489c3805d2db0b795",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "b62622a23e6645278f8d4e3166440709",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "c100d8b9e4684e6e9be20c16c74cc257",
+    "reasons": [
+      "floor_clean_rollouts_below_6",
+      "manual_visual_exclusion"
+    ]
+  },
+  {
+    "uid": "c990fff8a1c145acb00f7d0bf6d4d708",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "cde2a463da334dbeae73dae6911b7d7b",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "d10aa5d09e8a4ce580b4df72e1abd237",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "db01c9486b1d4590ab7d31836b1df4d9",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "db618e3f97d641bf9ba04af3f84eb059",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "dfedfa67d5ba4a0ebf6e2c48c7775b00",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "e1b76ff0ea3046dfbe81a05c61f28ef2",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "e3e4e5d289b145039a895bab2465308a",
+    "reasons": [
+      "box_clean_rollouts_below_6",
+      "floor_clean_rollouts_below_6",
+      "manual_visual_exclusion"
+    ]
+  },
+  {
+    "uid": "ed725a7d64444ba180e6fbe702f0917e",
+    "reasons": [
+      "legacy_uid"
+    ]
+  },
+  {
+    "uid": "ef670bc18df54f21835619d6778f4c21",
+    "reasons": [
+      "legacy_uid"
+    ]
+  }
+]

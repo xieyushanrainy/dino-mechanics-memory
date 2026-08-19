@@ -106,6 +106,9 @@ def derive_impact_stages(
     dt: Tensor,
     gravity: Tensor,
     floor_z: Tensor,
+    boundary_point: Tensor | None = None,
+    boundary_normal: Tensor | None = None,
+    boundary_mask: Tensor | None = None,
 ) -> StageMetadata:
     """Derive first-impact metadata. This output must never enter the model."""
     from .deformation_ops import edge_validity, gather_neighbours
@@ -114,20 +117,26 @@ def derive_impact_stages(
     all_masks = torch.cat((input_mask[:, None], target_mask), dim=1)
     batch, frames, points, _ = all_positions.shape
     com = masked_mean(all_positions, all_masks, dim=2)
-    floor_gap = lowest_active_mean_gap(
-        all_positions, all_masks, floor_z, tail_points=4,
-    )
+    if boundary_point is None or boundary_normal is None or boundary_mask is None:
+        floor_gap = lowest_active_mean_gap(all_positions, all_masks, floor_z, tail_points=4)
+    else:
+        normal = torch.nn.functional.normalize(boundary_normal, dim=-1, eps=1e-8)
+        relative = all_positions[..., None, :] - boundary_point[:, None, None]
+        distances = torch.einsum("btnmi,bmi->btnm", relative, normal)
+        valid = all_masks[..., None] & boundary_mask[:, None, None]
+        nearest = distances.masked_fill(~valid, torch.inf).amin(-1)
+        sorted_gaps = nearest.masked_fill(~all_masks, torch.inf).sort(2).values
+        available = all_masks.sum(2).clamp(min=1, max=4)
+        ranks = torch.arange(4, device=target.device)[None, None]
+        selected = ranks < available[..., None]
+        floor_gap = sorted_gaps[..., :4].masked_fill(~selected, 0).sum(2) / available
 
     raw_acceleration = torch.zeros(
         batch, frames, device=target.device, dtype=target.dtype,
     )
     if frames >= 3:
-        second = (
-            com[:, 2:, 2] - 2 * com[:, 1:-1, 2] + com[:, :-2, 2]
-        ) / dt[:, None].square()
-        raw_acceleration[:, 1:-1] = (
-            second - gravity[:, None, 2]
-        ).abs()
+        second = (com[:, 2:] - 2 * com[:, 1:-1] + com[:, :-2]) / dt[:, None, None].square()
+        raw_acceleration[:, 1:-1] = torch.linalg.vector_norm(second - gravity[:, None], dim=-1)
     acceleration = _smooth_three(raw_acceleration)
 
     targets = canonical_targets(
