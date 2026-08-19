@@ -127,14 +127,18 @@ def test_multiboundary_manifest_resolves_roots_and_planes(tmp_path):
             [0, 0, 1], [1, 0, 0], [-1, 0, 0],
             [0, 1, 0], [0, -1, 0], [0, 0, -1],
         ]
+        plane_points = [[0, 0, 0]] if environment == "floor" else [
+            [0, 0, 0], [-.5, 0, 0], [.5, 0, 0],
+            [0, -.5, 0], [0, .5, 0], [0, 0, 1],
+        ]
         environments[environment] = {
             "source_root": environment,
             "sample": "objects/uid0/sample.npz",
             "metadata": "objects/uid0/metadata.json",
             "retained_rollouts": list(range(8)),
             "boundary_planes": [
-                {"point": [0, 0, 0], "normal": normal}
-                for normal in normals[:plane_count]
+                {"point": point, "normal": normal}
+                for point, normal in zip(plane_points[:plane_count], normals[:plane_count])
             ],
         }
     row = {"uid": "uid0", "cohort": "rigid_only", "environments": environments}
@@ -149,6 +153,12 @@ def test_multiboundary_manifest_resolves_roots_and_planes(tmp_path):
     assert samples["floor"]["boundary_normal"].shape == (1, 3)
     assert samples["box"]["boundary_normal"].shape == (6, 3)
     assert torch.allclose(samples["box"]["boundary_normal"].sum(0), torch.zeros(3))
+    centre = torch.tensor([0., 0., .5])
+    signed = (
+        (centre - samples["box"]["boundary_point"])
+        * samples["box"]["boundary_normal"]
+    ).sum(-1)
+    assert torch.all(signed >= 0)
 
 
 def test_multiboundary_sampler_balances_family_and_environment():

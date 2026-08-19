@@ -18,6 +18,7 @@ from dino_mechanics_memory.data import dataset, load_manifest, model_inputs
 from dino_mechanics_memory.floor_boundary_graph import BOUNDARY_KEYS, floor_as_boundary
 from dino_mechanics_memory.model import centered_reference
 from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
+from dino_mechanics_memory.validation_panels import classify_boundary_panel
 
 
 def rates(position, target, target_mask, radius, boundaries):
@@ -73,6 +74,7 @@ def main():
         families=("rigid", "soft_body"), seed=checkpoint["seed"],
     )
     collected = defaultdict(lambda: defaultdict(list))
+    panel_collected = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     with torch.inference_mode():
         for sample in validation:
             batch = {
@@ -91,17 +93,30 @@ def main():
                 batch["input_mask"], radius, observed_com, **boundaries,
             )
             cohort = "rigid_only" if sample["family"] == "rigid" else "soft_inclusive"
+            panel = classify_boundary_panel(
+                sample.get("environment", "floor"), batch["target"],
+                batch["target_mask"], radius, boundaries["boundary_point"],
+                boundaries["boundary_normal"], boundaries["boundary_mask"],
+            )
             for name, position in (("baseline", baseline.position), ("corrected", corrected.position)):
                 values = rates(
                     position, batch["target"], batch["target_mask"], radius, boundaries,
                 )
                 for metric, value in values.items():
                     collected[cohort][f"{name}_{metric}"].append(value)
+                    panel_collected[panel][cohort][f"{name}_{metric}"].append(value)
     report = {
         "seed": checkpoint["seed"], "split": "validation", "test_data_used": False,
         "cohorts": {
             cohort: {metric: sum(values) / len(values) for metric, values in metrics.items()}
             for cohort, metrics in collected.items()
+        },
+        "panels": {
+            panel: {
+                cohort: {metric: sum(values) / len(values) for metric, values in metrics.items()}
+                for cohort, metrics in cohorts.items()
+            }
+            for panel, cohorts in panel_collected.items()
         },
     }
     output = Path(args.output)

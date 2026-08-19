@@ -23,6 +23,10 @@ and it is independent of the deferred deformation bank.
 The global stage samples the two cohorts 1:1. The linear and angular correctors
 use only the pure-rigid view. Every retained UID has paired floor and box
 environments and at least six clean force rollouts in each environment.
+The official model configuration uses `boundary_top_k=3`, covering simultaneous
+floor--wall--wall contact without adding boundary-specific parameters. The
+weighted-Kabsch adapter uses minimum inward signed distance across all active
+planes; a one-plane floor remains exactly backward-compatible.
 
 The visually reviewed heavy offenders
 `c100d8b9e4684e6e9be20c16c74cc257` and
@@ -33,6 +37,17 @@ quarantined and at least six clean paths survive in both environments.
 Material categories are used only for deterministic representative sampling
 and reporting. They are not model inputs. All variants of one UID remain in
 one split, and the test loader remains sealed.
+
+Validation reports five ground-truth contact panels separately:
+
+- floor-only;
+- box with no boundary contact;
+- box single-plane contact;
+- box two-plane edge contact;
+- box three-plane corner contact.
+
+The frozen data contain one axis-aligned box layout. These panels measure
+unseen objects and force paths, not held-out wall geometry.
 
 ## Reproduction and review
 

@@ -7,7 +7,7 @@
     "heads": 4,
     "dropout": 0.1,
     "boundary_message_dim": 32,
-    "boundary_top_k": 2
+    "boundary_top_k": 3
   },
   "memory": {
     "enabled": false,

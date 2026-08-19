@@ -1,5 +1,7 @@
 import torch
 
+from dino_mechanics_memory.floor_boundary_graph import floor_as_boundary
+
 from dino_mechanics_memory.model import (
     V5InteractionEncoder,
     V5SharedPhysicalModel,
@@ -48,6 +50,17 @@ def test_shared_trunk_receives_com_and_rotation_gradients():
     assert sum(float(p.grad.abs().sum()) for p in model.trunk_parameters() if p.grad is not None) > 0
     assert model.core.v42_com_head[-1].weight.grad.abs().sum() > 0
     assert model.kabsch.motion.weight.grad.abs().sum() > 0
+
+
+def test_explicit_single_floor_is_legacy_equivalent():
+    values = inputs(batch=1)
+    model = V5SharedPhysicalModel(16, 7, 0, 1, 4, boundary_top_k=3).eval()
+    with torch.inference_mode():
+        legacy = model(**values)
+        explicit_values = {**values, **floor_as_boundary(values["floor_z"])}
+        explicit = model(**explicit_values)
+    assert torch.allclose(legacy.com, explicit.com, atol=1e-7)
+    assert torch.allclose(legacy.rotation, explicit.rotation, atol=1e-7)
 
 
 def test_interaction_encoder_outputs_causal_pointwise_latent_and_auxiliaries():

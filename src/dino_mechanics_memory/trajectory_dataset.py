@@ -183,7 +183,6 @@ class UIDBalancedSampler(Sampler[int]):
     ):
         self.dataset, self.draws, self.seed, self.epoch = dataset, draws_per_epoch, seed, 0
         self.family_balanced = bool(family_balanced)
-        self._environment_cursor = defaultdict(int)
         self._episode_cursor = defaultdict(int)
         self.by_family = defaultdict(list)
         for uid in dataset.uids:
@@ -201,22 +200,35 @@ class UIDBalancedSampler(Sampler[int]):
             for environments in self.dataset.by_uid_environment.values()
         ):
             families = sorted(self.by_family)
-            family_orders = {}
+            family_environment_orders = {}
             for family in families:
                 uids = self.by_family[family]
-                order = torch.randperm(len(uids), generator=generator).tolist()
-                family_orders[family] = [uids[index] for index in order]
-            positions = defaultdict(int)
+                environments = sorted({
+                    environment for uid in uids
+                    for environment in self.dataset.by_uid_environment[uid]
+                })
+                for environment in environments:
+                    eligible = [
+                        uid for uid in uids
+                        if environment in self.dataset.by_uid_environment[uid]
+                    ]
+                    order = torch.randperm(len(eligible), generator=generator).tolist()
+                    family_environment_orders[(family, environment)] = [
+                        eligible[index] for index in order
+                    ]
+            family_positions = defaultdict(int)
+            pair_positions = defaultdict(int)
             for draw in range(self.draws):
                 family = families[draw % len(families)] if self.family_balanced else families[draw % len(families)]
-                uids = family_orders[family]
-                uid = uids[positions[family] % len(uids)]
-                positions[family] += 1
-                environments = sorted(self.dataset.by_uid_environment[uid])
-                environment = environments[
-                    self._environment_cursor[uid] % len(environments)
-                ]
-                self._environment_cursor[uid] += 1
+                environments = sorted({
+                    key[1] for key in family_environment_orders if key[0] == family
+                })
+                environment = environments[family_positions[family] % len(environments)]
+                family_positions[family] += 1
+                pair = (family, environment)
+                uids = family_environment_orders[pair]
+                uid = uids[pair_positions[pair] % len(uids)]
+                pair_positions[pair] += 1
                 episodes = self.dataset.by_uid_environment[uid][environment]
                 key = (uid, environment)
                 yield episodes[self._episode_cursor[key] % len(episodes)]

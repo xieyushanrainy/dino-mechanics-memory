@@ -19,6 +19,7 @@ from dino_mechanics_memory.contact_corrector import (
 from dino_mechanics_memory.data import dataset, load_manifest, model_inputs, targets_and_stages
 from dino_mechanics_memory.model import centered_reference
 from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
+from dino_mechanics_memory.validation_panels import classify_boundary_panel
 
 
 def main():
@@ -50,6 +51,7 @@ def main():
         seed=angular_state["seed"],
     )
     collected = defaultdict(lambda: defaultdict(list))
+    panel_collected = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     with torch.inference_mode():
         for sample in validation:
             batch = {
@@ -83,6 +85,11 @@ def main():
                 torch.arange(post.shape[1], device=device)[None] >= post.shape[1] - 12
             )
             cohort = "rigid_only" if sample["family"] == "rigid" else "soft_inclusive"
+            panel = classify_boundary_panel(
+                sample.get("environment", "floor"), batch["target"],
+                batch["target_mask"], radius, boundaries["boundary_point"],
+                boundaries["boundary_normal"], boundaries["boundary_mask"],
+            )
             for name, rotation, position in (
                 ("baseline", baseline.rotation, baseline.position),
                 ("linear", baseline.rotation, linear_output.position),
@@ -92,11 +99,21 @@ def main():
                 collected[cohort][f"{name}_post_rotation_degrees"].append(
                     float((error * post).sum() / post.sum().clamp_min(1))
                 )
+                panel_collected[panel][cohort][f"{name}_post_rotation_degrees"].append(
+                    float((error * post).sum() / post.sum().clamp_min(1))
+                )
                 collected[cohort][f"{name}_late_rotation_degrees"].append(
+                    float((error * late).sum() / late.sum().clamp_min(1))
+                )
+                panel_collected[panel][cohort][f"{name}_late_rotation_degrees"].append(
                     float((error * late).sum() / late.sum().clamp_min(1))
                 )
                 point_error = torch.linalg.vector_norm(position - batch["target"], dim=-1) / radius[:, None, None]
                 collected[cohort][f"{name}_post_point_error"].append(
+                    float((point_error * batch["target_mask"] * occurred[..., None]).sum()
+                          / (batch["target_mask"] * occurred[..., None]).sum().clamp_min(1))
+                )
+                panel_collected[panel][cohort][f"{name}_post_point_error"].append(
                     float((point_error * batch["target_mask"] * occurred[..., None]).sum()
                           / (batch["target_mask"] * occurred[..., None]).sum().clamp_min(1))
                 )
@@ -105,6 +122,13 @@ def main():
         "cohorts": {
             cohort: {metric: sum(values) / len(values) for metric, values in metrics.items()}
             for cohort, metrics in collected.items()
+        },
+        "panels": {
+            panel: {
+                cohort: {metric: sum(values) / len(values) for metric, values in metrics.items()}
+                for cohort, metrics in cohorts.items()
+            }
+            for panel, cohorts in panel_collected.items()
         },
     }
     Path(args.output).write_text(json.dumps(report, indent=2) + "\n")

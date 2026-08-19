@@ -28,6 +28,26 @@ def floor_as_boundary(floor_z: Tensor) -> dict[str, Tensor]:
     }
 
 
+def minimum_signed_boundary_distance(
+    position: Tensor, boundary_point: Tensor, boundary_normal: Tensor,
+    boundary_mask: Tensor,
+) -> Tensor:
+    """Minimum inward signed distance for positions shaped [B,...,N,3]."""
+    normal = torch.nn.functional.normalize(boundary_normal, dim=-1, eps=1e-8)
+    boundary_shape = (
+        boundary_point.shape[0], *([1] * (position.ndim - 2)),
+        boundary_point.shape[1], 3,
+    )
+    relative = position[..., None, :] - boundary_point.view(boundary_shape)
+    expanded_normal = normal.view(boundary_shape)
+    distance = (relative * expanded_normal).sum(-1)
+    mask_shape = (
+        boundary_mask.shape[0], *([1] * (position.ndim - 2)),
+        boundary_mask.shape[1],
+    )
+    return distance.masked_fill(~boundary_mask.view(mask_shape), torch.inf).amin(-1)
+
+
 @dataclass
 class BoundaryGraphOutput:
     point_message: Tensor

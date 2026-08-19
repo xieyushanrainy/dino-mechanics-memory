@@ -7,7 +7,10 @@ from torch import Tensor, nn
 
 from .physical_trunk import V42RotationAwareSurrogate
 from .trajectory_dataset import MODEL_INPUT_KEYS
-from .floor_boundary_graph import BOUNDARY_KEYS, GenericBoundaryGraph, floor_as_boundary
+from .floor_boundary_graph import (
+    BOUNDARY_KEYS, GenericBoundaryGraph, floor_as_boundary,
+    minimum_signed_boundary_distance,
+)
 from .rotation_kabsch import PointwiseKabschRotation
 
 
@@ -100,10 +103,10 @@ class V5SharedPhysicalModel(nn.Module):
         com_delta[:, 0] = 0
         com = output.com + com_delta
         observed_step = inputs["x1"] - inputs["x0"]
-        ballistic_gap = (
-            output.ballistic_com[:, :, None, 2]
-            + reference_shape[:, None, :, 2]
-            - inputs["floor_z"][:, None, None]
+        ballistic_gap = minimum_signed_boundary_distance(
+            output.ballistic_com[:, :, None] + reference_shape[:, None],
+            boundaries["boundary_point"], boundaries["boundary_normal"],
+            boundaries["boundary_mask"],
         )
         rotation, representation, _ = self.kabsch(
             output.physical_hidden + self.boundary_to_point(graph.point_message),
