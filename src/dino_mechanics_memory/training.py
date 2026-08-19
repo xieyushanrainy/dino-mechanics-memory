@@ -42,6 +42,19 @@ def atomic_save(value: dict, path: Path) -> None:
     os.replace(temporary, path)
 
 
+def atomic_json_save(value: object, path: Path) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, indent=2) + "\n")
+    os.replace(temporary, path)
+
+
+def _optimizer_to_device(optimizer: torch.optim.Optimizer, device: torch.device) -> None:
+    for state in optimizer.state.values():
+        for key, value in state.items():
+            if torch.is_tensor(value):
+                state[key] = value.to(device)
+
+
 @dataclass(frozen=True)
 class TrainOptions:
     epochs: int = 120
@@ -126,7 +139,36 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
     best = float("inf")
     bad_epochs = 0
     history = []
-    for epoch in range(1, options.epochs + 1):
+    start_epoch = 1
+    latest_path = output / "latest.pt"
+    if latest_path.exists():
+        resume = torch.load(latest_path, map_location=device, weights_only=False)
+        if resume.get("contract") != "v5_resumable_stage_v1":
+            raise ValueError(f"unsupported resume checkpoint in {latest_path}")
+        if resume.get("stage") != stage or resume.get("seed") != seed:
+            raise ValueError("resume checkpoint stage/seed does not match this run")
+        if resume.get("architecture_contract") != getattr(module, "contract_version", None):
+            raise ValueError("resume checkpoint architecture does not match this stage")
+        if resume.get("config") != config.to_dict():
+            raise ValueError("resume checkpoint config does not match this run")
+        if resume.get("protected", {}) != protected_hashes:
+            raise ValueError("resume checkpoint protected-stage hashes do not match")
+        module.load_state_dict(resume["model"], strict=True)
+        optimizer.load_state_dict(resume["optimizer"])
+        _optimizer_to_device(optimizer, device)
+        if scheduler is not None and resume.get("scheduler") is not None:
+            scheduler.load_state_dict(resume["scheduler"])
+        best = float(resume["best"])
+        bad_epochs = int(resume["bad_epochs"])
+        history = list(resume.get("history", []))
+        start_epoch = int(resume["epoch"]) + 1
+        if history:
+            run_started -= float(history[-1].get("elapsed_seconds", 0.0))
+        if resume.get("status") == "complete" or start_epoch > options.epochs:
+            atomic_json_save({"stage": stage, "seed": seed, "best_validation": best}, output / "complete.json")
+            return best
+        print(f"[{stage} seed={seed}] resuming after epoch {start_epoch - 1}", flush=True)
+    for epoch in range(start_epoch, options.epochs + 1):
         epoch_started = time.monotonic()
         train_score = _run_batches(module, train_loader, device, step, optimizer, options.accumulation, options.max_batches)
         validation_score = _run_batches(module, validation_loader, device, step, None, options.accumulation, options.max_batches)
@@ -165,9 +207,34 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             bad_epochs += 1
         if scheduler is not None:
             scheduler.step(validation_score)
+        atomic_save({
+            "contract": "v5_resumable_stage_v1",
+            "architecture_contract": getattr(module, "contract_version", None),
+            "stage": stage, "seed": seed, "epoch": epoch,
+            "model": module.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict() if scheduler is not None else None,
+            "best": best, "bad_epochs": bad_epochs, "history": history,
+            "config": config.to_dict(), "options": options.__dict__,
+            "protected": protected_hashes, "metadata": dict(metadata or {}),
+            "status": "running",
+        }, latest_path)
+        atomic_json_save(history, output / "history.json")
         if bad_epochs >= options.patience:
             break
-    (output / "history.json").write_text(json.dumps(history, indent=2) + "\n")
+    atomic_save({
+        "contract": "v5_resumable_stage_v1",
+        "architecture_contract": getattr(module, "contract_version", None),
+        "stage": stage, "seed": seed, "epoch": history[-1]["epoch"] if history else 0,
+        "model": module.state_dict(), "optimizer": optimizer.state_dict(),
+        "scheduler": scheduler.state_dict() if scheduler is not None else None,
+        "best": best, "bad_epochs": bad_epochs, "history": history,
+        "config": config.to_dict(), "options": options.__dict__,
+        "protected": protected_hashes, "metadata": dict(metadata or {}),
+        "status": "complete",
+    }, latest_path)
+    atomic_json_save(history, output / "history.json")
+    atomic_json_save({"stage": stage, "seed": seed, "best_validation": best}, output / "complete.json")
     return best
 
 

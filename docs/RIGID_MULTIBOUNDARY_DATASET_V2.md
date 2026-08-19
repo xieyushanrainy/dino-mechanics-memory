@@ -74,3 +74,11 @@ nohup csh -f scripts/train_official_rigid_multiboundary.csh \
 ```
 
 Dataset preparation does not launch this command.
+
+The launcher runs seed 42 completely before seed 123, and executes the global,
+linear-contact, and angular-contact stages in order. Each stage writes an
+atomic `latest.pt` checkpoint after every epoch plus `history.json` and
+`complete.json`; rerunning the same command resumes an incomplete stage and
+skips completed stages. Existing checkpoints without a resumable `latest.pt`
+are rejected instead of being overwritten. The dataset argument is optional
+when run on the lab host (the launcher uses the canonical lab path by default).
