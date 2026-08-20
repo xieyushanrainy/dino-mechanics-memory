@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .bank_builder import build_training_bank
+from .bank_builder import build_training_bank, export_deployed_tokens
 from .config import V5Config
 from .data import load_manifest
 from .provenance import file_sha256
@@ -46,6 +46,12 @@ def main(argv=None):
     bank.add_argument("--manifest", required=True)
     bank.add_argument("--output", required=True)
     bank.add_argument("--seed", type=int, default=42, choices=(42, 123, 456))
+    bank.add_argument("--variant", required=True, choices=("single_0", "multi_mean"))
+    export = sub.add_parser("export-deployed-tokens")
+    export.add_argument("--bank", required=True)
+    export.add_argument("--checkpoint", required=True)
+    export.add_argument("--output", required=True)
+    export.add_argument("--config", required=True)
 
     train = sub.add_parser("train")
     train.add_argument("stage", choices=("shared-global", "shared-interaction", "shared-memory-first"))
@@ -96,8 +102,15 @@ def main(argv=None):
         return 0
     if args.command == "build-bank":
         manifest = load_manifest(args.manifest)
-        built = build_training_bank(args.dataset, manifest, args.output, args.seed)
+        built = build_training_bank(args.dataset, manifest, args.output, args.seed, args.variant)
         print(json.dumps(built.manifest(), indent=2))
+        return 0
+    if args.command == "export-deployed-tokens":
+        config = _read_config(args.config)
+        print(json.dumps(export_deployed_tokens(
+            args.bank, args.checkpoint, args.output,
+            config.model.hidden_dim, config.model.heads,
+        ), indent=2))
         return 0
 
     config = _read_config(args.config)

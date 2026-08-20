@@ -29,9 +29,9 @@ class RealisticImpulseDataset(Dataset):
         self.seed = seed
         allowed = None if families is None else set(families)
         self.rows = []
-        multi_boundary = manifest.get("name") == "dmm_rigid_multiboundary_v2"
+        multi_boundary = "environments" in manifest["splits"][split][0]
         for source in manifest["splits"][split]:
-            family = "soft_body" if source["cohort"] == "soft_inclusive" else "rigid"
+            family = "soft_body" if source["cohort"] in {"soft_inclusive", "pure_soft"} else "rigid"
             if allowed is not None and family not in allowed:
                 continue
             environments = source.get("environments") if multi_boundary else {

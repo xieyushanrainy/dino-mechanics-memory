@@ -115,3 +115,18 @@ def test_end_to_end_memory_first_module_encodes_top3_and_interpolates():
     )
     assert output.shape == (1, 3, 6, 3)
     assert torch.isfinite(output).all()
+
+
+def test_multi_mean_bank_retains_rollouts_and_encodes_them_together():
+    entries = []
+    for uid in UIDS:
+        for phase in (2, 3, 4):
+            entries.append(source(uid, phase))
+            entries.append(SourcePhase(
+                **{**source(uid, phase).__dict__, "rollout": 1},
+            ))
+    memory_bank = V5MemoryBank(entries, UIDS, variant="multi_mean")
+    assert len(memory_bank.by_key[("uid00", 2)]) == 2
+    module = V5MemoryFirstModule(12, hidden_dim=16, heads=4)
+    encoded = module.encode_sources(memory_bank, [["uid00", "uid01", "uid02"]], torch.device("cpu"))
+    assert encoded.shape == (1, 3, 3, 32, 16)

@@ -19,7 +19,7 @@ from .provenance import file_sha256, validate_split_manifest
 def load_manifest(path: str | Path) -> dict:
     path = Path(path)
     manifest = json.loads(path.read_text())
-    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2"}:
+    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2", "dmm_deformation_pure_cohorts_v1_candidate"}:
         claimed = manifest.get("manifest_content_sha256")
         content = dict(manifest)
         content.pop("manifest_content_sha256", None)
@@ -45,7 +45,7 @@ def load_manifest(path: str | Path) -> dict:
 def dataset(root: str | Path, manifest: dict, split: str, *, families=None, seed: int = 42, allow_sealed_test: bool = False) -> V41TrajectoryDataset:
     if split == "test" and not allow_sealed_test:
         raise ValueError("sealed test loading requires a separate explicit workflow")
-    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2"}:
+    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2", "dmm_deformation_pure_cohorts_v1_candidate"}:
         return RealisticImpulseDataset(
             root, manifest, split, dino_mode="real", seed=seed,
             families=families,

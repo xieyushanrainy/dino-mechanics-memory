@@ -25,6 +25,7 @@ class SourcePhase:
     point_valid: Tensor
     dino: Tensor
     dino_valid: Tensor
+    rollout: int = 0
     descriptor_uses_point_valid: bool = True
 
     def validate(self) -> None:
@@ -37,8 +38,9 @@ class SourcePhase:
             raise ValueError("coordinates and deformation must be [N,3]")
         if self.contact.shape != (n,) or self.point_valid.shape != (n,):
             raise ValueError("contact and point_valid must be [N]")
-        if self.dino.shape[0] != n or self.dino_valid.shape != (n,):
-            raise ValueError("DINO arrays must share the point dimension")
+        expected = n if self.descriptor_uses_point_valid else self.dino.shape[0]
+        if self.dino.shape[0] != expected or self.dino_valid.shape != (expected,):
+            raise ValueError("DINO arrays must be pointwise or a compact object descriptor")
 
     def object_descriptor(self) -> Tensor:
         valid = self.dino_valid
@@ -49,9 +51,12 @@ class SourcePhase:
         return F.normalize(self.dino[valid].float().mean(0), dim=0)
 
 class V5MemoryBank:
-    def __init__(self, entries: Iterable[SourcePhase], permitted_uids: Iterable[str]):
+    def __init__(self, entries: Iterable[SourcePhase], permitted_uids: Iterable[str], variant: str = "single_0"):
+        if variant not in {"single_0", "multi_mean"}:
+            raise ValueError("bank variant must be single_0 or multi_mean")
         self.entries = tuple(entries)
         self.permitted_uids = frozenset(permitted_uids)
+        self.variant = variant
         if len(self.permitted_uids) < 4:
             raise ValueError("memory bank requires at least four permitted UIDs")
         if not self.entries:
@@ -62,15 +67,29 @@ class V5MemoryBank:
                 raise ValueError(f"out-of-scope bank UID: {entry.uid}")
         keys = {(entry.uid, entry.phase) for entry in self.entries}
         required = {(uid, phase) for uid in self.permitted_uids for phase in PHASES}
-        if keys != required or len(self.entries) != len(required):
-            raise ValueError("bank must contain exactly three phase entries per permitted UID")
-        self.by_key = {(entry.uid, entry.phase): entry for entry in self.entries}
+        if keys != required:
+            raise ValueError("bank must contain every phase for every permitted UID")
+        self.by_key = {
+            key: tuple(sorted(
+                (entry for entry in self.entries if (entry.uid, entry.phase) == key),
+                key=lambda entry: entry.rollout,
+            ))
+            for key in required
+        }
+        if variant == "single_0" and any(
+            len(values) != 1 or values[0].rollout != 0
+            for values in self.by_key.values()
+        ):
+            raise ValueError("single_0 bank must contain exactly rollout zero per UID and phase")
         self.content_sha256 = self._hash()
 
     def _hash(self) -> str:
         digest = hashlib.sha256()
         for entry in sorted(self.entries, key=lambda item: (item.uid, item.phase)):
-            digest.update(json.dumps({"uid": entry.uid, "split": entry.split, "phase": entry.phase}, sort_keys=True).encode())
+            digest.update(json.dumps({
+                "uid": entry.uid, "split": entry.split,
+                "phase": entry.phase, "rollout": entry.rollout,
+            }, sort_keys=True).encode())
             if not getattr(entry, "descriptor_uses_point_valid", True):
                 digest.update(b"descriptor_uses_point_valid:false")
             for value in (entry.coordinates, entry.deformation, entry.contact, entry.point_valid, entry.dino, entry.dino_valid):
@@ -81,11 +100,12 @@ class V5MemoryBank:
         return digest.hexdigest()
 
     def descriptor(self, uid: str) -> Tensor:
-        return self.by_key[(uid, PHASES[0])].object_descriptor()
+        return self.by_key[(uid, PHASES[0])][0].object_descriptor()
 
     def manifest(self) -> dict:
         return {
             "version": "v5_training_only_compact_bank_v1",
+            "variant": self.variant,
             "content_sha256": self.content_sha256,
             "splits": ["train"],
             "uids": sorted(self.permitted_uids),
@@ -95,9 +115,10 @@ class V5MemoryBank:
                     "uid": entry.uid,
                     "split": entry.split,
                     "phase": entry.phase,
+                    "rollout": entry.rollout,
                     "points": int(entry.coordinates.shape[0]),
                     "valid_points": int(entry.point_valid.sum()),
-                    "valid_dino": int((entry.point_valid & entry.dino_valid).sum()),
+                    "valid_dino": int(entry.dino_valid.sum()),
                 }
                 for entry in sorted(self.entries, key=lambda item: (item.uid, item.phase))
             ],
@@ -117,7 +138,7 @@ class V5MemoryBank:
     @classmethod
     def load(cls, path: str | Path, permitted_uids: Iterable[str]) -> "V5MemoryBank":
         payload = torch.load(path, map_location="cpu", weights_only=False)
-        bank = cls(payload["entries"], permitted_uids)
+        bank = cls(payload["entries"], permitted_uids, payload.get("manifest", {}).get("variant", "single_0"))
         manifest = payload.get("manifest", {})
         if manifest.get("content_sha256") != bank.content_sha256:
             raise ValueError("memory bank content hash mismatch")
@@ -239,13 +260,17 @@ class V5MemoryFirstModule(nn.Module):
             for uid in uids:
                 phases = []
                 for phase in PHASES:
-                    entry = bank.by_key[(uid, phase)]
-                    coordinates, deformation = self.normalized_source(entry, device)
-                    phases.append(self.source_encoder(
-                        coordinates[None], deformation[None],
-                        entry.contact.to(device)[None],
-                        entry.point_valid.to(device)[None],
-                    )[0])
+                    rollout_tokens = []
+                    for entry in bank.by_key[(uid, phase)]:
+                        coordinates, deformation = self.normalized_source(entry, device)
+                        rollout_tokens.append(self.source_encoder(
+                            coordinates[None], deformation[None],
+                            entry.contact.to(device)[None],
+                            entry.point_valid.to(device)[None],
+                        )[0])
+                    # multi_mean averages encoded rollout tokens, never raw
+                    # point clouds.  Single-0 has exactly one element here.
+                    phases.append(torch.stack(rollout_tokens).mean(0))
                 objects.append(torch.stack(phases))
             rows.append(torch.stack(objects))
         return torch.stack(rows)

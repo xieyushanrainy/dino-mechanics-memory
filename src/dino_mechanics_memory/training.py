@@ -80,7 +80,7 @@ def loaders(root, manifest, seed, families, options: TrainOptions):
     validation = dataset(root, manifest, "validation", families=families, seed=seed)
     sampler = UIDBalancedSampler(
         train, options.draws_per_epoch, seed,
-        family_balanced=manifest.get("name") != "dmm_external_force_v1",
+        family_balanced=manifest.get("name") not in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"},
     )
     return (
         DataLoader(train, batch_size=1, sampler=sampler, num_workers=0),
@@ -389,7 +389,7 @@ def train_shared_interaction(root, manifest, output, seed, global_checkpoint, li
     device = torch.device(device)
     families = (
         ("rigid", "soft_body")
-        if manifest.get("name") == "dmm_external_force_v1"
+        if manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
         else ("soft_body",)
     )
     train_loader, validation_loader = loaders(root, manifest, seed, families, options)
@@ -433,7 +433,7 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError("memory-first training requires memory.enabled=true")
     seed_all(seed)
     device = torch.device(device)
-    external_force = manifest.get("name") == "dmm_external_force_v1"
+    external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
     families = ("rigid", "soft_body") if external_force else ("soft_body",)
     train_loader, validation_loader = loaders(
         root, manifest, seed, families, options,

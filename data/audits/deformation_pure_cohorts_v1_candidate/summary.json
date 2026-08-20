@@ -1,0 +1,58 @@
+{
+  "manifest": "data/manifests/deformation_pure_cohorts_v1_candidate.json",
+  "status": "candidate_not_frozen",
+  "manifest_content_sha256": "dd4feb1374978c970ee8eb82ec956d1765de8ca202af47c47e42c4d136fd32fb",
+  "counts": {
+    "uids": {
+      "train": 122,
+      "validation": 26,
+      "test": 24
+    },
+    "by_cohort": {
+      "train": {
+        "pure_soft": 61,
+        "pure_rigid": 61
+      },
+      "validation": {
+        "pure_rigid": 13,
+        "pure_soft": 13
+      },
+      "test": {
+        "pure_rigid": 12,
+        "pure_soft": 12
+      }
+    },
+    "retained_floor_rollouts": {
+      "train": 976,
+      "validation": 208,
+      "test": 190
+    }
+  },
+  "visualization_default": {
+    "train": {
+      "pure_soft": [
+        "54ba7c3baa2448ee85e6b1d912fc92c3",
+        "ba528ba533d749a6b710b01b48fddac2",
+        "856d5f878ce449ada98c2dd44eb8a7fa"
+      ],
+      "pure_rigid": [
+        "5d3f1113c2e3412eb8155e5e589a47ba",
+        "a2210a0ba6834141af3bf83ee1e03f07",
+        "bba403537cc04f708737cbf93632ce0c"
+      ]
+    },
+    "validation": {
+      "pure_soft": [
+        "ac1c48faad454b138748e975f9be929e",
+        "af71d7fe4b87409f8d9b81452fcb9847",
+        "7abbc9d2c78a41ff92cf173c1ca9aaea"
+      ],
+      "pure_rigid": [
+        "b4eaea5155df432bbd01fb2a34204191",
+        "ab981d28f7124a489cd1b1992b2e467b",
+        "affae482da4c4a1e86d38a472fb1be69"
+      ]
+    }
+  },
+  "test_payloads_opened": false
+}
