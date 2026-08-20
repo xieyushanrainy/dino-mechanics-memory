@@ -178,6 +178,8 @@ class ContactCorrectorLoss:
     pre_contact_change: Tensor
     velocity_match: Tensor
     rest_velocity: Tensor
+    tangential_rest_velocity: Tensor
+    terminal_drift: Tensor
 
 
 def contact_corrector_loss(
@@ -185,6 +187,9 @@ def contact_corrector_loss(
     proposal_com: Tensor, radius: Tensor, boundary_point: Tensor,
     boundary_normal: Tensor, boundary_mask: Tensor, contact_fraction=0.02,
     observed_com: Tensor | None = None, rest_speed_fraction=0.01,
+    velocity_match_weight=0.5, rest_velocity_weight=2.0,
+    tangential_rest_weight=0.0, terminal_drift_weight=0.0,
+    robust_persistent_rest=False,
 ) -> ContactCorrectorLoss:
     target_distance = point_plane_distance(target, boundary_point, boundary_normal)
     valid = target_mask[..., None] & boundary_mask[:, None, None]
@@ -222,17 +227,61 @@ def contact_corrector_loss(
     ).sum(-1)
     velocity_match = (velocity_error * post_valid).sum() / post_valid.sum().clamp_min(1)
     target_speed = torch.linalg.vector_norm(target_velocity, dim=-1)
-    rest = target_contact & frame_valid & (target_speed <= rest_speed_fraction)
-    predicted_speed = output_velocity.square().sum(-1)
-    rest_velocity = (predicted_speed * rest).sum() / rest.sum().clamp_min(1)
+    rest_contact = occurred if robust_persistent_rest else target_contact
+    rest = rest_contact & frame_valid & (target_speed <= rest_speed_fraction)
+    if robust_persistent_rest:
+        rest_error = F.smooth_l1_loss(
+            output_velocity, torch.zeros_like(output_velocity),
+            reduction="none", beta=0.005,
+        ).sum(-1)
+    else:
+        rest_error = output_velocity.square().sum(-1)
+    rest_velocity = (rest_error * rest).sum() / rest.sum().clamp_min(1)
+    target_plane_minimum = target_distance.masked_fill(
+        ~valid, torch.inf,
+    ).amin(2)
+    closest_plane = target_plane_minimum.argmin(-1)
+    normals = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    selected_normal = torch.gather(
+        normals[:, None].expand(-1, target.shape[1], -1, -1), 2,
+        closest_plane[..., None, None].expand(-1, -1, 1, 3),
+    ).squeeze(2)
+    normal_speed = (output_velocity * selected_normal).sum(-1, keepdim=True)
+    tangential_velocity = output_velocity - normal_speed * selected_normal
+    tangent_error = F.smooth_l1_loss(
+        tangential_velocity, torch.zeros_like(tangential_velocity),
+        reduction="none", beta=0.005,
+    ).sum(-1)
+    tangential_rest_velocity = (
+        (tangent_error * rest).sum() / rest.sum().clamp_min(1)
+    )
+    late_start = max(output.com.shape[1] - 12, 0)
+    output_late_delta = (
+        output.com - output.com[:, late_start:late_start + 1]
+    ) / radius[:, None, None]
+    target_late_delta = (
+        com_target - com_target[:, late_start:late_start + 1]
+    ) / radius[:, None, None]
+    drift_error = F.smooth_l1_loss(
+        output_late_delta, target_late_delta, reduction="none", beta=0.005,
+    ).sum(-1)
+    late_mask = rest & (
+        torch.arange(rest.shape[1], device=rest.device)[None] >= late_start
+    )
+    terminal_drift = (
+        (drift_error * late_mask).sum() / late_mask.sum().clamp_min(1)
+    )
     total = (
         post_contact + 10.0 * penetration + 5.0 * contact_gap
-        + 0.25 * pre_contact_change + 0.5 * velocity_match
-        + 2.0 * rest_velocity
+        + 0.25 * pre_contact_change
+        + velocity_match_weight * velocity_match
+        + rest_velocity_weight * rest_velocity
+        + tangential_rest_weight * tangential_rest_velocity
+        + terminal_drift_weight * terminal_drift
     )
     return ContactCorrectorLoss(
         total, post_contact, penetration, contact_gap, pre_contact_change,
-        velocity_match, rest_velocity,
+        velocity_match, rest_velocity, tangential_rest_velocity, terminal_drift,
     )
 
 
