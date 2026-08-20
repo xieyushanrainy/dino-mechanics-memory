@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--draws", type=int, default=120)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--patience", type=int, default=8)
+    parser.add_argument("--initialize-from", type=Path)
     args = parser.parse_args()
 
     seed_all(args.seed)
@@ -56,6 +57,8 @@ def main() -> None:
     load_v5_stage(physical, args.global_checkpoint, "shared_global", device)
     freeze(physical)
     corrector = GaussianContactRigidCorrector(config.model.hidden_dim).to(device)
+    if args.initialize_from is not None:
+        load_v5_stage(corrector, args.initialize_from, "contact_corrector", device)
 
     def step(batch):
         with torch.no_grad():
@@ -75,7 +78,7 @@ def main() -> None:
         return contact_corrector_loss(
             output, batch["target"], batch["target_mask"], baseline.com,
             radius, boundaries["boundary_point"], boundaries["boundary_normal"],
-            boundaries["boundary_mask"],
+            boundaries["boundary_mask"], observed_com=observed_com,
         ).total
 
     best = _fit(
@@ -89,6 +92,8 @@ def main() -> None:
             "constraint_policy": "deterministic_multiplane_nonpenetration_projection",
             "selection_loss": "post_contact_plus_credibility_and_precontact_preservation",
             "selection_population": "rigid_only",
+            "rest_policy": "solver_contact_velocity_match_and_rest_decay_v1",
+            "initialized_from": str(args.initialize_from) if args.initialize_from else None,
             "test_data_used": False,
         },
     )

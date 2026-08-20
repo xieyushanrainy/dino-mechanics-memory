@@ -37,6 +37,7 @@ def main():
     parser.add_argument("--draws", type=int, default=120)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--patience", type=int, default=8)
+    parser.add_argument("--initialize-from", type=Path)
     args = parser.parse_args()
     seed_all(args.seed)
     device = torch.device(args.device)
@@ -57,6 +58,10 @@ def main():
     load_v5_stage(linear, args.linear_checkpoint, "contact_corrector", device)
     freeze(linear)
     angular = GaussianAngularContactCorrector(config.model.hidden_dim).to(device)
+    if args.initialize_from is not None:
+        load_v5_stage(
+            angular, args.initialize_from, "angular_contact_corrector", device,
+        )
 
     def step(batch):
         targets, _ = targets_and_stages(batch)
@@ -80,7 +85,7 @@ def main():
             output, targets.rotation, batch["target"], batch["target_mask"],
             targets.valid_rotation, baseline.rotation, radius,
             boundaries["boundary_point"], boundaries["boundary_normal"],
-            boundaries["boundary_mask"],
+            boundaries["boundary_mask"], corrected_com=corrected.com,
         ).total
 
     best = _fit(
@@ -92,6 +97,8 @@ def main():
             "linear_policy": "frozen_gaussian_contact_corrector_v1",
             "rotation_policy": "contact_gated_so3_residual_with_rigid_reconstruction",
             "selection_population": "rigid_only",
+            "support_policy": "target_contact_gap_and_projection_shift_v1",
+            "initialized_from": str(args.initialize_from) if args.initialize_from else None,
             "test_data_used": False,
         },
     )

@@ -35,6 +35,16 @@ def rates(position, target, target_mask, radius, boundaries):
     persistent = target_contact & torch.cat(
         (torch.zeros_like(target_contact[:, :1]), target_contact[:, :-1]), 1,
     )
+    weights = target_mask[..., None]
+    predicted_com = (position * weights).sum(2) / weights.sum(2).clamp_min(1)
+    target_com = (target * weights).sum(2) / weights.sum(2).clamp_min(1)
+    predicted_speed = torch.linalg.vector_norm(
+        predicted_com[:, 1:] - predicted_com[:, :-1], dim=-1,
+    ) / radius[:, None]
+    target_speed = torch.linalg.vector_norm(
+        target_com[:, 1:] - target_com[:, :-1], dim=-1,
+    ) / radius[:, None]
+    rest = target_contact[:, 1:] & (target_speed <= 0.01)
     return {
         "penetrating_frame_rate": (predicted_min < -0.005).float().mean().item(),
         "mean_penetration_depth": torch.relu(-predicted_min).mean().item(),
@@ -45,6 +55,12 @@ def rates(position, target, target_mask, radius, boundaries):
         "false_rebound_rate": (
             ((predicted_min > 0.05) & persistent).sum()
             / persistent.sum().clamp_min(1)
+        ).item(),
+        "rest_mean_com_speed": (
+            (predicted_speed * rest).sum() / rest.sum().clamp_min(1)
+        ).item(),
+        "rest_moving_frame_rate": (
+            ((predicted_speed > 0.01) & rest).sum() / rest.sum().clamp_min(1)
         ).item(),
     }
 

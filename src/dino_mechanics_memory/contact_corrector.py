@@ -176,12 +176,15 @@ class ContactCorrectorLoss:
     penetration: Tensor
     contact_gap: Tensor
     pre_contact_change: Tensor
+    velocity_match: Tensor
+    rest_velocity: Tensor
 
 
 def contact_corrector_loss(
     output: ContactCorrectionOutput, target: Tensor, target_mask: Tensor,
     proposal_com: Tensor, radius: Tensor, boundary_point: Tensor,
     boundary_normal: Tensor, boundary_mask: Tensor, contact_fraction=0.02,
+    observed_com: Tensor | None = None, rest_speed_fraction=0.01,
 ) -> ContactCorrectorLoss:
     target_distance = point_plane_distance(target, boundary_point, boundary_normal)
     valid = target_mask[..., None] & boundary_mask[:, None, None]
@@ -204,8 +207,33 @@ def contact_corrector_loss(
     change = ((output.com - proposal_com) / radius[:, None, None]).square().sum(-1)
     pre = (~occurred) & frame_valid
     pre_contact_change = (change * pre).sum() / pre.sum().clamp_min(1)
-    total = post_contact + 10.0 * penetration + 5.0 * contact_gap + 0.25 * pre_contact_change
-    return ContactCorrectorLoss(total, post_contact, penetration, contact_gap, pre_contact_change)
+    target_previous = torch.cat((
+        (observed_com if observed_com is not None else com_target[:, :1].squeeze(1))[:, None],
+        com_target[:, :-1],
+    ), 1)
+    output_previous = torch.cat((
+        (observed_com if observed_com is not None else output.com[:, :1].squeeze(1))[:, None],
+        output.com[:, :-1],
+    ), 1)
+    target_velocity = (com_target - target_previous) / radius[:, None, None]
+    output_velocity = (output.com - output_previous) / radius[:, None, None]
+    velocity_error = F.smooth_l1_loss(
+        output_velocity, target_velocity, reduction="none", beta=0.01,
+    ).sum(-1)
+    velocity_match = (velocity_error * post_valid).sum() / post_valid.sum().clamp_min(1)
+    target_speed = torch.linalg.vector_norm(target_velocity, dim=-1)
+    rest = target_contact & frame_valid & (target_speed <= rest_speed_fraction)
+    predicted_speed = output_velocity.square().sum(-1)
+    rest_velocity = (predicted_speed * rest).sum() / rest.sum().clamp_min(1)
+    total = (
+        post_contact + 10.0 * penetration + 5.0 * contact_gap
+        + 0.25 * pre_contact_change + 0.5 * velocity_match
+        + 2.0 * rest_velocity
+    )
+    return ContactCorrectorLoss(
+        total, post_contact, penetration, contact_gap, pre_contact_change,
+        velocity_match, rest_velocity,
+    )
 
 
 def axis_angle_rotation(vector: Tensor) -> Tensor:
@@ -345,6 +373,8 @@ class AngularContactLoss:
     late_rotation: Tensor
     post_points: Tensor
     pre_contact_change: Tensor
+    support_gap: Tensor
+    projection_shift: Tensor
 
 
 def angular_contact_loss(
@@ -352,6 +382,7 @@ def angular_contact_loss(
     target_position: Tensor, target_mask: Tensor, valid_rotation: Tensor,
     proposal_rotation: Tensor, radius: Tensor, boundary_point: Tensor,
     boundary_normal: Tensor, boundary_mask: Tensor, contact_fraction=0.02,
+    corrected_com: Tensor | None = None,
 ) -> AngularContactLoss:
     from .canonical_geometry import rotation_geodesic
 
@@ -374,5 +405,19 @@ def angular_contact_loss(
     proposal_change = rotation_geodesic(output.rotation, proposal_rotation) / torch.pi
     pre = (~occurred) & valid
     pre_contact_change = (proposal_change * pre).sum() / pre.sum().clamp_min(1)
-    total = post_rotation + 0.5 * late_rotation + 0.25 * post_points + 0.5 * pre_contact_change
-    return AngularContactLoss(total, post_rotation, late_rotation, post_points, pre_contact_change)
+    gap = torch.relu(output.minimum_distance - contact_fraction).square()
+    support_gap = (gap * contact).sum() / contact.sum().clamp_min(1)
+    if corrected_com is None:
+        projection_shift = output.com.new_zeros(())
+    else:
+        shift = ((output.com - corrected_com) / radius[:, None, None]).square().sum(-1)
+        projection_shift = (shift * contact).sum() / contact.sum().clamp_min(1)
+    total = (
+        post_rotation + 0.5 * late_rotation + 0.75 * post_points
+        + 0.5 * pre_contact_change + 5.0 * support_gap
+        + 0.5 * projection_shift
+    )
+    return AngularContactLoss(
+        total, post_rotation, late_rotation, post_points, pre_contact_change,
+        support_gap, projection_shift,
+    )

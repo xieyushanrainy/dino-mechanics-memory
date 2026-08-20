@@ -117,6 +117,23 @@ def main():
                     float((point_error * batch["target_mask"] * occurred[..., None]).sum()
                           / (batch["target_mask"] * occurred[..., None]).sum().clamp_min(1))
                 )
+                predicted_distance = point_plane_distance(
+                    position, boundaries["boundary_point"], boundaries["boundary_normal"],
+                ).masked_fill(~valid_boundary, torch.inf).amin((2, 3)) / radius[:, None]
+                false_floating = float(
+                    ((predicted_distance > 0.05) & contact).sum()
+                    / contact.sum().clamp_min(1)
+                )
+                collected[cohort][f"{name}_false_floating_rate"].append(false_floating)
+                panel_collected[panel][cohort][f"{name}_false_floating_rate"].append(false_floating)
+            projection_shift = torch.linalg.vector_norm(
+                output.com - linear_output.com, dim=-1,
+            ) / radius[:, None]
+            projection_shift = float(
+                (projection_shift * contact).sum() / contact.sum().clamp_min(1)
+            )
+            collected[cohort]["angular_mean_projection_shift"].append(projection_shift)
+            panel_collected[panel][cohort]["angular_mean_projection_shift"].append(projection_shift)
     report = {
         "seed": angular_state["seed"], "split": "validation", "test_data_used": False,
         "cohorts": {

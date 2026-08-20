@@ -1,8 +1,10 @@
 import torch
 
 from dino_mechanics_memory.contact_corrector import (
+    AngularContactOutput, ContactCorrectionOutput,
     GaussianAngularContactCorrector, GaussianContactRigidCorrector,
-    axis_angle_rotation, point_plane_distance,
+    angular_contact_loss, axis_angle_rotation, contact_corrector_loss,
+    point_plane_distance,
 )
 
 
@@ -84,3 +86,62 @@ def test_angular_corrector_preserves_rigidity_and_nonpenetration():
         "bni,btij->btnj", shape, output.rotation,
     )
     assert torch.allclose(output.position, reconstructed, atol=1e-6)
+
+
+def test_linear_loss_penalizes_sliding_when_solver_is_resting():
+    target = torch.zeros(1, 3, 1, 3)
+    target_mask = torch.ones(1, 3, 1, dtype=torch.bool)
+    plane = torch.zeros(1, 1, 3)
+    normal = torch.tensor([[[0., 0., 1.]]])
+    boundary_mask = torch.ones(1, 1, dtype=torch.bool)
+    stationary_com = torch.zeros(1, 3, 3)
+    sliding_com = stationary_com.clone()
+    sliding_com[0, :, 0] = torch.tensor([0.02, 0.04, 0.06])
+
+    def output(com):
+        return ContactCorrectionOutput(
+            com, com[:, :, None], torch.ones(1, 3), torch.zeros(1, 3),
+            torch.zeros_like(com),
+        )
+
+    common = dict(
+        target=target, target_mask=target_mask,
+        proposal_com=stationary_com, radius=torch.ones(1),
+        boundary_point=plane, boundary_normal=normal,
+        boundary_mask=boundary_mask, observed_com=torch.zeros(1, 3),
+    )
+    still = contact_corrector_loss(output(stationary_com), **common)
+    sliding = contact_corrector_loss(output(sliding_com), **common)
+    assert sliding.rest_velocity > still.rest_velocity
+    assert sliding.total > still.total
+
+
+def test_angular_loss_penalizes_projection_lift_and_support_gap():
+    target = torch.zeros(1, 3, 1, 3)
+    mask = torch.ones(1, 3, 1, dtype=torch.bool)
+    rotation = torch.eye(3).expand(1, 3, 3, 3).clone()
+    plane = torch.zeros(1, 1, 3)
+    normal = torch.tensor([[[0., 0., 1.]]])
+    boundary_mask = torch.ones(1, 1, dtype=torch.bool)
+    corrected_com = torch.zeros(1, 3, 3)
+
+    def output(height):
+        com = corrected_com.clone()
+        com[..., 2] = height
+        return AngularContactOutput(
+            com, rotation, com[:, :, None], torch.ones(1, 3),
+            torch.full((1, 3), height), torch.zeros(1, 3, 3),
+        )
+
+    common = dict(
+        target_rotation=rotation, target_position=target, target_mask=mask,
+        valid_rotation=torch.ones(1, 3, dtype=torch.bool),
+        proposal_rotation=rotation, radius=torch.ones(1),
+        boundary_point=plane, boundary_normal=normal,
+        boundary_mask=boundary_mask, corrected_com=corrected_com,
+    )
+    supported = angular_contact_loss(output(0.0), **common)
+    floating = angular_contact_loss(output(0.1), **common)
+    assert floating.support_gap > supported.support_gap
+    assert floating.projection_shift > supported.projection_shift
+    assert floating.total > supported.total
