@@ -1,5 +1,91 @@
 # Official rigid-path training handover
 
+## Current authoritative state: multi-boundary v2
+
+The earlier `official_rigid_path_v1` material below is historical context. The
+authoritative rigid-path dataset, configuration, launcher and seed-42 result
+are now the multi-boundary v2 artifacts described here.
+
+### Frozen data contract
+
+- Manifest: `data/manifests/rigid_multiboundary_v2.json`.
+- Configuration: `config/rigid_multiboundary_v2.json` (`boundary_top_k=3`).
+- Sources: paired `realistic_1k` / `realistic_1k_cube_colliders` and the
+  packaged soft sources `v4_resimulation_runs_150_floor_only_packaged` /
+  `v4_resimulation_runs_150_packaged` under `new_datasets/`.
+- Every eligible UID has paired floor and box rollouts, with at least six of
+  eight clean force paths retained in each environment. The audit quarantines
+  bad rollouts, and two visually reviewed heavy offenders are excluded.
+- Split counts are 99 soft-inclusive + 99 pure-rigid training UIDs, 13 + 13
+  validation UIDs, and 12 + 12 sealed-test UIDs. UID variants never cross a
+  split.
+- The global stage is sampled 1:1 soft-inclusive/pure-rigid and 1:1
+  floor/box. Linear and angular correctors use the pure-rigid cohort only.
+- Floor scenes emit one inward plane; box scenes emit floor, four walls and a
+  ceiling as six inward-facing planes. Boundary messages are shared and
+  permutation-invariant; Kabsch uses minimum signed distance over active
+  planes.
+- Materials are audit/reporting metadata only, never model inputs.
+
+The canonical manifest content hash is
+`695419f292d0da1d3845d5f165ae708cb32438a714de76e1719cf491bf1dd4c1`.
+The detailed audit and exclusions are in `data/audits/rigid_multiboundary_v2/`.
+
+### Completed seed-42 checkpoint
+
+`runs/official_rigid_multiboundary_v2/` is the completed seed-42 run:
+
+```text
+global/seed42/best.pt                 best validation 1.08780365, epoch 296
+linear_contact/seed42/best.pt         best validation 0.85844201, epoch 36
+angular_contact/seed42/best.pt        best validation 0.60419413, epoch 55
+```
+
+All three stages have `latest.pt`, `history.json` and `complete.json`.
+The corresponding validation reports are `credibility_metrics.json` and
+`rotation_metrics.json`. Seed 123 has not been represented as complete in this
+local handover state.
+
+The completed angular stage improves rigid post-contact rotation and point
+error, but its original objective permits floor lift after its non-penetration
+projection. On floor-only rigid validation, the original angular checkpoint
+has a 23.67% false-floating rate versus 3.16% for the linear corrector. The
+separate fresh-corrector experiment
+`scripts/train_rigid_contact_rest_from_global.csh` is available to address
+rest/sliding and projection lift, but is not part of the frozen v2 result.
+
+### Local visualization workflow
+
+The local viewer is `visualisation/` and serves `/multiboundary` on
+`http://localhost:3000/multiboundary`. It renders global/Kabsch, linear and
+angular predictions, prediction-only or comparison mode, and transparent
+floor/wall/ceiling planes. It currently exports representative training,
+validation and explicitly requested sealed-test scenes; test scenes are for
+evaluation visualization only and must never influence training, validation,
+model selection or loss design.
+
+Refresh its payload with:
+
+```bash
+PYTHONPATH=src python visualisation/scripts/export_rigid_multiboundary_preview.py \
+  --dataset new_datasets --run runs/official_rigid_multiboundary_v2 \
+  --objects-per-split 3 --include-test
+```
+
+For the default non-test preview, omit `--include-test`. The test override is
+explicit (`allow_sealed_test=True`) and is not enabled in training loaders.
+
+### Deformation handoff boundary
+
+Deformation design and training may now be validated from the completed
+multi-boundary global checkpoint, starting with
+`runs/official_rigid_multiboundary_v2/global/seed42/best.pt`.
+`SelectedRigidPath` now executes global, Gaussian-linear and angular inference
+in order and supplies the corrected trajectory to the causal interaction
+encoder. Loading verifies matching seeds and the correctors' recorded upstream
+hashes; deformation training freezes and protects the complete stack. The bank,
+interaction stage and deformation reader remain a separate, versioned run.
+
 ## Decision
 
 The selected pre-deformation model is the sequential **linear + angular**
@@ -222,14 +308,15 @@ near-zero rigid deformation energy from producing unbounded normalized losses.
 Validation and checkpoint selection use only the primary deformation metric.
 Family and material labels do not branch the model or loss.
 
-### Important integration boundary
+### Corrected-rigid integration boundary
 
-The current interaction and Memory-first code consumes the raw shared-global
-rigid trajectory. It does not yet consume the selected Gaussian-linear plus
-angular-corrected rigid trajectory. The next context must not silently claim
-that the official corrected rigid path is already connected to deformation.
-When deformation work is explicitly resumed, inspect and resolve this interface
-while preserving causal inference and frozen-stage protection.
+The interaction and Memory-first training code now consumes the selected
+Gaussian-linear plus angular-corrected rigid trajectory through
+`SelectedRigidPath`. The wrapper accepts only inference-time physical inputs;
+the two correctors advance recurrently in prediction order. Its loader rejects
+mismatched seeds and upstream hashes, and later stages freeze and hash-protect
+the full stack. This interface is implemented but has not yet been exercised by
+an official deformation run.
 
 ### Dataset findings that affect bank quality
 

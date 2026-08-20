@@ -11,11 +11,13 @@ conceptual parts:
    interaction prediction, training-only memory retrieval, and a post-retrieval
    full-deformation reader.
 
-The rigid-motion improvements have been implemented and evaluated. The retained
-deformation implementation currently consumes the raw shared-global trajectory;
-it has not yet been connected to the selected linear-plus-angular corrected
-trajectory. Therefore the repository must not claim that the entire corrected
-rigid-plus-deformation pipeline has already been trained end to end.
+The rigid-motion improvements have been implemented and evaluated. The
+deformation training interface now executes the frozen, hash-verified global,
+Gaussian-linear and angular checkpoints and supplies the resulting corrected
+rigid trajectory to the interaction encoder. This interface is implemented but
+has not yet been used for an official deformation run, so the repository must
+not claim that the corrected rigid-plus-deformation pipeline has been trained
+end to end.
 
 The three principal rigid-motion improvements are:
 
@@ -52,7 +54,7 @@ observed frames + reference geometry + graph/physical inputs + boundaries
                                                        |
                                          selected rigid trajectory
                                                        |
-                            [integration into deformation is still deferred]
+                              frozen corrected-rigid interface
                                                        |
 reference geometry + physical features ------ causal interaction encoder
                                                    |        |         |
@@ -146,7 +148,7 @@ Linear and angular correction remain separate because this sequential design
 performed better than the tested joint correctors. The selected rigid inference
 path always executes global, linear, then angular correction in that order.
 
-## Causal interaction stage (retained, integration deferred)
+## Causal interaction stage
 
 `V5InteractionEncoder` consumes:
 
@@ -165,10 +167,12 @@ Ground-truth contact and event time are auxiliary training targets only. They
 are never supplied as inference conditions. The physical model is frozen while
 the standalone interaction checkpoint is trained.
 
-The current implementation still constructs this stage from the raw global
-proposal. Before official deformation training resumes, it must explicitly use
-the selected Gaussian-linear plus angular-corrected rigid trajectory while
-preserving causal inference and frozen-stage protection.
+`SelectedRigidPath` constructs this input in the selected order: global,
+Gaussian-linear, then angular. Loading rejects mismatched seeds or corrector
+checkpoints whose recorded upstream hashes do not match. Interaction and
+Memory-first training freeze and protect the complete path. The correctors are
+recurrent in prediction order and the wrapper accepts no target trajectory, so
+the corrected interaction input preserves the causal inference contract.
 
 ## Training-only memory bank and DINO retrieval
 

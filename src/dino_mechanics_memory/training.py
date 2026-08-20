@@ -16,6 +16,9 @@ from .physical_losses import compute_v42_global_losses
 from .trajectory_dataset import UIDBalancedSampler
 
 from .config import V5Config
+from .contact_corrector import (
+    GaussianAngularContactCorrector, GaussianContactRigidCorrector,
+)
 from .data import dataset, interaction_labels, model_inputs, targets_and_stages
 from .losses import (
     event_normalized_deformation_mse, event_stabilized_deformation_mse,
@@ -23,7 +26,8 @@ from .losses import (
 )
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
-from .staging import assert_unchanged, freeze, snapshot
+from .rigid_path import SelectedRigidPath
+from .staging import assert_unchanged, freeze, module_sha256, snapshot
 
 
 def seed_all(seed: int) -> None:
@@ -254,20 +258,29 @@ def build_shared_modules(config: V5Config, device="cpu"):
     )
 
 
+def build_interaction_module(config: V5Config, device="cpu"):
+    config.validate()
+    values = config.model
+    return V5InteractionEncoder(
+        values.interaction_dim, values.blocks, values.dropout,
+        physical_dim=values.hidden_dim,
+    ).to(device)
+
+
 class SharedMemoryFirstStage(nn.Module):
     """The retained V5 deformation stage: no pre-memory deformation base."""
 
-    contract_version = "v5_shared_memory_first_stage_v1"
+    contract_version = "v5_corrected_rigid_memory_first_stage_v1"
 
-    def __init__(self, physical, interaction, memory):
+    def __init__(self, rigid_path, interaction, memory):
         super().__init__()
-        self.physical = physical
+        self.rigid_path = rigid_path
         self.interaction = interaction
         self.memory = memory
 
     def train(self, mode: bool = True):
         super().train(mode)
-        self.physical.eval()
+        self.rigid_path.eval()
         return self
 
 
@@ -283,6 +296,68 @@ def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, devi
         )
     module.load_state_dict(state["model"], strict=True)
     return state
+
+
+def load_selected_rigid_path(
+    config: V5Config,
+    global_checkpoint: str | Path,
+    linear_checkpoint: str | Path,
+    angular_checkpoint: str | Path,
+    device="cpu",
+) -> tuple[SelectedRigidPath, dict[str, dict]]:
+    """Load and verify the frozen official global -> linear -> angular stack."""
+    device = torch.device(device)
+    physical, _ = build_shared_modules(config, device)
+    global_state = load_v5_stage(
+        physical, global_checkpoint, "shared_global", device,
+    )
+    linear = GaussianContactRigidCorrector(config.model.hidden_dim).to(device)
+    linear_state = load_v5_stage(
+        linear, linear_checkpoint, "contact_corrector", device,
+    )
+    angular = GaussianAngularContactCorrector(config.model.hidden_dim).to(device)
+    angular_state = load_v5_stage(
+        angular, angular_checkpoint, "angular_contact_corrector", device,
+    )
+
+    validate_selected_rigid_states(
+        physical, linear, global_state, linear_state, angular_state,
+    )
+
+    path = SelectedRigidPath(physical, linear, angular).to(device)
+    freeze(path)
+    return path, {
+        "global": global_state,
+        "linear": linear_state,
+        "angular": angular_state,
+    }
+
+
+def validate_selected_rigid_states(
+    physical: nn.Module,
+    linear: nn.Module,
+    global_state: dict,
+    linear_state: dict,
+    angular_state: dict,
+) -> None:
+    """Validate matching seeds and the corrector chain's recorded hashes."""
+    seeds = {
+        int(global_state.get("seed", -1)),
+        int(linear_state.get("seed", -2)),
+        int(angular_state.get("seed", -3)),
+    }
+    if len(seeds) != 1:
+        raise ValueError("global, linear and angular checkpoints must use one matching seed")
+
+    physical_hash = module_sha256(physical)
+    linear_hash = module_sha256(linear)
+    if linear_state.get("protected", {}).get("shared_physical") != physical_hash:
+        raise ValueError("linear checkpoint does not protect the selected global checkpoint")
+    angular_protected = angular_state.get("protected", {})
+    if angular_protected.get("shared_physical") != physical_hash:
+        raise ValueError("angular checkpoint does not protect the selected global checkpoint")
+    if angular_protected.get("linear_corrector") != linear_hash:
+        raise ValueError("angular checkpoint does not protect the selected linear checkpoint")
 
 
 def train_shared_global(root, manifest, output, seed, config=V5Config(), options=TrainOptions(), device="cpu"):
@@ -309,7 +384,7 @@ def train_shared_global(root, manifest, output, seed, config=V5Config(), options
     )
 
 
-def train_shared_interaction(root, manifest, output, seed, global_checkpoint, config=V5Config(), options=TrainOptions(), device="cpu"):
+def train_shared_interaction(root, manifest, output, seed, global_checkpoint, linear_checkpoint, angular_checkpoint, config=V5Config(), options=TrainOptions(), device="cpu"):
     seed_all(seed)
     device = torch.device(device)
     families = (
@@ -318,23 +393,20 @@ def train_shared_interaction(root, manifest, output, seed, global_checkpoint, co
         else ("soft_body",)
     )
     train_loader, validation_loader = loaders(root, manifest, seed, families, options)
-    physical, interaction = build_shared_modules(config, device)
-    load_v5_stage(physical, global_checkpoint, "shared_global", device)
-    freeze(physical)
+    rigid_path, rigid_states = load_selected_rigid_path(
+        config, global_checkpoint, linear_checkpoint, angular_checkpoint, device,
+    )
+    interaction = build_interaction_module(config, device)
 
     def step(batch):
         targets, stages = targets_and_stages(batch)
         with torch.no_grad():
-            global_output = physical(**model_inputs(batch))
-            reference_shape, _, _ = centered_reference(
-                batch["x1"], batch["input_mask"],
-            )
-            rigid_position = global_output.position
+            rigid_output = rigid_path(**model_inputs(batch))
             contact, event_time, event_valid = interaction_labels(batch, targets, stages)
         result = interaction(
-            reference_shape, rigid_position,
+            rigid_output.reference_shape, rigid_output.position,
             batch["input_mask"], batch["floor_z"],
-            global_output.physical_hidden,
+            rigid_output.physical_hidden,
             batch.get("boundary_point"), batch.get("boundary_normal"),
             batch.get("boundary_mask"),
         )
@@ -346,12 +418,16 @@ def train_shared_interaction(root, manifest, output, seed, global_checkpoint, co
     return _fit(
         "shared_interaction", interaction, train_loader, validation_loader,
         device, step, Path(output), seed, config, options,
-        (("shared_physical", physical),),
-        {"rotation_policy": "integrated_weighted_kabsch"},
+        (("selected_rigid_path", rigid_path),),
+        {
+            "rigid_path_policy": "frozen_global_linear_angular_v1",
+            "rigid_path_seed": rigid_states["global"]["seed"],
+            "rotation_policy": "corrected_contact_gated_so3",
+        },
     )
 
 
-def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, interaction_checkpoint, bank_path, config=V5Config(), options=TrainOptions(), device="cpu"):
+def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, linear_checkpoint, angular_checkpoint, interaction_checkpoint, bank_path, config=V5Config(), options=TrainOptions(), device="cpu"):
     """Train mandatory compact memory as the complete deformation predictor."""
     if not config.memory.enabled:
         raise ValueError("memory-first training requires memory.enabled=true")
@@ -362,12 +438,18 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
     train_loader, validation_loader = loaders(
         root, manifest, seed, families, options,
     )
-    physical, interaction = build_shared_modules(config, device)
-    load_v5_stage(physical, global_checkpoint, "shared_global", device)
-    load_v5_stage(
+    rigid_path, rigid_states = load_selected_rigid_path(
+        config, global_checkpoint, linear_checkpoint, angular_checkpoint, device,
+    )
+    interaction = build_interaction_module(config, device)
+    interaction_state = load_v5_stage(
         interaction, interaction_checkpoint, "shared_interaction", device,
     )
-    freeze(physical)
+    expected_rigid_hash = module_sha256(rigid_path)
+    if interaction_state.get("protected", {}).get("selected_rigid_path") != expected_rigid_hash:
+        raise ValueError(
+            "interaction checkpoint does not protect the selected corrected rigid path"
+        )
     bank_source = dataset(
         root, manifest, "train", families=("rigid", "soft_body"), seed=seed,
     )
@@ -381,16 +463,14 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,
         normalized_bound=1.0,
     ).to(device)
-    stage = SharedMemoryFirstStage(physical, interaction, memory).to(device)
+    stage = SharedMemoryFirstStage(rigid_path, interaction, memory).to(device)
 
     def step(batch):
         targets, stages = targets_and_stages(batch)
         with torch.no_grad():
-            global_output = physical(**model_inputs(batch))
-            shape, _, radius = centered_reference(
-                batch["x1"], batch["input_mask"],
-            )
-            rigid = global_output.position
+            rigid_output = rigid_path(**model_inputs(batch))
+            shape = rigid_output.reference_shape
+            radius = rigid_output.radius
             contact, event_time, event_valid = interaction_labels(
                 batch, targets, stages,
             )
@@ -400,8 +480,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
                 "train" if uid in bank.permitted_uids else "validation",
             ) for index, uid in enumerate(batch["uid"])]
         interaction_output = interaction(
-            shape, rigid, batch["input_mask"], batch["floor_z"],
-            global_output.physical_hidden,
+            shape, rigid_output.position, batch["input_mask"], batch["floor_z"],
+            rigid_output.physical_hidden,
             batch.get("boundary_point"), batch.get("boundary_normal"),
             batch.get("boundary_mask"),
         )
@@ -432,7 +512,7 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
     return _fit(
         "shared_memory_first", stage,
         train_loader, validation_loader, device, step, Path(output), seed,
-        config, options, (("shared_physical", physical),),
+        config, options, (("selected_rigid_path", rigid_path),),
         {
             "deformation_base": "none",
             "memory_policy": "mandatory_full_deformation_predictor",
@@ -442,7 +522,9 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, i
             "normalized_output_bound": 1.0,
             "bank_content_sha256": bank.content_sha256,
             "retrieval_top_k": 3,
-            "rotation_policy": "integrated_weighted_kabsch",
+            "rigid_path_policy": "frozen_global_linear_angular_v1",
+            "rigid_path_seed": rigid_states["global"]["seed"],
+            "rotation_policy": "corrected_contact_gated_so3",
             "interaction_policy": "joint_memory_finetune",
             "contact_auxiliary_weight": 0.01,
             "event_time_auxiliary_weight": 0.05,

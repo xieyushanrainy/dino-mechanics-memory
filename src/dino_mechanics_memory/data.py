@@ -42,8 +42,8 @@ def load_manifest(path: str | Path) -> dict:
     return manifest
 
 
-def dataset(root: str | Path, manifest: dict, split: str, *, families=None, seed: int = 42) -> V41TrajectoryDataset:
-    if split == "test":
+def dataset(root: str | Path, manifest: dict, split: str, *, families=None, seed: int = 42, allow_sealed_test: bool = False) -> V41TrajectoryDataset:
+    if split == "test" and not allow_sealed_test:
         raise ValueError("sealed test loading requires a separate explicit workflow")
     if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2"}:
         return RealisticImpulseDataset(

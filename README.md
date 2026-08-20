@@ -132,9 +132,10 @@ tanh(decoder(query, attended_memory) - decoder(query, zero_memory))
 
 Consequently, zero memory produces exactly zero deformation. Ground-truth
 query contact, event time, future trajectory, deformation, family, and material
-labels are prohibited inference inputs. Before deformation training resumes,
-the interaction/deformation interface must explicitly consume the selected
-corrected rigid trajectory rather than silently using the raw global proposal.
+labels are prohibited inference inputs. Interaction and Memory-first training
+now consume the selected global-plus-linear-plus-angular trajectory through a
+frozen, hash-verified `SelectedRigidPath`; no official deformation run has yet
+used this interface.
 
 ## Supported interfaces
 

@@ -67,6 +67,8 @@ def main(argv=None):
     train.add_argument("--global-com-weight", type=float, default=1.0)
     train.add_argument("--global-rotation-weight", type=float, default=2.0)
     train.add_argument("--global-checkpoint")
+    train.add_argument("--linear-checkpoint")
+    train.add_argument("--angular-checkpoint")
     train.add_argument("--interaction-checkpoint")
     train.add_argument("--bank")
 
@@ -107,15 +109,19 @@ def main(argv=None):
     if args.stage == "shared-global":
         score = train_shared_global(*common, **keyword)
     elif args.stage == "shared-interaction":
-        if not args.global_checkpoint:
-            parser.error("shared-interaction requires --global-checkpoint")
-        score = train_shared_interaction(*common, args.global_checkpoint, **keyword)
+        if not all((args.global_checkpoint, args.linear_checkpoint, args.angular_checkpoint)):
+            parser.error("shared-interaction requires global, linear and angular checkpoints")
+        score = train_shared_interaction(
+            *common, args.global_checkpoint, args.linear_checkpoint,
+            args.angular_checkpoint, **keyword,
+        )
     else:
-        if not args.global_checkpoint or not args.interaction_checkpoint or not args.bank:
-            parser.error("shared-memory-first requires --global-checkpoint, --interaction-checkpoint and --bank")
+        if not all((args.global_checkpoint, args.linear_checkpoint, args.angular_checkpoint, args.interaction_checkpoint, args.bank)):
+            parser.error("shared-memory-first requires global, linear, angular and interaction checkpoints plus a bank")
         score = train_shared_memory_first(
-            *common, args.global_checkpoint, args.interaction_checkpoint,
-            args.bank, **keyword,
+            *common, args.global_checkpoint, args.linear_checkpoint,
+            args.angular_checkpoint, args.interaction_checkpoint, args.bank,
+            **keyword,
         )
     print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
     return 0
