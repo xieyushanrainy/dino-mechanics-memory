@@ -85,6 +85,10 @@ class TrainOptions:
     # Diagnostic only: same four rollout-zero soft objects for train and
     # validation, with forced self retrieval.
     micro_overfit_uid_file: str | None = None
+    # Optional diagnostic restriction: keep the four-object memory bank but
+    # optimize/evaluate only these query UIDs.  This isolates cross-object
+    # interference without changing the bank or retrieval contract.
+    micro_overfit_query_uid_file: str | None = None
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
@@ -117,12 +121,21 @@ class _FixedRepeatSampler(Sampler[int]):
         yield from order[:self.draws]
 
 
-def micro_overfit_loaders(root, manifest, seed, uids: list[str], options: TrainOptions):
+def micro_overfit_loaders(
+    root, manifest, seed, uids: list[str], options: TrainOptions,
+    query_uids: list[str] | None = None,
+):
     if len(uids) != 4 or len(set(uids)) != 4:
         raise ValueError("micro-overfit experiment requires exactly four unique UIDs")
+    selected_uids = uids if query_uids is None else query_uids
+    if not selected_uids or len(set(selected_uids)) != len(selected_uids):
+        raise ValueError("micro-overfit query UIDs must be non-empty and unique")
+    unknown = sorted(set(selected_uids) - set(uids))
+    if unknown:
+        raise ValueError(f"micro-overfit query UIDs are not in the four-object bank: {unknown}")
     source = dataset(root, manifest, "train", families=("soft_body",), seed=seed)
     indices = []
-    for uid in uids:
+    for uid in selected_uids:
         if uid not in source.by_uid:
             raise ValueError(f"micro-overfit UID is not a pure-soft training object: {uid}")
         rollout_zero = [
@@ -253,6 +266,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options.setdefault("rigid_deformation_weight", None)
         resume_options.setdefault("oracle_deformation_gate", False)
         resume_options.setdefault("micro_overfit_uid_file", None)
+        resume_options.setdefault("micro_overfit_query_uid_file", None)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
@@ -613,12 +627,20 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
     micro_uids = None
+    micro_query_uids = None
     if options.micro_overfit_uid_file:
         payload = json.loads(Path(options.micro_overfit_uid_file).read_text())
         micro_uids = payload["uids"] if isinstance(payload, dict) else payload
+        if options.micro_overfit_query_uid_file:
+            query_payload = json.loads(Path(options.micro_overfit_query_uid_file).read_text())
+            micro_query_uids = (
+                query_payload["uids"] if isinstance(query_payload, dict) else query_payload
+            )
         train_loader, validation_loader = micro_overfit_loaders(
-            root, manifest, seed, micro_uids, options,
+            root, manifest, seed, micro_uids, options, micro_query_uids,
         )
+    elif options.micro_overfit_query_uid_file:
+        raise ValueError("micro-overfit query restriction requires a micro-overfit bank UID file")
     else:
         families = ("rigid", "soft_body") if external_force else ("soft_body",)
         train_loader, validation_loader = loaders(
@@ -779,6 +801,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "oracle_deformation_gate": options.oracle_deformation_gate,
             "micro_overfit_uid_file": options.micro_overfit_uid_file,
             "micro_overfit_uids": micro_uids,
+            "micro_overfit_query_uid_file": options.micro_overfit_query_uid_file,
+            "micro_overfit_query_uids": micro_query_uids or micro_uids,
             "retrieval_policy": (
                 "forced_self_uid_triplicate"
                 if micro_uids is not None else "dino_top3_leave_one_uid_out"
@@ -790,7 +814,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 "pure_soft_plus_pure_rigid"
             ),
             "query_sampling": (
-                "uid_proportional_2_soft_to_1_rigid"
+                "single_rollout_zero_uid_repeated"
+                if micro_query_uids is not None and len(micro_query_uids) == 1 else
+                "four_rollout_zero_uids_repeated"
+                if micro_uids is not None else "uid_proportional_2_soft_to_1_rigid"
                 if external_force else "legacy_family_balanced"
             ),
             "qualification_gate_override": "memory_first_research_branch",

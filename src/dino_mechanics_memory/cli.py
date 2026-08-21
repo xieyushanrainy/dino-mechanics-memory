@@ -33,6 +33,7 @@ def _options(args) -> TrainOptions:
         rigid_deformation_weight=args.rigid_deformation_weight,
         oracle_deformation_gate=args.oracle_deformation_gate,
         micro_overfit_uid_file=args.micro_overfit_uid_file,
+        micro_overfit_query_uid_file=args.micro_overfit_query_uid_file,
     )
 
 
@@ -80,6 +81,7 @@ def main(argv=None):
     train.add_argument("--rigid-deformation-weight", type=float)
     train.add_argument("--oracle-deformation-gate", action="store_true")
     train.add_argument("--micro-overfit-uid-file")
+    train.add_argument("--micro-overfit-query-uid-file")
     train.add_argument("--global-checkpoint")
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")

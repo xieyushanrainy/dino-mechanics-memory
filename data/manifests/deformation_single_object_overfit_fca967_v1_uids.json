@@ -1,0 +1,10 @@
+{
+  "contract": "dmm_deformation_single_object_overfit_v1",
+  "role": "principal_failure_probe",
+  "source_bank_uids": "data/manifests/deformation_micro_overfit4_v1_uids.json",
+  "rollout": 0,
+  "uids": [
+    "fca96798057a4d949abee3631cf39365"
+  ],
+  "sealed_test_used": false
+}
