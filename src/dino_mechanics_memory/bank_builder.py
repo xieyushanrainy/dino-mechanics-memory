@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Iterable
 
 import torch
 from torch.utils.data import DataLoader
@@ -10,7 +11,7 @@ from .memory import CompactSourceEncoder, PHASES, SourcePhase, V5MemoryBank, V5M
 
 
 @torch.no_grad()
-def build_training_bank(root, manifest, output: str | Path, seed: int = 42, variant: str = "single_0", soft_only: bool = False) -> V5MemoryBank:
+def build_training_bank(root, manifest, output: str | Path, seed: int = 42, variant: str = "single_0", soft_only: bool = False, permitted_uids: Iterable[str] | None = None) -> V5MemoryBank:
     """Build a training-only bank for Single-0 or encoded-token Multi-mean."""
     if variant not in {"single_0", "multi_mean"}:
         raise ValueError("bank variant must be single_0 or multi_mean")
@@ -23,8 +24,14 @@ def build_training_bank(root, manifest, output: str | Path, seed: int = 42, vari
     # every source phase.  Keep that descriptor only in the first phase.
     compact_dino = True
     source = dataset(root, manifest, "train", families=families, seed=seed)
+    selected_uids = source.uids if permitted_uids is None else list(dict.fromkeys(permitted_uids))
+    missing = set(selected_uids) - set(source.uids)
+    if missing:
+        raise ValueError(f"bank UID selection is outside the requested cohort: {sorted(missing)}")
+    if len(selected_uids) < 4:
+        raise ValueError("bank UID selection requires at least four objects")
     entries = []
-    for uid in source.uids:
+    for uid in selected_uids:
         indices = sorted(source.by_uid[uid], key=lambda index: source.rows[index]["rollout"])
         if variant == "single_0":
             indices = [index for index in indices if source.rows[index]["rollout"] == 0]
@@ -77,7 +84,7 @@ def build_training_bank(root, manifest, output: str | Path, seed: int = 42, vari
             # Graphs are only needed to derive this rollout's phase labels.
             # Do not retain all 976 rollout graphs while building Multi-mean.
             source._graphs.pop((uid, source.rows[index]["environment"], source.rows[index]["rollout"]), None)
-    bank = V5MemoryBank(entries, source.uids, variant=variant)
+    bank = V5MemoryBank(entries, selected_uids, variant=variant)
     bank.save(output)
     return bank
 

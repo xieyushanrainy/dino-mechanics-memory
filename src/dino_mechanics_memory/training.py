@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch import Tensor, nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Sampler, Subset
 
 from .physical_losses import compute_v42_global_losses
 from .trajectory_dataset import UIDBalancedSampler
@@ -80,6 +80,9 @@ class TrainOptions:
     # Research control: cohort label chooses exact zero for rigid queries;
     # only pure-soft queries train/read the deformation memory.
     oracle_deformation_gate: bool = False
+    # Diagnostic only: same four rollout-zero soft objects for train and
+    # validation, with forced self retrieval.
+    micro_overfit_uid_file: str | None = None
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
@@ -92,6 +95,50 @@ def loaders(root, manifest, seed, families, options: TrainOptions):
     return (
         DataLoader(train, batch_size=1, sampler=sampler, num_workers=0),
         DataLoader(validation, batch_size=1, shuffle=False, num_workers=0),
+    )
+
+
+class _FixedRepeatSampler(Sampler[int]):
+    def __init__(self, indices: list[int], draws: int, seed: int):
+        self.indices, self.draws, self.seed, self.epoch = indices, draws, seed, 0
+
+    def __len__(self):
+        return self.draws
+
+    def __iter__(self):
+        generator = torch.Generator().manual_seed(self.seed + self.epoch)
+        self.epoch += 1
+        order: list[int] = []
+        while len(order) < self.draws:
+            permutation = torch.randperm(len(self.indices), generator=generator).tolist()
+            order.extend(self.indices[index] for index in permutation)
+        yield from order[:self.draws]
+
+
+def micro_overfit_loaders(root, manifest, seed, uids: list[str], options: TrainOptions):
+    if len(uids) != 4 or len(set(uids)) != 4:
+        raise ValueError("micro-overfit experiment requires exactly four unique UIDs")
+    source = dataset(root, manifest, "train", families=("soft_body",), seed=seed)
+    indices = []
+    for uid in uids:
+        if uid not in source.by_uid:
+            raise ValueError(f"micro-overfit UID is not a pure-soft training object: {uid}")
+        rollout_zero = [
+            index for index in source.by_uid[uid]
+            if source.rows[index]["rollout"] == 0
+        ]
+        if len(rollout_zero) != 1:
+            raise ValueError(f"micro-overfit UID must have exactly one rollout zero: {uid}")
+        indices.append(rollout_zero[0])
+    return (
+        DataLoader(
+            source, batch_size=1,
+            sampler=_FixedRepeatSampler(indices, options.draws_per_epoch, seed),
+            num_workers=0,
+        ),
+        DataLoader(
+            Subset(source, indices), batch_size=1, shuffle=False, num_workers=0,
+        ),
     )
 
 
@@ -200,6 +247,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options = dict(resume.get("options", {}))
         resume_options.setdefault("rigid_deformation_weight", None)
         resume_options.setdefault("oracle_deformation_gate", False)
+        resume_options.setdefault("micro_overfit_uid_file", None)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
@@ -338,6 +386,12 @@ class OracleGatedMemoryFirstStage(SharedMemoryFirstStage):
     """Research-only exact cohort gate around a soft-only memory decoder."""
 
     contract_version = "v5_oracle_gated_soft_only_memory_first_stage_v1"
+
+
+class MicroOverfitMemoryFirstStage(SharedMemoryFirstStage):
+    """Four-object rollout-zero memorization diagnostic with self retrieval."""
+
+    contract_version = "v5_micro_overfit4_self_retrieval_memory_first_stage_v1"
 
 
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
@@ -520,13 +574,25 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError("rigid deformation weight must be non-negative")
     if options.oracle_deformation_gate and options.rigid_deformation_weight is not None:
         raise ValueError("oracle deformation gate must not be combined with a rigid deformation weight")
+    if options.micro_overfit_uid_file and (
+        options.oracle_deformation_gate or options.rigid_deformation_weight is not None
+    ):
+        raise ValueError("micro-overfit mode cannot be combined with cohort weighting or the oracle gate")
     seed_all(seed)
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
-    families = ("rigid", "soft_body") if external_force else ("soft_body",)
-    train_loader, validation_loader = loaders(
-        root, manifest, seed, families, options,
-    )
+    micro_uids = None
+    if options.micro_overfit_uid_file:
+        payload = json.loads(Path(options.micro_overfit_uid_file).read_text())
+        micro_uids = payload["uids"] if isinstance(payload, dict) else payload
+        train_loader, validation_loader = micro_overfit_loaders(
+            root, manifest, seed, micro_uids, options,
+        )
+    else:
+        families = ("rigid", "soft_body") if external_force else ("soft_body",)
+        train_loader, validation_loader = loaders(
+            root, manifest, seed, families, options,
+        )
     rigid_path, rigid_states = load_selected_rigid_path(
         config, global_checkpoint, linear_checkpoint, angular_checkpoint, device,
     )
@@ -539,9 +605,11 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError(
             "interaction checkpoint does not protect the selected corrected rigid path"
         )
-    bank_families = ("soft_body",) if options.oracle_deformation_gate else ("rigid", "soft_body")
+    bank_families = ("soft_body",) if (options.oracle_deformation_gate or micro_uids) else ("rigid", "soft_body")
     bank_source = dataset(root, manifest, "train", families=bank_families, seed=seed)
-    bank = V5MemoryBank.load(bank_path, bank_source.uids)
+    bank = V5MemoryBank.load(
+        bank_path, micro_uids if micro_uids is not None else bank_source.uids,
+    )
     if len(bank.permitted_uids) != config.memory.permitted_uids:
         raise ValueError(
             "memory bank UID count does not match config.memory.permitted_uids"
@@ -551,7 +619,11 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,
         normalized_bound=1.0,
     ).to(device)
-    stage_class = OracleGatedMemoryFirstStage if options.oracle_deformation_gate else SharedMemoryFirstStage
+    stage_class = (
+        MicroOverfitMemoryFirstStage if micro_uids is not None else
+        OracleGatedMemoryFirstStage if options.oracle_deformation_gate else
+        SharedMemoryFirstStage
+    )
     stage = stage_class(rigid_path, interaction, memory).to(device)
 
     def step(batch):
@@ -582,11 +654,15 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             contact, event_time, event_valid = interaction_labels(
                 batch, targets, stages,
             )
-            selected = [bank.retrieve_uids(
-                uid, batch["dino"][index],
-                batch["dino_valid"][index] & batch["input_mask"][index],
-                "train" if uid in bank.permitted_uids else "validation",
-            ) for index, uid in enumerate(batch["uid"])]
+            selected = (
+                [[uid, uid, uid] for uid in batch["uid"]]
+                if micro_uids is not None else
+                [bank.retrieve_uids(
+                    uid, batch["dino"][index],
+                    batch["dino_valid"][index] & batch["input_mask"][index],
+                    "train" if uid in bank.permitted_uids else "validation",
+                ) for index, uid in enumerate(batch["uid"])]
+            )
         interaction_output = interaction(
             shape, rigid_output.position, batch["input_mask"], batch["floor_z"],
             rigid_output.physical_hidden,
@@ -660,6 +736,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 if external_force else "event_normalized"
             ),
             "cohort_loss_policy": (
+                "micro_overfit4_same_sample_memorization"
+                if micro_uids is not None else
                 "oracle_soft_only_regression_exact_zero_rigid"
                 if options.oracle_deformation_gate else
                 "historical_unweighted_episode_mean"
@@ -668,8 +746,17 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             ),
             "rigid_deformation_weight": options.rigid_deformation_weight,
             "oracle_deformation_gate": options.oracle_deformation_gate,
+            "micro_overfit_uid_file": options.micro_overfit_uid_file,
+            "micro_overfit_uids": micro_uids,
+            "retrieval_policy": (
+                "forced_self_uid_triplicate"
+                if micro_uids is not None else "dino_top3_leave_one_uid_out"
+            ),
             "deformation_bank_cohort": (
-                "pure_soft_only" if options.oracle_deformation_gate else "pure_soft_plus_pure_rigid"
+                "four_pure_soft_rollout_zero"
+                if micro_uids is not None else
+                "pure_soft_only" if options.oracle_deformation_gate else
+                "pure_soft_plus_pure_rigid"
             ),
             "query_sampling": (
                 "uid_proportional_2_soft_to_1_rigid"
