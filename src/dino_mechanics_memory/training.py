@@ -26,8 +26,9 @@ from .losses import (
 )
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
-from .rigid_path import SelectedRigidPath
+from .rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
 from .staging import assert_unchanged, freeze, module_sha256, snapshot
+from .unified_contact_corrector import UnifiedSE3ContactCorrector
 
 
 def seed_all(seed: int) -> None:
@@ -367,6 +368,35 @@ def load_selected_rigid_path(
         "linear": linear_state,
         "angular": angular_state,
     }
+
+
+def load_unified_selected_rigid_path(
+    config: V5Config,
+    global_checkpoint: str | Path,
+    unified_checkpoint: str | Path,
+    device="cpu",
+) -> tuple[UnifiedSelectedRigidPath, dict[str, dict]]:
+    """Load and verify the replacement global -> unified SE(3) rigid path."""
+    device = torch.device(device)
+    physical, _ = build_shared_modules(config, device)
+    global_state = load_v5_stage(
+        physical, global_checkpoint, "shared_global", device,
+    )
+    corrector = UnifiedSE3ContactCorrector(
+        config.model.hidden_dim,
+        boundary_top_k=config.model.boundary_top_k,
+    ).to(device)
+    unified_state = load_v5_stage(
+        corrector, unified_checkpoint, "unified_se3_contact_corrector", device,
+    )
+    if int(global_state.get("seed", -1)) != int(unified_state.get("seed", -2)):
+        raise ValueError("global and unified checkpoints must use one matching seed")
+    physical_hash = module_sha256(physical)
+    if unified_state.get("protected", {}).get("shared_physical") != physical_hash:
+        raise ValueError("unified checkpoint does not protect the selected global checkpoint")
+    path = UnifiedSelectedRigidPath(physical, corrector).to(device)
+    freeze(path)
+    return path, {"global": global_state, "unified": unified_state}
 
 
 def validate_selected_rigid_states(

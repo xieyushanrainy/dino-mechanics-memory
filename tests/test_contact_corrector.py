@@ -6,6 +6,9 @@ from dino_mechanics_memory.contact_corrector import (
     angular_contact_loss, axis_angle_rotation, contact_corrector_loss,
     point_plane_distance,
 )
+from dino_mechanics_memory.unified_contact_corrector import (
+    UnifiedContactOutput, UnifiedSE3ContactCorrector, unified_contact_loss,
+)
 
 
 def _inputs(floor=0.0):
@@ -145,3 +148,73 @@ def test_angular_loss_penalizes_projection_lift_and_support_gap():
     assert floating.support_gap > supported.support_gap
     assert floating.projection_shift > supported.projection_shift
     assert floating.total > supported.total
+
+
+def test_unified_corrector_is_rigid_nonpenetrating_and_plane_permutation_invariant():
+    com, rotation, shape, physical, mask, radius, observed, point, normal, valid = _inputs()
+    wall_point = torch.tensor([[[0.3, 0., 0.]]]).expand(2, -1, -1)
+    wall_normal = torch.tensor([[[-1., 0., 0.]]]).expand(2, -1, -1)
+    point = torch.cat((point, wall_point), 1)
+    normal = torch.cat((normal, wall_normal), 1)
+    valid = torch.ones(2, 2, dtype=torch.bool)
+    model = UnifiedSE3ContactCorrector(
+        physical_dim=8, hidden_dim=16, boundary_top_k=2,
+    ).eval()
+    with torch.no_grad():
+        model.velocity_delta.weight.normal_(0, 0.02)
+        model.axis_angle.weight.normal_(0, 0.02)
+    first = model(com, rotation, shape, physical, mask, radius, observed, point, normal, valid)
+    order = torch.tensor([1, 0])
+    second = model(
+        com, rotation, shape, physical, mask, radius, observed,
+        point[:, order], normal[:, order], valid[:, order],
+    )
+    assert torch.allclose(first.position, second.position, atol=1e-6)
+    assert first.position[..., 2].amin() >= -1e-6
+    reconstructed = first.com[:, :, None] + torch.einsum(
+        "bni,btij->btnj", shape, first.rotation,
+    )
+    assert torch.allclose(first.position, reconstructed, atol=1e-6)
+
+
+def test_unified_loss_stops_com_without_stopping_target_spin_and_penalizes_floating():
+    frames = 4
+    target = torch.zeros(1, frames, 1, 3)
+    target_mask = torch.ones(1, frames, 1, dtype=torch.bool)
+    angles = torch.tensor([[0.0, 0.1, 0.2, 0.3]])
+    vectors = torch.zeros(1, frames, 3)
+    vectors[..., 2] = angles
+    target_rotation = axis_angle_rotation(vectors)
+    identity = torch.eye(3).expand(1, frames, 3, 3).clone()
+    com = torch.zeros(1, frames, 3)
+    plane = torch.zeros(1, 1, 3)
+    normal = torch.tensor([[[0., 0., 1.]]])
+    boundary_mask = torch.ones(1, 1, dtype=torch.bool)
+
+    def output(rotation, height=0.0, slide=0.0):
+        value_com = com.clone()
+        value_com[0, :, 0] = torch.arange(frames) * slide
+        value_com[..., 2] = height
+        return UnifiedContactOutput(
+            value_com, rotation, value_com[:, :, None],
+            torch.ones(1, frames), torch.full((1, frames), height),
+            torch.zeros(1, frames, 3), torch.zeros(1, frames, 3),
+        )
+
+    common = dict(
+        target_position=target, target_mask=target_mask,
+        target_rotation=target_rotation,
+        valid_rotation=torch.ones(1, frames, dtype=torch.bool),
+        proposal_com=com, proposal_rotation=identity, radius=torch.ones(1),
+        observed_com=torch.zeros(1, 3), boundary_point=plane,
+        boundary_normal=normal, boundary_mask=boundary_mask,
+    )
+    matched = unified_contact_loss(output(target_rotation), **common)
+    frozen = unified_contact_loss(output(identity), **common)
+    sliding = unified_contact_loss(output(target_rotation, slide=0.03), **common)
+    floating = unified_contact_loss(output(target_rotation, height=0.1), **common)
+    assert frozen.angular_velocity > matched.angular_velocity
+    assert frozen.spin_preservation > matched.spin_preservation
+    assert sliding.rest_com_velocity > matched.rest_com_velocity
+    assert floating.support_gap > matched.support_gap
+    assert floating.tail_floating > matched.tail_floating

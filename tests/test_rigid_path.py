@@ -8,9 +8,10 @@ from dino_mechanics_memory.contact_corrector import (
     GaussianAngularContactCorrector, GaussianContactRigidCorrector,
 )
 from dino_mechanics_memory.floor_boundary_graph import floor_as_boundary
-from dino_mechanics_memory.rigid_path import SelectedRigidPath
+from dino_mechanics_memory.rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
 from dino_mechanics_memory.staging import module_sha256
 from dino_mechanics_memory.training import validate_selected_rigid_states
+from dino_mechanics_memory.unified_contact_corrector import UnifiedSE3ContactCorrector
 
 
 class ProposalPhysical(nn.Module):
@@ -68,6 +69,20 @@ def test_selected_rigid_path_returns_angular_reconstruction():
     assert torch.equal(output.position, output.angular_output.position)
     assert torch.equal(output.com, output.angular_output.com)
     assert torch.equal(output.rotation, output.angular_output.rotation)
+    assert output.position.shape == (1, 5, 6, 3)
+
+
+def test_unified_selected_rigid_path_replaces_both_legacy_correctors():
+    proposal = torch.tensor([[[0.0, 0.0, 0.08 - 0.03 * frame] for frame in range(5)]])
+    path = UnifiedSelectedRigidPath(
+        ProposalPhysical(proposal, 5, 8),
+        UnifiedSE3ContactCorrector(8, hidden_dim=16, boundary_top_k=3),
+    ).eval()
+    with torch.inference_mode():
+        output = path(**inputs())
+    assert torch.equal(output.position, output.unified_output.position)
+    assert torch.equal(output.com, output.unified_output.com)
+    assert torch.equal(output.rotation, output.unified_output.rotation)
     assert output.position.shape == (1, 5, 6, 3)
 
 
