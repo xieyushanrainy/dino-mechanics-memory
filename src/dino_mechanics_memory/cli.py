@@ -30,6 +30,7 @@ def _options(args) -> TrainOptions:
         min_learning_rate=args.min_lr,
         global_com_weight=args.global_com_weight,
         global_rotation_weight=args.global_rotation_weight,
+        rigid_deformation_weight=args.rigid_deformation_weight,
     )
 
 
@@ -72,6 +73,7 @@ def main(argv=None):
     train.add_argument("--min-lr", type=float, default=1e-6)
     train.add_argument("--global-com-weight", type=float, default=1.0)
     train.add_argument("--global-rotation-weight", type=float, default=2.0)
+    train.add_argument("--rigid-deformation-weight", type=float)
     train.add_argument("--global-checkpoint")
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")

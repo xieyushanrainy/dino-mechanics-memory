@@ -73,6 +73,9 @@ class TrainOptions:
     min_learning_rate: float = 1e-6
     global_com_weight: float = 1.0
     global_rotation_weight: float = 2.0
+    # None preserves the historical aggregate deformation loss.  A numeric
+    # value enables the pure-soft + lambda * pure-rigid experiment.
+    rigid_deformation_weight: float | None = None
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
@@ -95,6 +98,23 @@ def _optimizer(module: nn.Module, options: TrainOptions):
     return torch.optim.AdamW(parameters, lr=options.learning_rate, weight_decay=options.weight_decay)
 
 
+def deformation_cohort_scale(
+    family: str, rigid_weight: float | None, training: bool,
+) -> float:
+    """Return a balanced training scale or exact validation-objective scale."""
+    if rigid_weight is None:
+        return 1.0
+    if rigid_weight < 0:
+        raise ValueError("rigid deformation weight must be non-negative")
+    if family not in {"soft_body", "rigid"}:
+        raise ValueError(f"unsupported deformation cohort: {family}")
+    cohort_weight = rigid_weight if family == "rigid" else 1.0
+    return (
+        2.0 * cohort_weight / (1.0 + rigid_weight)
+        if training else 2.0 * cohort_weight
+    )
+
+
 def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, max_batches=None):
     training = optimizer is not None
     module.train(training)
@@ -102,11 +122,14 @@ def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, m
         optimizer.zero_grad(set_to_none=True)
     total = 0.0
     count = 0
+    metric_totals: dict[str, float] = {}
+    metric_counts: dict[str, int] = {}
     context = torch.enable_grad() if training else torch.no_grad()
     with context:
         for raw in loader:
             batch = move(raw, device)
-            loss = step(batch)
+            result = step(batch)
+            loss, metrics = result if isinstance(result, tuple) else (result, {})
             if training:
                 (loss / accumulation).backward()
                 if (count + 1) % accumulation == 0:
@@ -114,6 +137,9 @@ def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, m
                     optimizer.step()
                     optimizer.zero_grad(set_to_none=True)
             total += float(loss.detach().cpu())
+            for name, value in metrics.items():
+                metric_totals[name] = metric_totals.get(name, 0.0) + float(value.detach().cpu())
+                metric_counts[name] = metric_counts.get(name, 0) + 1
             count += 1
             if max_batches is not None and count >= max_batches:
                 break
@@ -121,7 +147,10 @@ def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, m
         torch.nn.utils.clip_grad_norm_(module.parameters(), 1.0)
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
-    return total / max(count, 1)
+    return total / max(count, 1), {
+        name: value / metric_counts[name]
+        for name, value in metric_totals.items()
+    }
 
 
 def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device, step, output: Path, seed: int, config: V5Config, options: TrainOptions, protected=(), metadata=None):
@@ -155,6 +184,10 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             raise ValueError("resume checkpoint architecture does not match this stage")
         if resume.get("config") != config.to_dict():
             raise ValueError("resume checkpoint config does not match this run")
+        resume_options = dict(resume.get("options", {}))
+        resume_options.setdefault("rigid_deformation_weight", None)
+        if resume_options != options.__dict__:
+            raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
             raise ValueError("resume checkpoint protected-stage hashes do not match")
         module.load_state_dict(resume["model"], strict=True)
@@ -174,13 +207,15 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         print(f"[{stage} seed={seed}] resuming after epoch {start_epoch - 1}", flush=True)
     for epoch in range(start_epoch, options.epochs + 1):
         epoch_started = time.monotonic()
-        train_score = _run_batches(module, train_loader, device, step, optimizer, options.accumulation, options.max_batches)
-        validation_score = _run_batches(module, validation_loader, device, step, None, options.accumulation, options.max_batches)
+        train_score, train_metrics = _run_batches(module, train_loader, device, step, optimizer, options.accumulation, options.max_batches)
+        validation_score, validation_metrics = _run_batches(module, validation_loader, device, step, None, options.accumulation, options.max_batches)
         assert_unchanged(protected, protected_hashes)
         learning_rate = optimizer.param_groups[0]["lr"]
         history.append({
             "epoch": epoch, "train": train_score,
             "validation": validation_score, "learning_rate": learning_rate,
+            "train_metrics": train_metrics,
+            "validation_metrics": validation_metrics,
             "epoch_seconds": time.monotonic() - epoch_started,
             "elapsed_seconds": time.monotonic() - run_started,
         })
@@ -204,6 +239,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
                 "validation": validation_score,
                 "config": config.to_dict(),
                 "options": options.__dict__,
+                "validation_metrics": validation_metrics,
                 "protected": protected_hashes,
                 "metadata": dict(metadata or {}),
             }, output / "best.pt")
@@ -431,6 +467,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
     """Train mandatory compact memory as the complete deformation predictor."""
     if not config.memory.enabled:
         raise ValueError("memory-first training requires memory.enabled=true")
+    if options.rigid_deformation_weight is not None and options.rigid_deformation_weight < 0:
+        raise ValueError("rigid deformation weight must be non-negative")
     seed_all(seed)
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
@@ -501,13 +539,32 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             predicted, targets.displacement, batch["target_mask"],
             targets.valid_rotation, stages.labels[:, 1:], targets.radius,
         )
+        family = batch["family"][0]
+        metrics = {
+            "deformation_unweighted": primary,
+            f"{family}_deformation": primary,
+        }
+        if options.rigid_deformation_weight is None:
+            weighted_primary = primary
+        else:
+            # Training normalization keeps the average gradient scale close to
+            # the historical balanced objective.  Validation deliberately
+            # reports soft + lambda * rigid, the checkpoint-selection score.
+            scale = deformation_cohort_scale(
+                family, options.rigid_deformation_weight, stage.training,
+            )
+            weighted_primary = scale * primary
         if not stage.training:
-            return primary
+            return weighted_primary, metrics
         auxiliary = interaction_auxiliary_loss(
             interaction_output.contact_logits, interaction_output.event_time,
             contact, event_time, batch["input_mask"], event_valid,
         )
-        return primary + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time
+        metrics.update({
+            "contact_auxiliary": auxiliary.contact,
+            "event_time_auxiliary": auxiliary.event_time,
+        })
+        return weighted_primary + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time, metrics
 
     return _fit(
         "shared_memory_first", stage,
@@ -532,6 +589,12 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 "event_stabilized_radius_floor_0.01"
                 if external_force else "event_normalized"
             ),
+            "cohort_loss_policy": (
+                "historical_unweighted_episode_mean"
+                if options.rigid_deformation_weight is None
+                else "pure_soft_plus_lambda_pure_rigid"
+            ),
+            "rigid_deformation_weight": options.rigid_deformation_weight,
             "query_sampling": (
                 "uid_proportional_2_soft_to_1_rigid"
                 if external_force else "legacy_family_balanced"
