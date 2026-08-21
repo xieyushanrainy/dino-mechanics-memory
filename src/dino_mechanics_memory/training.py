@@ -28,7 +28,9 @@ from .memory import V5MemoryBank, V5MemoryFirstModule
 from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
 from .rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
 from .staging import assert_unchanged, freeze, module_sha256, snapshot
-from .unified_contact_corrector import UnifiedSE3ContactCorrector
+from .unified_contact_corrector import (
+    UnifiedSE3ContactCorrector, UnifiedSE3ContactCorrectorV2,
+)
 
 
 def seed_all(seed: int) -> None:
@@ -143,6 +145,9 @@ def micro_overfit_loaders(root, manifest, seed, uids: list[str], options: TrainO
 
 
 def _optimizer(module: nn.Module, options: TrainOptions):
+    if hasattr(module, "optimizer_parameter_groups"):
+        groups = module.optimizer_parameter_groups(options.learning_rate)
+        return torch.optim.AdamW(groups, weight_decay=options.weight_decay)
     parameters = [parameter for parameter in module.parameters() if parameter.requires_grad]
     if not parameters:
         raise ValueError("stage has no trainable parameters")
@@ -467,6 +472,32 @@ def load_unified_selected_rigid_path(
     physical_hash = module_sha256(physical)
     if unified_state.get("protected", {}).get("shared_physical") != physical_hash:
         raise ValueError("unified checkpoint does not protect the selected global checkpoint")
+    path = UnifiedSelectedRigidPath(physical, corrector).to(device)
+    freeze(path)
+    return path, {"global": global_state, "unified": unified_state}
+
+
+def load_unified_v2_selected_rigid_path(
+    config: V5Config,
+    global_checkpoint: str | Path,
+    unified_checkpoint: str | Path,
+    device="cpu",
+) -> tuple[UnifiedSelectedRigidPath, dict[str, dict]]:
+    """Load and verify the v2 replacement rigid path."""
+    device = torch.device(device)
+    physical, _ = build_shared_modules(config, device)
+    global_state = load_v5_stage(physical, global_checkpoint, "shared_global", device)
+    corrector = UnifiedSE3ContactCorrectorV2(
+        config.model.hidden_dim, boundary_top_k=config.model.boundary_top_k,
+    ).to(device)
+    unified_state = load_v5_stage(
+        corrector, unified_checkpoint, "unified_se3_contact_corrector_v2", device,
+    )
+    if int(global_state.get("seed", -1)) != int(unified_state.get("seed", -2)):
+        raise ValueError("global and unified v2 checkpoints must use one matching seed")
+    physical_hash = module_sha256(physical)
+    if unified_state.get("protected", {}).get("shared_physical") != physical_hash:
+        raise ValueError("unified v2 checkpoint does not protect the selected global checkpoint")
     path = UnifiedSelectedRigidPath(physical, corrector).to(device)
     freeze(path)
     return path, {"global": global_state, "unified": unified_state}

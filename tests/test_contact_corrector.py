@@ -7,7 +7,8 @@ from dino_mechanics_memory.contact_corrector import (
     point_plane_distance,
 )
 from dino_mechanics_memory.unified_contact_corrector import (
-    UnifiedContactOutput, UnifiedSE3ContactCorrector, unified_contact_loss,
+    UnifiedContactOutput, UnifiedSE3ContactCorrector,
+    UnifiedSE3ContactCorrectorV2, unified_contact_loss,
 )
 
 
@@ -216,5 +217,23 @@ def test_unified_loss_stops_com_without_stopping_target_spin_and_penalizes_float
     assert frozen.angular_velocity > matched.angular_velocity
     assert frozen.spin_preservation > matched.spin_preservation
     assert sliding.rest_com_velocity > matched.rest_com_velocity
+    assert sliding.tangential_rest_com_velocity > matched.tangential_rest_com_velocity
     assert floating.support_gap > matched.support_gap
     assert floating.tail_floating > matched.tail_floating
+
+
+def test_unified_v2_has_disjoint_branch_states_and_higher_angular_lr():
+    values = _inputs()
+    model = UnifiedSE3ContactCorrectorV2(
+        physical_dim=8, hidden_dim=16, boundary_top_k=3,
+    )
+    output = model(*values, boundary_velocity=torch.zeros(2, 1, 3))
+    assert torch.isfinite(output.position).all()
+    assert output.position[..., 2].amin() >= -1e-6
+    groups = model.optimizer_parameter_groups(5e-5)
+    assert [group["lr"] for group in groups] == [5e-5, 1e-4]
+    parameter_ids = [{id(parameter) for parameter in group["params"]} for group in groups]
+    assert parameter_ids[0].isdisjoint(parameter_ids[1])
+    assert parameter_ids[0] | parameter_ids[1] == {
+        id(parameter) for parameter in model.parameters() if parameter.requires_grad
+    }

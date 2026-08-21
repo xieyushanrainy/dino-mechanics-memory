@@ -17,7 +17,8 @@ from dino_mechanics_memory.training import (
     TrainOptions, _fit, build_shared_modules, load_v5_stage, loaders, seed_all,
 )
 from dino_mechanics_memory.unified_contact_corrector import (
-    UnifiedSE3ContactCorrector, unified_contact_loss,
+    UnifiedSE3ContactCorrector, UnifiedSE3ContactCorrectorV2,
+    unified_contact_loss,
 )
 
 
@@ -34,6 +35,7 @@ def main() -> None:
     parser.add_argument("--draws", type=int, default=120)
     parser.add_argument("--lr", type=float, default=5e-5)
     parser.add_argument("--patience", type=int, default=30)
+    parser.add_argument("--architecture", choices=("v1", "v2"), default="v1")
     args = parser.parse_args()
 
     seed_all(args.seed)
@@ -52,7 +54,8 @@ def main() -> None:
     physical, _ = build_shared_modules(config, device)
     load_v5_stage(physical, args.global_checkpoint, "shared_global", device)
     freeze(physical)
-    corrector = UnifiedSE3ContactCorrector(
+    corrector_class = UnifiedSE3ContactCorrectorV2 if args.architecture == "v2" else UnifiedSE3ContactCorrector
+    corrector = corrector_class(
         physical_dim=config.model.hidden_dim,
         boundary_top_k=config.model.boundary_top_k,
     ).to(device)
@@ -79,11 +82,14 @@ def main() -> None:
             baseline.com, baseline.rotation, radius, observed_com,
             boundaries["boundary_point"], boundaries["boundary_normal"],
             boundaries["boundary_mask"],
+            tangential_rest_weight=5.0 if args.architecture == "v2" else 0.0,
+            floor_tangential_rest_weight=2.5 if args.architecture == "v2" else 0.0,
         )
         return loss.total, loss.metrics()
 
+    stage = "unified_se3_contact_corrector_v2" if args.architecture == "v2" else "unified_se3_contact_corrector"
     best = _fit(
-        "unified_se3_contact_corrector", corrector,
+        stage, corrector,
         train_loader, validation_loader, device, step,
         Path(args.output), args.seed, config, options,
         protected=(("shared_physical", physical),),
@@ -94,6 +100,10 @@ def main() -> None:
             "rest_policy": "persistent_com_rest_with_supervised_angular_velocity_v1",
             "support_policy": "dense_support_plus_top4_tail_floating_v1",
             "boundary_top_k": config.model.boundary_top_k,
+            "architecture_version": args.architecture,
+            "tangential_rest_weight": 5.0 if args.architecture == "v2" else 0.0,
+            "floor_tangential_rest_selection_weight": 2.5 if args.architecture == "v2" else 0.0,
+            "angular_learning_rate_multiplier": 2.0 if args.architecture == "v2" else 1.0,
             "test_data_used": False,
         },
     )

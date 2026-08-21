@@ -157,6 +157,36 @@ class UnifiedSE3ContactCorrector(nn.Module):
         )
 
 
+class UnifiedSE3ContactCorrectorV2(UnifiedSE3ContactCorrector):
+    """V2 with independent recurrent dynamics for translation and rotation."""
+
+    contract_version = "unified_se3_contact_corrector_v2"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        hidden_dim = self.recurrent.hidden_size
+        del self.recurrent
+        self.linear_recurrent = nn.GRUCell(hidden_dim, hidden_dim)
+        self.angular_recurrent = nn.GRUCell(hidden_dim, hidden_dim)
+
+    def optimizer_parameter_groups(self, base_learning_rate: float):
+        angular = list(self.angular_recurrent.parameters())
+        angular += list(self.axis_angle.parameters())
+        angular += list(self.angular_activation.parameters())
+        angular_ids = {id(parameter) for parameter in angular}
+        shared_and_linear = [
+            parameter for parameter in self.parameters()
+            if parameter.requires_grad and id(parameter) not in angular_ids
+        ]
+        return [
+            {"params": shared_and_linear, "lr": base_learning_rate},
+            {"params": angular, "lr": 2.0 * base_learning_rate},
+        ]
+
+    def forward(self, *args, **kwargs) -> UnifiedContactOutput:
+        return _unified_v2_forward(self, *args, **kwargs)
+
+
 @dataclass
 class UnifiedContactLoss:
     total: Tensor
@@ -167,6 +197,8 @@ class UnifiedContactLoss:
     spin_preservation: Tensor
     com_velocity: Tensor
     rest_com_velocity: Tensor
+    tangential_rest_com_velocity: Tensor
+    floor_tangential_rest_com_velocity: Tensor
     terminal_drift: Tensor
     support_gap: Tensor
     tail_floating: Tensor
@@ -191,6 +223,8 @@ def unified_contact_loss(
     boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
     contact_fraction: float = 0.02, support_deadzone: float = 0.01,
     severe_float_fraction: float = 0.03, rest_speed_fraction: float = 0.01,
+    tangential_rest_weight: float = 0.0,
+    floor_tangential_rest_weight: float = 0.0,
 ) -> UnifiedContactLoss:
     frame_valid = target_mask.any(2)
     target_distance = point_plane_distance(target_position, boundary_point, boundary_normal)
@@ -255,6 +289,26 @@ def unified_contact_loss(
         reduction="none", beta=0.005,
     ).sum(-1)
     rest_com_velocity = (rest_error * rest).sum() / rest.sum().clamp_min(1)
+    target_plane_minimum = target_distance.masked_fill(~boundary_valid, torch.inf).amin(2)
+    closest_plane = target_plane_minimum.argmin(-1)
+    normals = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    selected_normal = torch.gather(
+        normals[:, None].expand(-1, target_position.shape[1], -1, -1), 2,
+        closest_plane[..., None, None].expand(-1, -1, 1, 3),
+    ).squeeze(2)
+    normal_speed = (output_velocity * selected_normal).sum(-1, keepdim=True)
+    tangential_velocity = output_velocity - normal_speed * selected_normal
+    tangential_error = F.smooth_l1_loss(
+        tangential_velocity, torch.zeros_like(tangential_velocity),
+        reduction="none", beta=0.005,
+    ).sum(-1)
+    tangential_rest_com_velocity = (
+        (tangential_error * rest).sum() / rest.sum().clamp_min(1)
+    )
+    floor_rest = rest & (selected_normal[..., 2].abs() >= 0.9)
+    floor_tangential_rest_com_velocity = (
+        (tangential_error * floor_rest).sum() / floor_rest.sum().clamp_min(1)
+    )
     output_late_delta = (output.com - output.com[:, late_start:late_start + 1]) / radius[:, None, None]
     target_late_delta = (target_com - target_com[:, late_start:late_start + 1]) / radius[:, None, None]
     drift = F.smooth_l1_loss(
@@ -286,14 +340,109 @@ def unified_contact_loss(
     total = (
         points + rotation + 0.5 * late_rotation
         + angular_velocity + 0.5 * spin_preservation
-        + com_velocity + 7.5 * rest_com_velocity + 3.0 * terminal_drift
+        + com_velocity + 7.5 * rest_com_velocity
+        + tangential_rest_weight * tangential_rest_com_velocity
+        + floor_tangential_rest_weight * floor_tangential_rest_com_velocity
+        + 3.0 * terminal_drift
         + 15.0 * support_gap + 5.0 * tail_floating
         + 10.0 * penetration + 0.5 * pre_contact_change
         + 0.05 * correction_size
     )
     return UnifiedContactLoss(
         total, points, rotation, late_rotation, angular_velocity,
-        spin_preservation, com_velocity, rest_com_velocity, terminal_drift,
+        spin_preservation, com_velocity, rest_com_velocity,
+        tangential_rest_com_velocity, floor_tangential_rest_com_velocity,
+        terminal_drift,
         support_gap, tail_floating, penetration, pre_contact_change,
         correction_size,
+    )
+
+
+def _unified_v2_forward(
+    model: UnifiedSE3ContactCorrectorV2,
+    proposal_com: Tensor, proposal_rotation: Tensor,
+    reference_shape: Tensor, physical_hidden: Tensor, point_mask: Tensor,
+    radius: Tensor, observed_com: Tensor, boundary_point: Tensor,
+    boundary_normal: Tensor, boundary_mask: Tensor | None = None,
+    boundary_velocity: Tensor | None = None,
+) -> UnifiedContactOutput:
+    """V2 forward kept explicit so its architecture contract stays frozen."""
+    del boundary_velocity
+    if boundary_mask is None:
+        boundary_mask = torch.ones(
+            boundary_point.shape[:2], dtype=torch.bool, device=boundary_point.device,
+        )
+    batch, frames = proposal_com.shape[:2]
+    normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    linear_hidden = proposal_com.new_zeros(batch, model.linear_recurrent.hidden_size)
+    angular_hidden = proposal_com.new_zeros(batch, model.angular_recurrent.hidden_size)
+    previous_com = observed_com
+    previous_velocity = proposal_com[:, 0] - observed_com
+    previous_proposal_com = observed_com
+    previous_proposal_rotation = proposal_rotation[:, 0]
+    batch_index = torch.arange(batch, device=proposal_com.device)
+    coms, rotations, positions, strengths, minima = [], [], [], [], []
+    velocity_deltas, angle_deltas = [], []
+    for frame in range(frames):
+        proposal_velocity = proposal_com[:, frame] - previous_proposal_com
+        relative_rotation = previous_proposal_rotation.transpose(-1, -2) @ proposal_rotation[:, frame]
+        proposal_omega = rotation_matrix_to_vector(relative_rotation)
+        rotated_proposal = torch.einsum("bni,bij->bnj", reference_shape, proposal_rotation[:, frame])
+        candidate = previous_com[:, None] + proposal_velocity[:, None] + rotated_proposal
+        distance = point_plane_distance(candidate, boundary_point, normal)
+        valid = point_mask[:, :, None] & boundary_mask[:, None, :]
+        normalized = distance.masked_fill(~valid, torch.inf) / radius[:, None, None]
+        gaussian = torch.exp(-0.5 * (normalized.clamp_min(0) / model.sigma).square())
+        gaussian = torch.where(normalized < 0, torch.ones_like(gaussian), gaussian)
+        incoming = torch.einsum("bi,bmi->bm", proposal_velocity, normal)
+        approach = torch.sigmoid(-incoming / (0.02 * radius[:, None]).clamp_min(1e-6))
+        point_weight = gaussian.masked_fill(~valid, 0.0) * approach[:, None, :]
+        plane_weight, plane_point_index = point_weight.max(1)
+        plane_weight = plane_weight.masked_fill(~boundary_mask, 0.0)
+        k = min(model.boundary_top_k, plane_weight.shape[1])
+        top_weight, top_plane = plane_weight.topk(k, dim=1)
+        top_point = torch.gather(plane_point_index, 1, top_plane)
+        top_normal = torch.gather(normal, 1, top_plane[..., None].expand(-1, -1, 3))
+        selected_point = candidate[batch_index[:, None], top_point]
+        arm = (selected_point - (previous_com + proposal_velocity)[:, None]) / radius[:, None, None]
+        torque = torch.linalg.cross(arm, top_normal, dim=-1)
+        pooling = top_weight / top_weight.sum(1, keepdim=True).clamp_min(1e-8)
+        pooled_normal = (pooling[..., None] * top_normal).sum(1)
+        pooled_arm = (pooling[..., None] * arm).sum(1)
+        pooled_torque = (pooling[..., None] * torque).sum(1)
+        strength = top_weight[:, 0]
+        minimum = normalized.amin((1, 2))
+        pooled_physical = (physical_hidden[:, frame] * point_mask[..., None]).sum(1)
+        pooled_physical /= point_mask.sum(1, keepdim=True).clamp_min(1)
+        feature = torch.cat((
+            pooled_physical, strength[:, None], minimum[:, None].clamp(-1, 2),
+            pooled_normal, pooled_arm, pooled_torque,
+            proposal_velocity / radius[:, None], previous_velocity / radius[:, None],
+            proposal_rotation[:, frame, :2].reshape(batch, 6), proposal_omega,
+            proposal_com.new_full((batch, 1), frame / max(frames - 1, 1)),
+        ), -1)
+        encoded = model.input(feature)
+        linear_hidden = model.linear_recurrent(encoded, linear_hidden)
+        angular_hidden = model.angular_recurrent(encoded, angular_hidden)
+        linear_gate = strength[:, None] * torch.sigmoid(model.linear_activation(linear_hidden))
+        angular_gate = strength[:, None] * torch.sigmoid(model.angular_activation(angular_hidden))
+        velocity_delta = linear_gate * 0.25 * radius[:, None] * torch.tanh(model.velocity_delta(linear_hidden))
+        angle_delta = angular_gate * model.max_angle * torch.tanh(model.axis_angle(angular_hidden))
+        rotation = proposal_rotation[:, frame] @ axis_angle_rotation(angle_delta)
+        raw_com = previous_com + proposal_velocity + velocity_delta
+        com, position, projected_minimum = GaussianContactRigidCorrector._project(
+            raw_com, rotation, reference_shape, point_mask,
+            boundary_point, normal, boundary_mask,
+        )
+        coms.append(com); rotations.append(rotation); positions.append(position)
+        strengths.append(strength); minima.append(projected_minimum / radius)
+        velocity_deltas.append(velocity_delta); angle_deltas.append(angle_delta)
+        previous_velocity = com - previous_com
+        previous_com = com
+        previous_proposal_com = proposal_com[:, frame]
+        previous_proposal_rotation = proposal_rotation[:, frame]
+    return UnifiedContactOutput(
+        torch.stack(coms, 1), torch.stack(rotations, 1), torch.stack(positions, 1),
+        torch.stack(strengths, 1), torch.stack(minima, 1),
+        torch.stack(velocity_deltas, 1), torch.stack(angle_deltas, 1),
     )
