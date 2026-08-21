@@ -77,6 +77,9 @@ class TrainOptions:
     # None preserves the historical aggregate deformation loss.  A numeric
     # value enables the pure-soft + lambda * pure-rigid experiment.
     rigid_deformation_weight: float | None = None
+    # Research control: cohort label chooses exact zero for rigid queries;
+    # only pure-soft queries train/read the deformation memory.
+    oracle_deformation_gate: bool = False
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
@@ -114,6 +117,15 @@ def deformation_cohort_scale(
         2.0 * cohort_weight / (1.0 + rigid_weight)
         if training else 2.0 * cohort_weight
     )
+
+
+def oracle_deformation_scale(family: str) -> float:
+    """Balanced oracle objective: soft regression, exact-zero rigid bypass."""
+    if family == "soft_body":
+        return 2.0
+    if family == "rigid":
+        return 0.0
+    raise ValueError(f"unsupported deformation cohort: {family}")
 
 
 def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, max_batches=None):
@@ -187,6 +199,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             raise ValueError("resume checkpoint config does not match this run")
         resume_options = dict(resume.get("options", {}))
         resume_options.setdefault("rigid_deformation_weight", None)
+        resume_options.setdefault("oracle_deformation_gate", False)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
@@ -319,6 +332,12 @@ class SharedMemoryFirstStage(nn.Module):
         super().train(mode)
         self.rigid_path.eval()
         return self
+
+
+class OracleGatedMemoryFirstStage(SharedMemoryFirstStage):
+    """Research-only exact cohort gate around a soft-only memory decoder."""
+
+    contract_version = "v5_oracle_gated_soft_only_memory_first_stage_v1"
 
 
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
@@ -499,6 +518,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError("memory-first training requires memory.enabled=true")
     if options.rigid_deformation_weight is not None and options.rigid_deformation_weight < 0:
         raise ValueError("rigid deformation weight must be non-negative")
+    if options.oracle_deformation_gate and options.rigid_deformation_weight is not None:
+        raise ValueError("oracle deformation gate must not be combined with a rigid deformation weight")
     seed_all(seed)
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
@@ -518,9 +539,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError(
             "interaction checkpoint does not protect the selected corrected rigid path"
         )
-    bank_source = dataset(
-        root, manifest, "train", families=("rigid", "soft_body"), seed=seed,
-    )
+    bank_families = ("soft_body",) if options.oracle_deformation_gate else ("rigid", "soft_body")
+    bank_source = dataset(root, manifest, "train", families=bank_families, seed=seed)
     bank = V5MemoryBank.load(bank_path, bank_source.uids)
     if len(bank.permitted_uids) != config.memory.permitted_uids:
         raise ValueError(
@@ -531,10 +551,30 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,
         normalized_bound=1.0,
     ).to(device)
-    stage = SharedMemoryFirstStage(rigid_path, interaction, memory).to(device)
+    stage_class = OracleGatedMemoryFirstStage if options.oracle_deformation_gate else SharedMemoryFirstStage
+    stage = stage_class(rigid_path, interaction, memory).to(device)
 
     def step(batch):
         targets, stages = targets_and_stages(batch)
+        family = batch["family"][0]
+        loss_function = (
+            event_stabilized_deformation_mse
+            if external_force else event_normalized_deformation_mse
+        )
+        if options.oracle_deformation_gate and family == "rigid":
+            predicted = torch.zeros_like(targets.displacement)
+            primary = loss_function(
+                predicted, targets.displacement, batch["target_mask"],
+                targets.valid_rotation, stages.labels[:, 1:], targets.radius,
+            )
+            # The oracle branch is exactly zero and bypasses interaction,
+            # retrieval, source encoding, and the deformation reader.
+            exact_zero = next(stage.memory.parameters()).sum() * 0.0
+            return exact_zero, {
+                "deformation_unweighted": primary,
+                "rigid_deformation": primary,
+                "oracle_gate_output": primary.new_zeros(()),
+            }
         with torch.no_grad():
             rigid_output = rigid_path(**model_inputs(batch))
             shape = rigid_output.reference_shape
@@ -561,20 +601,20 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             query, interaction_output.event_time, batch["input_mask"],
             radius, bank, selected,
         )
-        loss_function = (
-            event_stabilized_deformation_mse
-            if external_force else event_normalized_deformation_mse
-        )
         primary = loss_function(
             predicted, targets.displacement, batch["target_mask"],
             targets.valid_rotation, stages.labels[:, 1:], targets.radius,
         )
-        family = batch["family"][0]
         metrics = {
             "deformation_unweighted": primary,
             f"{family}_deformation": primary,
         }
-        if options.rigid_deformation_weight is None:
+        if options.oracle_deformation_gate:
+            # Pure cohorts are balanced. Scaling soft batches by two preserves
+            # the objective and gradient scale while rigid batches bypass it.
+            weighted_primary = oracle_deformation_scale(family) * primary
+            metrics["oracle_gate_output"] = primary.new_ones(())
+        elif options.rigid_deformation_weight is None:
             weighted_primary = primary
         else:
             # Training normalization keeps the average gradient scale close to
@@ -620,11 +660,17 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 if external_force else "event_normalized"
             ),
             "cohort_loss_policy": (
+                "oracle_soft_only_regression_exact_zero_rigid"
+                if options.oracle_deformation_gate else
                 "historical_unweighted_episode_mean"
                 if options.rigid_deformation_weight is None
                 else "pure_soft_plus_lambda_pure_rigid"
             ),
             "rigid_deformation_weight": options.rigid_deformation_weight,
+            "oracle_deformation_gate": options.oracle_deformation_gate,
+            "deformation_bank_cohort": (
+                "pure_soft_only" if options.oracle_deformation_gate else "pure_soft_plus_pure_rigid"
+            ),
             "query_sampling": (
                 "uid_proportional_2_soft_to_1_rigid"
                 if external_force else "legacy_family_balanced"

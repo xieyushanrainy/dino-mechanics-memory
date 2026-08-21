@@ -31,6 +31,7 @@ def _options(args) -> TrainOptions:
         global_com_weight=args.global_com_weight,
         global_rotation_weight=args.global_rotation_weight,
         rigid_deformation_weight=args.rigid_deformation_weight,
+        oracle_deformation_gate=args.oracle_deformation_gate,
     )
 
 
@@ -48,6 +49,7 @@ def main(argv=None):
     bank.add_argument("--output", required=True)
     bank.add_argument("--seed", type=int, default=42, choices=(42, 123, 456))
     bank.add_argument("--variant", required=True, choices=("single_0", "multi_mean"))
+    bank.add_argument("--soft-only", action="store_true")
     export = sub.add_parser("export-deployed-tokens")
     export.add_argument("--bank", required=True)
     export.add_argument("--checkpoint", required=True)
@@ -74,6 +76,7 @@ def main(argv=None):
     train.add_argument("--global-com-weight", type=float, default=1.0)
     train.add_argument("--global-rotation-weight", type=float, default=2.0)
     train.add_argument("--rigid-deformation-weight", type=float)
+    train.add_argument("--oracle-deformation-gate", action="store_true")
     train.add_argument("--global-checkpoint")
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")
@@ -104,7 +107,10 @@ def main(argv=None):
         return 0
     if args.command == "build-bank":
         manifest = load_manifest(args.manifest)
-        built = build_training_bank(args.dataset, manifest, args.output, args.seed, args.variant)
+        built = build_training_bank(
+            args.dataset, manifest, args.output, args.seed, args.variant,
+            soft_only=args.soft_only,
+        )
         print(json.dumps(built.manifest(), indent=2))
         return 0
     if args.command == "export-deployed-tokens":

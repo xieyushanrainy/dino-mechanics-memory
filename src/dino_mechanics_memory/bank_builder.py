@@ -10,11 +10,11 @@ from .memory import CompactSourceEncoder, PHASES, SourcePhase, V5MemoryBank, V5M
 
 
 @torch.no_grad()
-def build_training_bank(root, manifest, output: str | Path, seed: int = 42, variant: str = "single_0") -> V5MemoryBank:
+def build_training_bank(root, manifest, output: str | Path, seed: int = 42, variant: str = "single_0", soft_only: bool = False) -> V5MemoryBank:
     """Build a training-only bank for Single-0 or encoded-token Multi-mean."""
     if variant not in {"single_0", "multi_mean"}:
         raise ValueError("bank variant must be single_0 or multi_mean")
-    families = (
+    families = ("soft_body",) if soft_only else (
         ("rigid", "soft_body")
         if manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
         else ("soft_body",)

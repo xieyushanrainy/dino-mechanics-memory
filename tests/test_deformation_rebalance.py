@@ -1,6 +1,6 @@
 import pytest
 
-from dino_mechanics_memory.training import deformation_cohort_scale
+from dino_mechanics_memory.training import deformation_cohort_scale, oracle_deformation_scale
 
 
 def test_validation_scale_is_exact_soft_plus_lambda_rigid():
@@ -25,3 +25,10 @@ def test_training_scale_has_unit_mean_for_balanced_cohorts():
 def test_historical_loss_scale_is_unchanged_when_weight_is_unset():
     assert deformation_cohort_scale("soft_body", None, True) == 1.0
     assert deformation_cohort_scale("rigid", None, False) == 1.0
+
+
+def test_oracle_gate_preserves_soft_gradient_scale_and_bypasses_rigid():
+    assert oracle_deformation_scale("soft_body") == 2.0
+    assert oracle_deformation_scale("rigid") == 0.0
+    with pytest.raises(ValueError, match="unsupported deformation cohort"):
+        oracle_deformation_scale("mixed")
