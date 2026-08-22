@@ -738,6 +738,12 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "deformation_unweighted": primary,
             f"{family}_deformation": primary,
         }
+        if micro_uids is not None:
+            # Validation has one batch per rollout-zero UID.  Persisting these
+            # separately prevents the aggregate memorization score from hiding
+            # an object-specific failure.  With draws divisible by four, the
+            # same fields also audit sampler balance during training.
+            metrics[f"uid_{batch['uid'][0]}_deformation"] = primary
         if options.oracle_deformation_gate:
             # Pure cohorts are balanced. Scaling soft batches by two preserves
             # the objective and gradient scale while rigid batches bypass it.
