@@ -28,6 +28,7 @@ from .losses import (
 )
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
+from .provenance import file_sha256
 from .rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
 from .staging import assert_unchanged, freeze, module_sha256, snapshot
 from .unified_contact_corrector import (
@@ -105,6 +106,20 @@ class TrainOptions:
     # Pure-soft anti-collapse auxiliaries; rigid oracle branch bypasses them.
     soft_amplitude_weight: float = 0.0
     soft_direction_weight: float = 0.0
+    # Optional linear end weights used by a curriculum stage. None keeps the
+    # corresponding weight constant for backward compatibility.
+    soft_amplitude_end_weight: float | None = None
+    soft_direction_end_weight: float | None = None
+    # Refinement-only hinge: penalize predicted amplitude fractions below this
+    # floor without asking amplitudes above the floor to grow further.
+    soft_amplitude_floor: float | None = None
+    soft_amplitude_floor_weight: float = 0.0
+    # Constrained checkpoint selection: feasible epochs minimize the soft
+    # vector loss; before feasibility, normalized constraint shortfall wins.
+    checkpoint_min_soft_amplitude_fraction: float | None = None
+    checkpoint_min_soft_direction_cosine: float | None = None
+    # Research-only initialization for a new memory-first curriculum stage.
+    memory_first_initial_checkpoint: str | None = None
 
 
 class HardQuartileUIDSampler(Sampler[int]):
@@ -365,6 +380,40 @@ def _run_batches(module, loader, device, step, optimizer=None, accumulation=4, m
     }
 
 
+def _checkpoint_selection_key(
+    validation_score: float, validation_metrics: dict[str, float],
+    options: TrainOptions,
+) -> tuple[float, float, float]:
+    amplitude_min = options.checkpoint_min_soft_amplitude_fraction
+    cosine_min = options.checkpoint_min_soft_direction_cosine
+    if amplitude_min is None and cosine_min is None:
+        return (0.0, float(validation_score), float(validation_score))
+    amplitude = float(validation_metrics.get("soft_amplitude_fraction", -math.inf))
+    cosine = float(validation_metrics.get("soft_direction_cosine", -math.inf))
+    amplitude_shortfall = (
+        max(0.0, amplitude_min - amplitude) / max(amplitude_min, 1e-8)
+        if amplitude_min is not None else 0.0
+    )
+    cosine_shortfall = (
+        max(0.0, cosine_min - cosine) / max(abs(cosine_min), 1e-8)
+        if cosine_min is not None else 0.0
+    )
+    feasible = amplitude_shortfall == 0 and cosine_shortfall == 0
+    vector = float(validation_metrics.get("soft_body_deformation", validation_score))
+    return (
+        0.0 if feasible else 1.0,
+        vector if feasible else amplitude_shortfall + cosine_shortfall,
+        float(validation_score),
+    )
+
+
+def _scheduled_weight(start: float, end: float | None, epoch: int, epochs: int) -> float:
+    if end is None or epochs <= 1:
+        return float(start)
+    progress = (max(1, min(epoch, epochs)) - 1) / (epochs - 1)
+    return float(start + progress * (end - start))
+
+
 def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device, step, output: Path, seed: int, config: V5Config, options: TrainOptions, protected=(), metadata=None):
     run_started = time.monotonic()
     output.mkdir(parents=True, exist_ok=True)
@@ -382,6 +431,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         )
     protected_hashes = snapshot(protected)
     best = float("inf")
+    best_selection_key = (math.inf, math.inf, math.inf)
     bad_epochs = 0
     history = []
     start_epoch = 1
@@ -409,16 +459,28 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options.setdefault("counterfactual_weight", 0.2)
         resume_options.setdefault("soft_amplitude_weight", 0.0)
         resume_options.setdefault("soft_direction_weight", 0.0)
+        resume_options.setdefault("soft_amplitude_end_weight", None)
+        resume_options.setdefault("soft_direction_end_weight", None)
+        resume_options.setdefault("soft_amplitude_floor", None)
+        resume_options.setdefault("soft_amplitude_floor_weight", 0.0)
+        resume_options.setdefault("checkpoint_min_soft_amplitude_fraction", None)
+        resume_options.setdefault("checkpoint_min_soft_direction_cosine", None)
+        resume_options.setdefault("memory_first_initial_checkpoint", None)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
             raise ValueError("resume checkpoint protected-stage hashes do not match")
+        if resume.get("metadata", {}) != dict(metadata or {}):
+            raise ValueError("resume checkpoint metadata does not match this run")
         module.load_state_dict(resume["model"], strict=True)
         optimizer.load_state_dict(resume["optimizer"])
         _optimizer_to_device(optimizer, device)
         if scheduler is not None and resume.get("scheduler") is not None:
             scheduler.load_state_dict(resume["scheduler"])
         best = float(resume["best"])
+        best_selection_key = tuple(resume.get(
+            "best_selection_key", (0.0, best, best),
+        ))
         bad_epochs = int(resume["bad_epochs"])
         history = list(resume.get("history", []))
         start_epoch = int(resume["epoch"]) + 1
@@ -429,6 +491,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             return best
         print(f"[{stage} seed={seed}] resuming after epoch {start_epoch - 1}", flush=True)
     for epoch in range(start_epoch, options.epochs + 1):
+        module.training_epoch = epoch
         if hasattr(train_loader.sampler, "set_epoch"):
             train_loader.sampler.set_epoch(epoch - 1)
         epoch_started = time.monotonic()
@@ -469,8 +532,18 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             f"elapsed_hours={history[-1]['elapsed_seconds'] / 3600:.2f}",
             flush=True,
         )
-        if validation_score < best:
+        selection_key = _checkpoint_selection_key(
+            validation_score, validation_metrics, options,
+        )
+        history[-1]["checkpoint_selection"] = {
+            "key": list(selection_key),
+            "constraints_feasible": selection_key[0] == 0,
+            "minimum_soft_amplitude_fraction": options.checkpoint_min_soft_amplitude_fraction,
+            "minimum_soft_direction_cosine": options.checkpoint_min_soft_direction_cosine,
+        }
+        if selection_key < best_selection_key:
             best = validation_score
+            best_selection_key = selection_key
             bad_epochs = 0
             atomic_save({
                 "contract": "v5_random_initialization_stage_v1",
@@ -479,6 +552,8 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
                 "seed": seed,
                 "model": module.state_dict(),
                 "validation": validation_score,
+                "checkpoint_selection_key": list(selection_key),
+                "checkpoint_constraints_feasible": selection_key[0] == 0,
                 "config": config.to_dict(),
                 "options": options.__dict__,
                 "validation_metrics": validation_metrics,
@@ -498,6 +573,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict() if scheduler is not None else None,
             "best": best, "bad_epochs": bad_epochs, "history": history,
+            "best_selection_key": list(best_selection_key),
             "config": config.to_dict(), "options": options.__dict__,
             "protected": protected_hashes, "metadata": dict(metadata or {}),
             "status": "running",
@@ -512,6 +588,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         "model": module.state_dict(), "optimizer": optimizer.state_dict(),
         "scheduler": scheduler.state_dict() if scheduler is not None else None,
         "best": best, "bad_epochs": bad_epochs, "history": history,
+        "best_selection_key": list(best_selection_key),
         "config": config.to_dict(), "options": options.__dict__,
         "protected": protected_hashes, "metadata": dict(metadata or {}),
         "status": "complete",
@@ -806,6 +883,19 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError("counterfactual margin and weight must be non-negative")
     if options.soft_amplitude_weight < 0 or options.soft_direction_weight < 0:
         raise ValueError("soft amplitude and direction weights must be non-negative")
+    for value in (options.soft_amplitude_end_weight, options.soft_direction_end_weight):
+        if value is not None and value < 0:
+            raise ValueError("soft auxiliary end weights must be non-negative")
+    if options.soft_amplitude_floor is not None and not 0 <= options.soft_amplitude_floor <= 1:
+        raise ValueError("soft amplitude floor must lie in [0, 1]")
+    if options.soft_amplitude_floor_weight < 0:
+        raise ValueError("soft amplitude floor weight must be non-negative")
+    for value in (
+        options.checkpoint_min_soft_amplitude_fraction,
+        options.checkpoint_min_soft_direction_cosine,
+    ):
+        if value is not None and not -1 <= value <= 1:
+            raise ValueError("checkpoint shape constraints must lie in [-1, 1]")
     if (
         options.soft_amplitude_weight or options.soft_direction_weight
     ) and not options.oracle_deformation_gate:
@@ -874,6 +964,27 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         SharedMemoryFirstStage
     )
     stage = stage_class(rigid_path, interaction, memory).to(device)
+    initialization_metadata = None
+    if options.memory_first_initial_checkpoint:
+        initial_path = Path(options.memory_first_initial_checkpoint)
+        initial = torch.load(initial_path, map_location=device, weights_only=False)
+        if initial.get("stage") != "shared_memory_first":
+            raise ValueError("initial checkpoint is not a shared memory-first stage")
+        if initial.get("config") != config.to_dict():
+            raise ValueError("initial memory-first checkpoint config does not match")
+        if initial.get("metadata", {}).get("bank_content_sha256") != bank.content_sha256:
+            raise ValueError("initial memory-first checkpoint uses a different bank")
+        if initial.get("protected", {}).get("selected_rigid_path") != module_sha256(rigid_path):
+            raise ValueError("initial checkpoint does not protect the selected rigid path")
+        if initial.get("architecture_contract") != stage.contract_version:
+            raise ValueError("initial memory-first architecture does not match")
+        stage.load_state_dict(initial["model"], strict=True)
+        initialization_metadata = {
+            "path": str(initial_path),
+            "sha256": file_sha256(initial_path),
+            "source_architecture_contract": initial.get("architecture_contract"),
+            "transfer_policy": "strict_full_memory_first_state",
+        }
 
     def step(batch):
         targets, stages = targets_and_stages(batch)
@@ -945,6 +1056,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         shape_auxiliary = None
         if family == "soft_body" and (
             options.soft_amplitude_weight or options.soft_direction_weight
+            or options.soft_amplitude_end_weight or options.soft_direction_end_weight
+            or options.soft_amplitude_floor is not None
+            or options.checkpoint_min_soft_amplitude_fraction is not None
+            or options.checkpoint_min_soft_direction_cosine is not None
         ):
             shape_auxiliary = deformation_amplitude_direction_loss(
                 predicted, targets.displacement, batch["target_mask"],
@@ -1011,9 +1126,30 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             # Oracle validation averages equally sized rigid and soft cohorts.
             # Scaling by two preserves the pure-soft composite objective.
             shape_scale = 2.0 if options.oracle_deformation_gate else 1.0
+            epoch = int(getattr(stage, "training_epoch", 1))
+            amplitude_weight = _scheduled_weight(
+                options.soft_amplitude_weight,
+                options.soft_amplitude_end_weight, epoch, options.epochs,
+            )
+            direction_weight = _scheduled_weight(
+                options.soft_direction_weight,
+                options.soft_direction_end_weight, epoch, options.epochs,
+            )
+            floor_penalty = primary.new_zeros(())
+            if options.soft_amplitude_floor is not None:
+                floor_penalty = torch.relu(
+                    primary.new_tensor(options.soft_amplitude_floor)
+                    - shape_auxiliary.amplitude_fraction
+                ).square()
+            metrics.update({
+                "soft_amplitude_weight": primary.new_tensor(amplitude_weight),
+                "soft_direction_weight": primary.new_tensor(direction_weight),
+                "soft_amplitude_floor_penalty": floor_penalty,
+            })
             shape_weighted = shape_scale * (
-                options.soft_amplitude_weight * shape_auxiliary.amplitude
-                + options.soft_direction_weight * shape_auxiliary.direction
+                amplitude_weight * shape_auxiliary.amplitude
+                + direction_weight * shape_auxiliary.direction
+                + options.soft_amplitude_floor_weight * floor_penalty
             )
         if not stage.training:
             return weighted_primary + shape_weighted, metrics
@@ -1091,6 +1227,13 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             ),
             "soft_amplitude_weight": options.soft_amplitude_weight,
             "soft_direction_weight": options.soft_direction_weight,
+            "soft_amplitude_end_weight": options.soft_amplitude_end_weight,
+            "soft_direction_end_weight": options.soft_direction_end_weight,
+            "soft_amplitude_floor": options.soft_amplitude_floor,
+            "soft_amplitude_floor_weight": options.soft_amplitude_floor_weight,
+            "checkpoint_min_soft_amplitude_fraction": options.checkpoint_min_soft_amplitude_fraction,
+            "checkpoint_min_soft_direction_cosine": options.checkpoint_min_soft_direction_cosine,
+            "curriculum_initialization": initialization_metadata,
             "soft_anticollapse_policy": (
                 "oracle_soft_vector_plus_amplitude_plus_direction_exact_zero_rigid"
                 if options.soft_amplitude_weight or options.soft_direction_weight

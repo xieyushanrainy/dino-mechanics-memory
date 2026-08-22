@@ -42,6 +42,13 @@ def _options(args) -> TrainOptions:
         counterfactual_weight=args.counterfactual_weight,
         soft_amplitude_weight=args.soft_amplitude_weight,
         soft_direction_weight=args.soft_direction_weight,
+        soft_amplitude_end_weight=args.soft_amplitude_end_weight,
+        soft_direction_end_weight=args.soft_direction_end_weight,
+        soft_amplitude_floor=args.soft_amplitude_floor,
+        soft_amplitude_floor_weight=args.soft_amplitude_floor_weight,
+        checkpoint_min_soft_amplitude_fraction=args.checkpoint_min_soft_amplitude_fraction,
+        checkpoint_min_soft_direction_cosine=args.checkpoint_min_soft_direction_cosine,
+        memory_first_initial_checkpoint=args.initial_checkpoint,
     )
 
 
@@ -98,6 +105,13 @@ def main(argv=None):
     train.add_argument("--counterfactual-weight", type=float, default=0.2)
     train.add_argument("--soft-amplitude-weight", type=float, default=0.0)
     train.add_argument("--soft-direction-weight", type=float, default=0.0)
+    train.add_argument("--soft-amplitude-end-weight", type=float)
+    train.add_argument("--soft-direction-end-weight", type=float)
+    train.add_argument("--soft-amplitude-floor", type=float)
+    train.add_argument("--soft-amplitude-floor-weight", type=float, default=0.0)
+    train.add_argument("--checkpoint-min-soft-amplitude-fraction", type=float)
+    train.add_argument("--checkpoint-min-soft-direction-cosine", type=float)
+    train.add_argument("--initial-checkpoint")
     train.add_argument("--global-checkpoint")
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")
