@@ -45,7 +45,7 @@ def summarize(per_uid: dict[str, dict]) -> dict:
     amplitude = sorted(row["amplitude_fraction"] for row in per_uid.values())
     worst_uid = max(per_uid, key=lambda uid: per_uid[uid]["loss"])
     p90 = losses[min(len(losses) - 1, math.ceil(0.9 * len(losses)) - 1)]
-    return {
+    result = {
         "uid_count": len(losses),
         "mean_uid_loss": sum(losses) / len(losses),
         "median_uid_loss": float(torch.tensor(losses).median()),
@@ -55,6 +55,20 @@ def summarize(per_uid: dict[str, dict]) -> dict:
         "mean_uid_amplitude_fraction": sum(amplitude) / len(amplitude),
         "near_zero_uid_count": sum(value < 0.1 for value in amplitude),
     }
+    if all("counterfactual_loss" in row for row in per_uid.values()):
+        result.update({
+            "mean_counterfactual_loss": sum(
+                row["counterfactual_loss"] for row in per_uid.values()
+            ) / len(per_uid),
+            "mean_source_sensitivity": sum(
+                row["source_sensitivity"] for row in per_uid.values()
+            ) / len(per_uid),
+            "top3_better_uid_count": sum(
+                row["loss"] < row["counterfactual_loss"]
+                for row in per_uid.values()
+            ),
+        })
+    return result
 
 
 def main() -> int:
@@ -101,11 +115,16 @@ def main() -> int:
         query_dim=config.model.interaction_dim + 3,
         hidden_dim=config.model.hidden_dim,
         heads=config.model.heads,
+        reader_variant=(
+            "film_gated"
+            if checkpoint.get("options", {}).get("film_gated_memory", False)
+            else "attention"
+        ),
     )
     memory.load_state_dict(prefixed_state(checkpoint, "memory."), strict=True)
     rigid.eval(); interaction.eval(); memory.eval()
 
-    def evaluate_index(source, index: int, mode: str) -> dict:
+    def evaluate_index(source, index: int, mode: str, counterfactual: bool) -> dict:
         sample = source[index]
         batch = {
             key: value.unsqueeze(0) if isinstance(value, torch.Tensor) else [value]
@@ -164,20 +183,47 @@ def main() -> int:
             cosine = torch.dot(predicted_flat, target_flat) / (
                 predicted_flat.norm() * target_flat.norm()
             ).clamp_min(1e-12)
-        return {
-            "loss": float(loss), "zero_loss": float(zero),
-            "amplitude_fraction": float(predicted_magnitude / target_magnitude.clamp_min(1e-12)),
-            "cosine": float(cosine), "retrieved_uids": selected,
-        }
+            result = {
+                "loss": float(loss), "zero_loss": float(zero),
+                "amplitude_fraction": float(
+                    predicted_magnitude / target_magnitude.clamp_min(1e-12)
+                ),
+                "cosine": float(cosine), "retrieved_uids": selected,
+            }
+            if counterfactual:
+                farthest = bank.retrieve_farthest_uids(
+                    uid, batch["dino"][0],
+                    batch["dino_valid"][0] & batch["input_mask"][0],
+                    "train" if source is training else "validation",
+                )
+                farthest_prediction = memory(
+                    torch.cat((query, interaction_output.latent), -1),
+                    interaction_output.event_time, batch["input_mask"],
+                    rigid_output.radius, bank, [farthest],
+                )
+                farthest_loss = event_stabilized_deformation_mse(
+                    farthest_prediction, targets.displacement,
+                    batch["target_mask"], targets.valid_rotation,
+                    stages.labels[:, 1:], targets.radius,
+                )
+                result.update({
+                    "counterfactual_loss": float(farthest_loss),
+                    "source_sensitivity": float(
+                        (predicted_flat - farthest_prediction[mask]).norm()
+                        / target_flat.norm().clamp_min(1e-12)
+                    ),
+                    "counterfactual_uids": farthest,
+                })
+        return result
 
     panel_specs = {
-        "train_self": (training, "self", True),
-        "train_leave_one_out": (training, "normal", True),
-        "validation_normal": (validation, "normal", False),
+        "train_self": (training, "self", True, False),
+        "train_leave_one_out": (training, "normal", True, True),
+        "validation_normal": (validation, "normal", False, True),
     }
     panels = {}
     for panel in args.panels:
-        source, mode, rollout_zero_only = panel_specs[panel]
+        source, mode, rollout_zero_only, counterfactual = panel_specs[panel]
         per_uid = {}
         for position, uid in enumerate(source.uids, start=1):
             indices = source.by_uid[uid]
@@ -185,13 +231,21 @@ def main() -> int:
                 indices = [index for index in indices if source.rows[index]["rollout"] == 0]
                 if len(indices) != 1:
                     raise ValueError(f"expected one rollout zero for {uid}")
-            episodes = [evaluate_index(source, index, mode) for index in indices]
+            episodes = [
+                evaluate_index(source, index, mode, counterfactual)
+                for index in indices
+            ]
+            metric_keys = ["loss", "zero_loss", "amplitude_fraction", "cosine"]
+            if counterfactual:
+                metric_keys.extend(("counterfactual_loss", "source_sensitivity"))
             per_uid[uid] = {
                 key: sum(row[key] for row in episodes) / len(episodes)
-                for key in ("loss", "zero_loss", "amplitude_fraction", "cosine")
+                for key in metric_keys
             }
             per_uid[uid]["episodes"] = len(episodes)
             per_uid[uid]["retrieved_uids"] = episodes[0]["retrieved_uids"]
+            if counterfactual:
+                per_uid[uid]["counterfactual_uids"] = episodes[0]["counterfactual_uids"]
             print(f"[{panel}] {position}/{len(source.uids)} {uid}", flush=True)
         panels[panel] = {"summary": summarize(per_uid), "per_uid": per_uid}
 

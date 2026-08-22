@@ -37,6 +37,9 @@ def _options(args) -> TrainOptions:
         soft_only_deformation=args.soft_only_deformation,
         hard_uid_file=args.hard_uid_file,
         hard_uid_fraction=args.hard_uid_fraction,
+        film_gated_memory=args.film_gated_memory,
+        counterfactual_margin=args.counterfactual_margin,
+        counterfactual_weight=args.counterfactual_weight,
     )
 
 
@@ -88,6 +91,9 @@ def main(argv=None):
     train.add_argument("--soft-only-deformation", action="store_true")
     train.add_argument("--hard-uid-file")
     train.add_argument("--hard-uid-fraction", type=float, default=0.2)
+    train.add_argument("--film-gated-memory", action="store_true")
+    train.add_argument("--counterfactual-margin", type=float, default=0.05)
+    train.add_argument("--counterfactual-weight", type=float, default=0.2)
     train.add_argument("--global-checkpoint")
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")

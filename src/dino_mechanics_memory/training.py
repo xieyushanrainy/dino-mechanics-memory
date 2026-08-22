@@ -96,6 +96,11 @@ class TrainOptions:
     # Training-only hard-quartile sampling mixture.
     hard_uid_file: str | None = None
     hard_uid_fraction: float = 0.2
+    # MVP architecture ablation: source-specific FiLM candidates and gating.
+    film_gated_memory: bool = False
+    # Top-three prediction must outperform bottom-three DINO counterfactual.
+    counterfactual_margin: float = 0.05
+    counterfactual_weight: float = 0.2
 
 
 class HardQuartileUIDSampler(Sampler[int]):
@@ -340,6 +345,9 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options.setdefault("soft_only_deformation", False)
         resume_options.setdefault("hard_uid_file", None)
         resume_options.setdefault("hard_uid_fraction", 0.2)
+        resume_options.setdefault("film_gated_memory", False)
+        resume_options.setdefault("counterfactual_margin", 0.05)
+        resume_options.setdefault("counterfactual_weight", 0.2)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
@@ -504,6 +512,12 @@ class MicroOverfitMemoryFirstStage(SharedMemoryFirstStage):
     """Four-object rollout-zero memorization diagnostic with self retrieval."""
 
     contract_version = "v5_micro_overfit4_self_retrieval_memory_first_stage_v1"
+
+
+class FiLMGatedMemoryFirstStage(SharedMemoryFirstStage):
+    """MVP source-specific FiLM candidates with learned neighbour gating."""
+
+    contract_version = "v5_film_gated_counterfactual_memory_first_stage_v1"
 
 
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
@@ -725,6 +739,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError("hard UID sampling requires soft-only deformation mode")
     if not 0 <= options.hard_uid_fraction < 1:
         raise ValueError("hard UID fraction must lie in [0, 1)")
+    if options.film_gated_memory and not options.soft_only_deformation:
+        raise ValueError("FiLM-gated memory MVP requires soft-only deformation mode")
+    if options.counterfactual_margin < 0 or options.counterfactual_weight < 0:
+        raise ValueError("counterfactual margin and weight must be non-negative")
     seed_all(seed)
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
@@ -780,10 +798,12 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         query_dim=config.model.interaction_dim + 3,
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,
         normalized_bound=1.0,
+        reader_variant="film_gated" if options.film_gated_memory else "attention",
     ).to(device)
     stage_class = (
         MicroOverfitMemoryFirstStage if micro_uids is not None else
         OracleGatedMemoryFirstStage if options.oracle_deformation_gate else
+        FiLMGatedMemoryFirstStage if options.film_gated_memory else
         SharedMemoryFirstStage
     )
     stage = stage_class(rigid_path, interaction, memory).to(device)
@@ -825,6 +845,14 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                     "train" if uid in bank.permitted_uids else "validation",
                 ) for index, uid in enumerate(batch["uid"])]
             )
+            counterfactual = (
+                [bank.retrieve_farthest_uids(
+                    uid, batch["dino"][index],
+                    batch["dino_valid"][index] & batch["input_mask"][index],
+                    "train" if uid in bank.permitted_uids else "validation",
+                ) for index, uid in enumerate(batch["uid"])]
+                if options.film_gated_memory else None
+            )
         interaction_output = interaction(
             shape, rigid_output.position, batch["input_mask"], batch["floor_z"],
             rigid_output.physical_hidden,
@@ -847,12 +875,38 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "deformation_unweighted": primary,
             f"{family}_deformation": primary,
         }
+        counterfactual_rank = None
+        if counterfactual is not None:
+            counterfactual_prediction = memory(
+                query, interaction_output.event_time, batch["input_mask"],
+                radius, bank, counterfactual,
+            )
+            counterfactual_loss = loss_function(
+                counterfactual_prediction, targets.displacement,
+                batch["target_mask"], targets.valid_rotation,
+                stages.labels[:, 1:], targets.radius,
+            )
+            valid_vectors = batch["target_mask"][..., None].expand_as(predicted)
+            sensitivity = (
+                (predicted - counterfactual_prediction).masked_select(valid_vectors).norm()
+                / targets.displacement.masked_select(valid_vectors).norm().clamp_min(1e-12)
+            )
+            counterfactual_rank = torch.relu(
+                options.counterfactual_margin + primary - counterfactual_loss
+            )
+            metrics.update({
+                "counterfactual_deformation": counterfactual_loss,
+                "source_sensitivity": sensitivity,
+                "counterfactual_rank": counterfactual_rank,
+            })
         if micro_uids is not None or options.soft_only_deformation:
             # Validation has one batch per rollout-zero UID.  Persisting these
             # separately prevents the aggregate memorization score from hiding
             # an object-specific failure.  With draws divisible by four, the
             # same fields also audit sampler balance during training.
             metrics[f"uid_{batch['uid'][0]}_deformation"] = primary
+            if counterfactual is not None:
+                metrics[f"uid_{batch['uid'][0]}_source_sensitivity"] = sensitivity
         if options.oracle_deformation_gate:
             # Pure cohorts are balanced. Scaling soft batches by two preserves
             # the objective and gradient scale while rigid batches bypass it.
@@ -878,7 +932,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "contact_auxiliary": auxiliary.contact,
             "event_time_auxiliary": auxiliary.event_time,
         })
-        return weighted_primary + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time, metrics
+        total = weighted_primary + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time
+        if counterfactual_rank is not None:
+            total = total + options.counterfactual_weight * counterfactual_rank
+        return total, metrics
 
     return _fit(
         "shared_memory_first", stage,
@@ -925,6 +982,17 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "soft_only_deformation": options.soft_only_deformation,
             "hard_uid_file": options.hard_uid_file,
             "hard_uid_fraction": options.hard_uid_fraction if options.hard_uid_file else None,
+            "memory_reader": "film_gated_per_neighbour" if options.film_gated_memory else "attention",
+            "counterfactual_policy": (
+                "dino_top3_must_beat_bottom3"
+                if options.film_gated_memory else None
+            ),
+            "counterfactual_margin": options.counterfactual_margin if options.film_gated_memory else None,
+            "counterfactual_weight": options.counterfactual_weight if options.film_gated_memory else None,
+            "source_sensitivity_normalization": (
+                "prediction_change_over_ground_truth_deformation_norm"
+                if options.film_gated_memory else None
+            ),
             "retrieval_policy": (
                 "forced_self_uid_triplicate"
                 if micro_uids is not None else "dino_top3_leave_one_uid_out"
