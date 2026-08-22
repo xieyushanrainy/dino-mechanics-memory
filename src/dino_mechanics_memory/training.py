@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import time
@@ -89,15 +90,84 @@ class TrainOptions:
     # optimize/evaluate only these query UIDs.  This isolates cross-object
     # interference without changing the bank or retrieval contract.
     micro_overfit_query_uid_file: str | None = None
+    # Full-dataset diagnostic: train and evaluate deformation only on the
+    # pure-soft cohort while retaining normal leave-one-UID-out retrieval.
+    soft_only_deformation: bool = False
+    # Training-only hard-quartile sampling mixture.
+    hard_uid_file: str | None = None
+    hard_uid_fraction: float = 0.2
+
+
+class HardQuartileUIDSampler(Sampler[int]):
+    """Deterministic UID-uniform base plus a modest hard-UID mixture."""
+
+    def __init__(self, source, draws: int, seed: int, hard_uids: list[str], hard_fraction: float):
+        if draws < 1:
+            raise ValueError("draws per epoch must be positive")
+        if not 0 <= hard_fraction < 1:
+            raise ValueError("hard UID fraction must lie in [0, 1)")
+        if not hard_uids or len(set(hard_uids)) != len(hard_uids):
+            raise ValueError("hard UID list must be non-empty and unique")
+        unknown = sorted(set(hard_uids) - set(source.uids))
+        if unknown:
+            raise ValueError(f"hard UIDs are outside the training dataset: {unknown}")
+        self.source, self.draws, self.seed = source, draws, seed
+        self.hard_uids, self.hard_fraction = sorted(hard_uids), float(hard_fraction)
+        self.epoch = 0
+
+    def __len__(self):
+        return self.draws
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
+
+    @staticmethod
+    def _balanced_order(uids: list[str], count: int, generator: torch.Generator) -> list[str]:
+        result: list[str] = []
+        while len(result) < count:
+            order = torch.randperm(len(uids), generator=generator).tolist()
+            result.extend(uids[index] for index in order)
+        return result[:count]
+
+    def __iter__(self):
+        generator = torch.Generator().manual_seed(self.seed + self.epoch)
+        hard_draws = round(self.draws * self.hard_fraction)
+        base = self._balanced_order(
+            list(self.source.uids), self.draws - hard_draws, generator,
+        )
+        hard = self._balanced_order(self.hard_uids, hard_draws, generator)
+        labels = base + hard
+        shuffled = torch.randperm(len(labels), generator=generator).tolist()
+        occurrences: dict[str, int] = {}
+        for position in shuffled:
+            uid = labels[position]
+            occurrence = occurrences.get(uid, 0)
+            occurrences[uid] = occurrence + 1
+            episodes = self.source.by_uid[uid]
+            episode_generator = torch.Generator().manual_seed(
+                self.seed + 1_000_003 * self.epoch + 97 * occurrence
+                + sum(uid.encode())
+            )
+            yield episodes[int(torch.randint(
+                len(episodes), (), generator=episode_generator,
+            ))]
 
 
 def loaders(root, manifest, seed, families, options: TrainOptions):
     train = dataset(root, manifest, "train", families=families, seed=seed)
     validation = dataset(root, manifest, "validation", families=families, seed=seed)
-    sampler = UIDBalancedSampler(
-        train, options.draws_per_epoch, seed,
-        family_balanced=manifest.get("name") not in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"},
-    )
+    if options.hard_uid_file:
+        payload = json.loads(Path(options.hard_uid_file).read_text())
+        hard_uids = payload["uids"] if isinstance(payload, dict) else payload
+        sampler = HardQuartileUIDSampler(
+            train, options.draws_per_epoch, seed, hard_uids,
+            options.hard_uid_fraction,
+        )
+    else:
+        sampler = UIDBalancedSampler(
+            train, options.draws_per_epoch, seed,
+            family_balanced=manifest.get("name") not in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"},
+        )
     return (
         DataLoader(train, batch_size=1, sampler=sampler, num_workers=0),
         DataLoader(validation, batch_size=1, shuffle=False, num_workers=0),
@@ -267,6 +337,9 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options.setdefault("oracle_deformation_gate", False)
         resume_options.setdefault("micro_overfit_uid_file", None)
         resume_options.setdefault("micro_overfit_query_uid_file", None)
+        resume_options.setdefault("soft_only_deformation", False)
+        resume_options.setdefault("hard_uid_file", None)
+        resume_options.setdefault("hard_uid_fraction", 0.2)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
@@ -287,6 +360,8 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             return best
         print(f"[{stage} seed={seed}] resuming after epoch {start_epoch - 1}", flush=True)
     for epoch in range(start_epoch, options.epochs + 1):
+        if hasattr(train_loader.sampler, "set_epoch"):
+            train_loader.sampler.set_epoch(epoch - 1)
         epoch_started = time.monotonic()
         train_score, train_metrics = _run_batches(module, train_loader, device, step, optimizer, options.accumulation, options.max_batches)
         validation_score, validation_metrics = _run_batches(module, validation_loader, device, step, None, options.accumulation, options.max_batches)
@@ -300,6 +375,23 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             "epoch_seconds": time.monotonic() - epoch_started,
             "elapsed_seconds": time.monotonic() - run_started,
         })
+        uid_losses = {
+            name.removeprefix("uid_").removesuffix("_deformation"): value
+            for name, value in validation_metrics.items()
+            if name.startswith("uid_") and name.endswith("_deformation")
+        }
+        if uid_losses:
+            ordered = sorted(uid_losses.values())
+            p90_index = min(len(ordered) - 1, math.ceil(0.9 * len(ordered)) - 1)
+            worst_uid = max(uid_losses, key=uid_losses.get)
+            history[-1]["validation_uid_summary"] = {
+                "count": len(ordered),
+                "mean": sum(ordered) / len(ordered),
+                "median": float(np.median(ordered)),
+                "p90": ordered[p90_index],
+                "worst": uid_losses[worst_uid],
+                "worst_uid": worst_uid,
+            }
         print(
             f"[{stage} seed={seed}] epoch={epoch}/{options.epochs} "
             f"train={train_score:.6f} validation={validation_score:.6f} "
@@ -321,6 +413,7 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
                 "config": config.to_dict(),
                 "options": options.__dict__,
                 "validation_metrics": validation_metrics,
+                "validation_uid_summary": history[-1].get("validation_uid_summary"),
                 "protected": protected_hashes,
                 "metadata": dict(metadata or {}),
             }, output / "best.pt")
@@ -623,6 +716,15 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         options.oracle_deformation_gate or options.rigid_deformation_weight is not None
     ):
         raise ValueError("micro-overfit mode cannot be combined with cohort weighting or the oracle gate")
+    if options.soft_only_deformation and (
+        options.micro_overfit_uid_file or options.oracle_deformation_gate
+        or options.rigid_deformation_weight is not None
+    ):
+        raise ValueError("soft-only deformation mode cannot be combined with other cohort controls")
+    if options.hard_uid_file and not options.soft_only_deformation:
+        raise ValueError("hard UID sampling requires soft-only deformation mode")
+    if not 0 <= options.hard_uid_fraction < 1:
+        raise ValueError("hard UID fraction must lie in [0, 1)")
     seed_all(seed)
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
@@ -642,7 +744,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
     elif options.micro_overfit_query_uid_file:
         raise ValueError("micro-overfit query restriction requires a micro-overfit bank UID file")
     else:
-        families = ("rigid", "soft_body") if external_force else ("soft_body",)
+        families = (
+            ("soft_body",) if options.soft_only_deformation else
+            ("rigid", "soft_body") if external_force else ("soft_body",)
+        )
         train_loader, validation_loader = loaders(
             root, manifest, seed, families, options,
         )
@@ -658,7 +763,11 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError(
             "interaction checkpoint does not protect the selected corrected rigid path"
         )
-    bank_families = ("soft_body",) if (options.oracle_deformation_gate or micro_uids) else ("rigid", "soft_body")
+    bank_families = (
+        ("soft_body",)
+        if (options.oracle_deformation_gate or options.soft_only_deformation or micro_uids)
+        else ("rigid", "soft_body")
+    )
     bank_source = dataset(root, manifest, "train", families=bank_families, seed=seed)
     bank = V5MemoryBank.load(
         bank_path, micro_uids if micro_uids is not None else bank_source.uids,
@@ -738,7 +847,7 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "deformation_unweighted": primary,
             f"{family}_deformation": primary,
         }
-        if micro_uids is not None:
+        if micro_uids is not None or options.soft_only_deformation:
             # Validation has one batch per rollout-zero UID.  Persisting these
             # separately prevents the aggregate memorization score from hiding
             # an object-specific failure.  With draws divisible by four, the
@@ -799,6 +908,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 if micro_uids is not None else
                 "oracle_soft_only_regression_exact_zero_rigid"
                 if options.oracle_deformation_gate else
+                "soft_only_uid_uniform_plus_20pct_hard_quartile"
+                if options.soft_only_deformation and options.hard_uid_file else
+                "soft_only_uid_uniform"
+                if options.soft_only_deformation else
                 "historical_unweighted_episode_mean"
                 if options.rigid_deformation_weight is None
                 else "pure_soft_plus_lambda_pure_rigid"
@@ -809,6 +922,9 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "micro_overfit_uids": micro_uids,
             "micro_overfit_query_uid_file": options.micro_overfit_query_uid_file,
             "micro_overfit_query_uids": micro_query_uids or micro_uids,
+            "soft_only_deformation": options.soft_only_deformation,
+            "hard_uid_file": options.hard_uid_file,
+            "hard_uid_fraction": options.hard_uid_fraction if options.hard_uid_file else None,
             "retrieval_policy": (
                 "forced_self_uid_triplicate"
                 if micro_uids is not None else "dino_top3_leave_one_uid_out"
@@ -816,6 +932,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "deformation_bank_cohort": (
                 "four_pure_soft_rollout_zero"
                 if micro_uids is not None else
+                "full_pure_soft_single_0"
+                if options.soft_only_deformation else
                 "pure_soft_only" if options.oracle_deformation_gate else
                 "pure_soft_plus_pure_rigid"
             ),
@@ -823,7 +941,12 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 "single_rollout_zero_uid_repeated"
                 if micro_query_uids is not None and len(micro_query_uids) == 1 else
                 "four_rollout_zero_uids_repeated"
-                if micro_uids is not None else "uid_proportional_2_soft_to_1_rigid"
+                if micro_uids is not None else
+                "uid_uniform_80pct_plus_training_hard_quartile_20pct"
+                if options.soft_only_deformation and options.hard_uid_file else
+                "uid_uniform_soft_only"
+                if options.soft_only_deformation else
+                "uid_proportional_2_soft_to_1_rigid"
                 if external_force else "legacy_family_balanced"
             ),
             "qualification_gate_override": "memory_first_research_branch",
