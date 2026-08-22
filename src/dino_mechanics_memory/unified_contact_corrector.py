@@ -170,21 +170,31 @@ class UnifiedSE3ContactCorrectorV2(UnifiedSE3ContactCorrector):
         self.angular_recurrent = nn.GRUCell(hidden_dim, hidden_dim)
 
     def optimizer_parameter_groups(self, base_learning_rate: float):
-        angular = list(self.angular_recurrent.parameters())
-        angular += list(self.axis_angle.parameters())
-        angular += list(self.angular_activation.parameters())
+        angular = [
+            parameter for module in (
+                self.angular_recurrent, self.axis_angle, self.angular_activation,
+            ) for parameter in module.parameters() if parameter.requires_grad
+        ]
         angular_ids = {id(parameter) for parameter in angular}
         shared_and_linear = [
             parameter for parameter in self.parameters()
             if parameter.requires_grad and id(parameter) not in angular_ids
         ]
-        return [
-            {"params": shared_and_linear, "lr": base_learning_rate},
-            {"params": angular, "lr": 2.0 * base_learning_rate},
-        ]
+        groups = []
+        if shared_and_linear:
+            groups.append({"params": shared_and_linear, "lr": base_learning_rate})
+        if angular:
+            groups.append({"params": angular, "lr": 2.0 * base_learning_rate})
+        return groups
 
     def forward(self, *args, **kwargs) -> UnifiedContactOutput:
         return _unified_v2_forward(self, *args, **kwargs)
+
+
+class UnifiedSE3ContactCorrectorV3(UnifiedSE3ContactCorrectorV2):
+    """Frozen contract for staged linear, angular, then joint optimization."""
+
+    contract_version = "unified_se3_contact_corrector_v3_staged"
 
 
 @dataclass

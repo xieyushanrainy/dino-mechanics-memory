@@ -17,6 +17,7 @@ from dino_mechanics_memory.model import centered_reference
 from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
 from dino_mechanics_memory.unified_contact_corrector import (
     UnifiedSE3ContactCorrector, UnifiedSE3ContactCorrectorV2,
+    UnifiedSE3ContactCorrectorV3,
 )
 from dino_mechanics_memory.validation_panels import classify_boundary_panel
 
@@ -31,7 +32,8 @@ def main() -> None:
     for name in ("dataset", "manifest", "config", "global-checkpoint", "corrector-checkpoint", "output"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--architecture", choices=("v1", "v2"), default="v1")
+    parser.add_argument("--architecture", choices=("v1", "v2", "v3"), default="v1")
+    parser.add_argument("--checkpoint-stage", choices=("linear", "angular", "joint"), default="joint")
     args = parser.parse_args()
     device = torch.device(args.device)
     manifest = load_manifest(args.manifest)
@@ -39,11 +41,19 @@ def main() -> None:
     physical, _ = build_shared_modules(config, device)
     load_v5_stage(physical, args.global_checkpoint, "shared_global", device)
     physical.eval()
-    corrector_class = UnifiedSE3ContactCorrectorV2 if args.architecture == "v2" else UnifiedSE3ContactCorrector
+    corrector_class = {
+        "v1": UnifiedSE3ContactCorrector,
+        "v2": UnifiedSE3ContactCorrectorV2,
+        "v3": UnifiedSE3ContactCorrectorV3,
+    }[args.architecture]
     corrector = corrector_class(
         config.model.hidden_dim, boundary_top_k=config.model.boundary_top_k,
     ).to(device)
-    expected_stage = "unified_se3_contact_corrector_v2" if args.architecture == "v2" else "unified_se3_contact_corrector"
+    expected_stage = {
+        "v1": "unified_se3_contact_corrector",
+        "v2": "unified_se3_contact_corrector_v2",
+        "v3": f"unified_se3_contact_v3_{args.checkpoint_stage}",
+    }[args.architecture]
     state = load_v5_stage(
         corrector, args.corrector_checkpoint,
         expected_stage, device,
