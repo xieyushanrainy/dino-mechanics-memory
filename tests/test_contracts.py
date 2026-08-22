@@ -7,6 +7,7 @@ from torch import nn
 
 from dino_mechanics_memory.config import V5Config
 from dino_mechanics_memory.losses import (
+    deformation_amplitude_direction_loss,
     event_normalized_deformation_mse, event_stabilized_deformation_mse,
 )
 from dino_mechanics_memory.provenance import validate_inference_keys, validate_split_manifest
@@ -95,6 +96,32 @@ def test_stabilized_loss_bounds_rigid_zero_energy_gradient_scale():
         torch.tensor([[2]]), torch.ones(1), radius_floor_fraction=0.01,
     )
     assert torch.allclose(value, torch.tensor(0.01), atol=1e-6)
+
+
+def test_soft_shape_loss_rewards_correct_amplitude_and_direction():
+    target = torch.randn(1, 3, 5, 3)
+    mask = torch.ones(1, 3, 5, dtype=torch.bool)
+    valid_rotation = torch.ones(1, 3, dtype=torch.bool)
+    stages = torch.tensor([[2, 3, 4]])
+    radius = torch.ones(1)
+    exact = deformation_amplitude_direction_loss(
+        target, target, mask, valid_rotation, stages, radius,
+    )
+    zero_prediction = torch.zeros_like(target, requires_grad=True)
+    zero = deformation_amplitude_direction_loss(
+        zero_prediction, target, mask, valid_rotation, stages, radius,
+    )
+    opposite = deformation_amplitude_direction_loss(
+        -target, target, mask, valid_rotation, stages, radius,
+    )
+    assert exact.amplitude < 1e-6
+    assert exact.direction < 1e-6
+    assert exact.amplitude_fraction == pytest.approx(1.0, abs=1e-6)
+    assert zero.amplitude > exact.amplitude
+    assert opposite.direction > zero.direction
+    zero.direction.backward()
+    assert torch.isfinite(zero_prediction.grad).all()
+    assert torch.count_nonzero(zero_prediction.grad) > 0
 
 
 def test_promotion_thresholds_and_rotation_fallback_are_global():

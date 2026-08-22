@@ -1,9 +1,9 @@
 #!/bin/csh -f
 
-# MVP source-dependence ablation: per-neighbour FiLM candidates, learned gate,
-# and a top-three versus bottom-three DINO counterfactual ranking objective.
+# Immediate visible-deformation experiment: exact-zero rigid oracle branch;
+# soft branch uses vector + amplitude + direction losses.
 if ($#argv > 1) then
-  echo "Usage: csh -f scripts/train_deformation_film_gated_mvp_v1.csh [absolute/path/to/new_datasets]"
+  echo "Usage: csh -f scripts/train_deformation_oracle_anticollapse_v1.csh [absolute/path/to/new_datasets]"
   exit 2
 endif
 
@@ -14,11 +14,10 @@ set CONFIG = config/deformation_single0_oracle_gate_v1.json
 set RIGID = runs/official_rigid_multiboundary_v2
 set SOURCE = runs/deformation_single0_multimean_v1
 set INTERACTION = "$SOURCE/interaction/seed42/best.pt"
-set BASELINE = runs/deformation_soft_uid_balanced_hardq_v1
+set BASELINE = runs/deformation_single0_oracle_gate_v1
 set BANK = "$BASELINE/banks/soft_only_single_0.pt"
-set HARD_UIDS = "$BASELINE/hard_quartile_uids.json"
-set RUN = runs/deformation_film_gated_mvp_v1
-set OUTPUT = "$RUN/train/seed42"
+set RUN = runs/deformation_oracle_anticollapse_v1
+set OUTPUT = "$RUN/oracle_anticollapse/seed42"
 set SEED = 42
 set PYTHON = python
 if (-x .venv/bin/python) set PYTHON = .venv/bin/python
@@ -29,7 +28,7 @@ foreach ROOT (realistic_1k v4_resimulation_runs_150_floor_only_packaged)
     exit 1
   endif
 end
-foreach INPUT ("$MANIFEST" "$CONFIG" "$INTERACTION" "$BANK" "$HARD_UIDS" "$BASELINE/retrieval_panels.json" "$RIGID/global/seed${SEED}/best.pt" "$RIGID/linear_contact/seed${SEED}/best.pt" "$RIGID/angular_contact/seed${SEED}/best.pt")
+foreach INPUT ("$MANIFEST" "$CONFIG" "$INTERACTION" "$BANK" "$BASELINE/comparison.json" "$RIGID/global/seed${SEED}/best.pt" "$RIGID/linear_contact/seed${SEED}/best.pt" "$RIGID/angular_contact/seed${SEED}/best.pt")
   if (! -f "$INPUT") then
     echo "ERROR: required frozen input missing: $INPUT"
     exit 1
@@ -47,7 +46,7 @@ if ($status != 0) exit 1
 
 if (! -e "$OUTPUT/complete.json") then
   if (-e "$OUTPUT/best.pt" && ! -e "$OUTPUT/latest.pt") then
-    echo "ERROR: FiLM MVP has best.pt but no latest.pt; refusing unsafe resume"
+    echo "ERROR: anti-collapse run has best.pt but no latest.pt; refusing unsafe resume"
     exit 1
   endif
   set START = `date +%s`
@@ -56,15 +55,15 @@ if (! -e "$OUTPUT/complete.json") then
     --seed "$SEED" --config "$CONFIG" --device cuda \
     --epochs 40 --draws 320 --lr 0.0003 --patience 10 --accumulation 4 \
     --lr-plateau-patience 3 --lr-plateau-factor 0.5 --min-lr 0.000001 \
-    --soft-only-deformation --hard-uid-file "$HARD_UIDS" --hard-uid-fraction 0.2 \
-    --film-gated-memory --counterfactual-margin 0.05 --counterfactual-weight 0.2 \
+    --oracle-deformation-gate \
+    --soft-amplitude-weight 0.5 --soft-direction-weight 0.1 \
     --global-checkpoint "$RIGID/global/seed${SEED}/best.pt" \
     --linear-checkpoint "$RIGID/linear_contact/seed${SEED}/best.pt" \
     --angular-checkpoint "$RIGID/angular_contact/seed${SEED}/best.pt" \
     --interaction-checkpoint "$INTERACTION" --bank "$BANK"
   if ($status != 0) exit 1
   set END = `date +%s`; @ ELAPSED = $END - $START
-  echo "$SEED film_gated_mvp memory_first $ELAPSED" >> "$TIMING"
+  echo "$SEED oracle_anticollapse memory_first $ELAPSED" >> "$TIMING"
 endif
 
 if (! -e "$RUN/retrieval_panels.json") then
@@ -75,17 +74,17 @@ if (! -e "$RUN/retrieval_panels.json") then
     --output "$RUN/retrieval_panels.json" --seed "$SEED"
   if ($status != 0) exit 1
   set END = `date +%s`; @ ELAPSED = $END - $START
-  echo "$SEED film_gated_mvp evaluate_retrieval_panels $ELAPSED" >> "$TIMING"
+  echo "$SEED oracle_anticollapse evaluate_soft_panels $ELAPSED" >> "$TIMING"
 endif
 
-if (! -e "$RUN/deployed/film_gated_tokens.pt") then
+if (! -e "$RUN/deployed/oracle_anticollapse_tokens.pt") then
   $PYTHON -m dino_mechanics_memory.cli export-deployed-tokens \
     --bank "$BANK" --checkpoint "$OUTPUT/best.pt" \
-    --output "$RUN/deployed/film_gated_tokens.pt" --config "$CONFIG"
+    --output "$RUN/deployed/oracle_anticollapse_tokens.pt" --config "$CONFIG"
   if ($status != 0) exit 1
 endif
 
-$PYTHON scripts/summarize_deformation_film_gated_mvp_v1.py \
+$PYTHON scripts/summarize_deformation_oracle_anticollapse_v1.py \
   --run "$RUN" --baseline "$BASELINE" --output "$RUN/summary.json"
 if ($status != 0) exit 1
-echo "FiLM-gated memory MVP complete: $RUN/summary.json"
+echo "Oracle anti-collapse experiment complete: $RUN/summary.json"

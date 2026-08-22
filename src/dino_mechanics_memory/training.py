@@ -22,6 +22,7 @@ from .contact_corrector import (
 )
 from .data import dataset, interaction_labels, model_inputs, targets_and_stages
 from .losses import (
+    deformation_amplitude_direction_loss,
     event_normalized_deformation_mse, event_stabilized_deformation_mse,
     interaction_auxiliary_loss,
 )
@@ -101,6 +102,9 @@ class TrainOptions:
     # Top-three prediction must outperform bottom-three DINO counterfactual.
     counterfactual_margin: float = 0.05
     counterfactual_weight: float = 0.2
+    # Pure-soft anti-collapse auxiliaries; rigid oracle branch bypasses them.
+    soft_amplitude_weight: float = 0.0
+    soft_direction_weight: float = 0.0
 
 
 class HardQuartileUIDSampler(Sampler[int]):
@@ -158,10 +162,65 @@ class HardQuartileUIDSampler(Sampler[int]):
             ))]
 
 
+class CohortUIDBalancedSampler(Sampler[int]):
+    """Deterministic equal-cohort, uniform-within-cohort sampler."""
+
+    def __init__(self, source, draws: int, seed: int):
+        if draws < 1:
+            raise ValueError("draws per epoch must be positive")
+        self.source, self.draws, self.seed, self.epoch = source, draws, seed, 0
+        self.by_family: dict[str, list[str]] = {}
+        for uid in source.uids:
+            family = source.rows[source.by_uid[uid][0]]["family"]
+            self.by_family.setdefault(family, []).append(uid)
+        if len(self.by_family) < 2:
+            raise ValueError("cohort-balanced sampler requires multiple families")
+
+    def __len__(self):
+        return self.draws
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
+
+    def __iter__(self):
+        generator = torch.Generator().manual_seed(self.seed + self.epoch)
+        families = sorted(self.by_family)
+        counts = {
+            family: sum(index % len(families) == family_index for index in range(self.draws))
+            for family_index, family in enumerate(families)
+        }
+        orders = {
+            family: HardQuartileUIDSampler._balanced_order(
+                self.by_family[family], counts[family], generator,
+            )
+            for family in families
+        }
+        positions = {family: 0 for family in families}
+        occurrences: dict[str, int] = {}
+        for draw in range(self.draws):
+            family = families[draw % len(families)]
+            uid = orders[family][positions[family]]
+            positions[family] += 1
+            occurrence = occurrences.get(uid, 0)
+            occurrences[uid] = occurrence + 1
+            episodes = self.source.by_uid[uid]
+            episode_generator = torch.Generator().manual_seed(
+                self.seed + 1_000_003 * self.epoch + 97 * occurrence
+                + sum(uid.encode())
+            )
+            yield episodes[int(torch.randint(
+                len(episodes), (), generator=episode_generator,
+            ))]
+
+
 def loaders(root, manifest, seed, families, options: TrainOptions):
     train = dataset(root, manifest, "train", families=families, seed=seed)
     validation = dataset(root, manifest, "validation", families=families, seed=seed)
-    if options.hard_uid_file:
+    if options.oracle_deformation_gate:
+        sampler = CohortUIDBalancedSampler(
+            train, options.draws_per_epoch, seed,
+        )
+    elif options.hard_uid_file:
         payload = json.loads(Path(options.hard_uid_file).read_text())
         hard_uids = payload["uids"] if isinstance(payload, dict) else payload
         sampler = HardQuartileUIDSampler(
@@ -348,6 +407,8 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options.setdefault("film_gated_memory", False)
         resume_options.setdefault("counterfactual_margin", 0.05)
         resume_options.setdefault("counterfactual_weight", 0.2)
+        resume_options.setdefault("soft_amplitude_weight", 0.0)
+        resume_options.setdefault("soft_direction_weight", 0.0)
         if resume_options != options.__dict__:
             raise ValueError("resume checkpoint options do not match this run")
         if resume.get("protected", {}) != protected_hashes:
@@ -743,6 +804,12 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
         raise ValueError("FiLM-gated memory MVP requires soft-only deformation mode")
     if options.counterfactual_margin < 0 or options.counterfactual_weight < 0:
         raise ValueError("counterfactual margin and weight must be non-negative")
+    if options.soft_amplitude_weight < 0 or options.soft_direction_weight < 0:
+        raise ValueError("soft amplitude and direction weights must be non-negative")
+    if (
+        options.soft_amplitude_weight or options.soft_direction_weight
+    ) and not options.oracle_deformation_gate:
+        raise ValueError("soft anti-collapse losses require the exact rigid oracle gate")
     seed_all(seed)
     device = torch.device(device)
     external_force = manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
@@ -875,6 +942,20 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "deformation_unweighted": primary,
             f"{family}_deformation": primary,
         }
+        shape_auxiliary = None
+        if family == "soft_body" and (
+            options.soft_amplitude_weight or options.soft_direction_weight
+        ):
+            shape_auxiliary = deformation_amplitude_direction_loss(
+                predicted, targets.displacement, batch["target_mask"],
+                targets.valid_rotation, stages.labels[:, 1:], targets.radius,
+            )
+            metrics.update({
+                "soft_amplitude_loss": shape_auxiliary.amplitude,
+                "soft_direction_loss": shape_auxiliary.direction,
+                "soft_amplitude_fraction": shape_auxiliary.amplitude_fraction,
+                "soft_direction_cosine": shape_auxiliary.cosine,
+            })
         counterfactual_rank = None
         if counterfactual is not None:
             counterfactual_prediction = memory(
@@ -899,7 +980,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 "source_sensitivity": sensitivity,
                 "counterfactual_rank": counterfactual_rank,
             })
-        if micro_uids is not None or options.soft_only_deformation:
+        if (
+            micro_uids is not None or options.soft_only_deformation
+            or options.oracle_deformation_gate
+        ):
             # Validation has one batch per rollout-zero UID.  Persisting these
             # separately prevents the aggregate memorization score from hiding
             # an object-specific failure.  With draws divisible by four, the
@@ -922,8 +1006,17 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 family, options.rigid_deformation_weight, stage.training,
             )
             weighted_primary = scale * primary
+        shape_weighted = primary.new_zeros(())
+        if shape_auxiliary is not None:
+            # Oracle validation averages equally sized rigid and soft cohorts.
+            # Scaling by two preserves the pure-soft composite objective.
+            shape_scale = 2.0 if options.oracle_deformation_gate else 1.0
+            shape_weighted = shape_scale * (
+                options.soft_amplitude_weight * shape_auxiliary.amplitude
+                + options.soft_direction_weight * shape_auxiliary.direction
+            )
         if not stage.training:
-            return weighted_primary, metrics
+            return weighted_primary + shape_weighted, metrics
         auxiliary = interaction_auxiliary_loss(
             interaction_output.contact_logits, interaction_output.event_time,
             contact, event_time, batch["input_mask"], event_valid,
@@ -932,7 +1025,10 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
             "contact_auxiliary": auxiliary.contact,
             "event_time_auxiliary": auxiliary.event_time,
         })
-        total = weighted_primary + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time
+        total = (
+            weighted_primary + shape_weighted
+            + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time
+        )
         if counterfactual_rank is not None:
             total = total + options.counterfactual_weight * counterfactual_rank
         return total, metrics
@@ -993,6 +1089,13 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 "prediction_change_over_ground_truth_deformation_norm"
                 if options.film_gated_memory else None
             ),
+            "soft_amplitude_weight": options.soft_amplitude_weight,
+            "soft_direction_weight": options.soft_direction_weight,
+            "soft_anticollapse_policy": (
+                "oracle_soft_vector_plus_amplitude_plus_direction_exact_zero_rigid"
+                if options.soft_amplitude_weight or options.soft_direction_weight
+                else None
+            ),
             "retrieval_policy": (
                 "forced_self_uid_triplicate"
                 if micro_uids is not None else "dino_top3_leave_one_uid_out"
@@ -1010,6 +1113,8 @@ def train_shared_memory_first(root, manifest, output, seed, global_checkpoint, l
                 if micro_query_uids is not None and len(micro_query_uids) == 1 else
                 "four_rollout_zero_uids_repeated"
                 if micro_uids is not None else
+                "equal_rigid_soft_uniform_uid"
+                if options.oracle_deformation_gate else
                 "uid_uniform_80pct_plus_training_hard_quartile_20pct"
                 if options.soft_only_deformation and options.hard_uid_file else
                 "uid_uniform_soft_only"

@@ -10,6 +10,53 @@ from torch.nn import functional as F
 EVENT_PHASES = (2, 3, 4)
 
 
+@dataclass
+class DeformationShapeLoss:
+    amplitude: Tensor
+    direction: Tensor
+    amplitude_fraction: Tensor
+    cosine: Tensor
+
+
+def deformation_amplitude_direction_loss(
+    predicted: Tensor,
+    target: Tensor,
+    target_mask: Tensor,
+    valid_rotation: Tensor,
+    stage_labels: Tensor,
+    radius: Tensor,
+) -> DeformationShapeLoss:
+    """Event-only amplitude and direction terms for pure-soft queries."""
+    if stage_labels.shape[1] == predicted.shape[1] + 1:
+        stage_labels = stage_labels[:, 1:]
+    selected = torch.zeros_like(stage_labels, dtype=torch.bool)
+    for phase in EVENT_PHASES:
+        selected |= stage_labels.eq(phase)
+    valid = target_mask & valid_rotation[:, :, None] & selected[:, :, None]
+    vector_valid = valid[..., None].to(predicted.dtype)
+    count = vector_valid.sum((1, 2, 3)).clamp_min(1)
+    floor = (1e-4 * radius).square()
+    predicted_rms = torch.sqrt(
+        (predicted.square() * vector_valid).sum((1, 2, 3)) / count + floor
+    )
+    target_rms = torch.sqrt(
+        (target.square() * vector_valid).sum((1, 2, 3)) / count + floor
+    ).detach()
+    amplitude_fraction = predicted_rms / target_rms.clamp_min(1e-12)
+    amplitude = F.smooth_l1_loss(
+        amplitude_fraction, torch.ones_like(amplitude_fraction), beta=0.1,
+    )
+    predicted_flat = (predicted * vector_valid).flatten(1)
+    target_flat = (target * vector_valid).flatten(1)
+    cosine = F.cosine_similarity(
+        predicted_flat, target_flat, dim=1, eps=1e-6,
+    )
+    direction = (1 - cosine).mean()
+    return DeformationShapeLoss(
+        amplitude, direction, amplitude_fraction.mean(), cosine.mean(),
+    )
+
+
 def event_normalized_deformation_mse(
     predicted: Tensor,
     target: Tensor,

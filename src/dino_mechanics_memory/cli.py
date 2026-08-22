@@ -40,6 +40,8 @@ def _options(args) -> TrainOptions:
         film_gated_memory=args.film_gated_memory,
         counterfactual_margin=args.counterfactual_margin,
         counterfactual_weight=args.counterfactual_weight,
+        soft_amplitude_weight=args.soft_amplitude_weight,
+        soft_direction_weight=args.soft_direction_weight,
     )
 
 
@@ -94,6 +96,8 @@ def main(argv=None):
     train.add_argument("--film-gated-memory", action="store_true")
     train.add_argument("--counterfactual-margin", type=float, default=0.05)
     train.add_argument("--counterfactual-weight", type=float, default=0.2)
+    train.add_argument("--soft-amplitude-weight", type=float, default=0.0)
+    train.add_argument("--soft-direction-weight", type=float, default=0.0)
     train.add_argument("--global-checkpoint")
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")

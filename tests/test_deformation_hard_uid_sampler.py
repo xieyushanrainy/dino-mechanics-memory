@@ -2,7 +2,9 @@ from collections import Counter
 
 import pytest
 
-from dino_mechanics_memory.training import HardQuartileUIDSampler
+from dino_mechanics_memory.training import (
+    CohortUIDBalancedSampler, HardQuartileUIDSampler,
+)
 
 
 class FakeSource:
@@ -48,3 +50,23 @@ def test_hard_sampler_epoch_is_deterministic_for_resume():
 def test_hard_sampler_rejects_uid_outside_training_set():
     with pytest.raises(ValueError, match="outside the training dataset"):
         HardQuartileUIDSampler(FakeSource(), 40, 42, ["unknown"], 0.2)
+
+
+class MixedFakeSource(FakeSource):
+    def __init__(self):
+        super().__init__()
+        self.rows = [
+            {"family": "rigid" if index < 8 else "soft_body"}
+            for index in range(16)
+        ]
+
+
+def test_cohort_sampler_is_equal_uniform_and_resume_deterministic():
+    source = MixedFakeSource()
+    first = CohortUIDBalancedSampler(source, 32, 42)
+    resumed = CohortUIDBalancedSampler(source, 32, 42)
+    first.set_epoch(3); resumed.set_epoch(3)
+    first_indices, resumed_indices = list(first), list(resumed)
+    assert first_indices == resumed_indices
+    counts = Counter(sampled_uids(source, first_indices))
+    assert set(counts.values()) == {4}
