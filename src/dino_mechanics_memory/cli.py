@@ -11,6 +11,7 @@ from .provenance import file_sha256
 from .training import (
     TrainOptions,
     train_deformation_stage1,
+    train_material_routed_deformation,
     train_shared_global,
 )
 
@@ -62,7 +63,9 @@ def main(argv=None):
 
     train = sub.add_parser("train")
     train.add_argument(
-        "stage", choices=("shared-global", "deformation-stage1"),
+        "stage", choices=(
+            "shared-global", "deformation-stage1", "material-routed-deformation",
+        ),
     )
     train.add_argument("--dataset", required=True)
     train.add_argument("--manifest", required=True)
@@ -86,6 +89,9 @@ def main(argv=None):
     train.add_argument("--angular-checkpoint")
     train.add_argument("--interaction-checkpoint")
     train.add_argument("--bank")
+    train.add_argument("--rigid-checkpoint")
+    train.add_argument("--gate-checkpoint")
+    train.add_argument("--gate-metrics")
 
     args = parser.parse_args(argv)
     if args.command == "init-config":
@@ -139,7 +145,7 @@ def main(argv=None):
             "config": config, "options": _options(args), "device": args.device,
         }
         score = train_shared_global(*common, **keyword)
-    else:
+    elif args.stage == "deformation-stage1":
         required = {
             "--global-checkpoint": args.global_checkpoint,
             "--linear-checkpoint": args.linear_checkpoint,
@@ -159,6 +165,28 @@ def main(argv=None):
             args.angular_checkpoint,
             args.interaction_checkpoint,
             args.bank,
+            config=config,
+            options=_options(args, deformation_stage1=True),
+            device=args.device,
+        )
+    else:
+        required = {
+            "--global-checkpoint": args.global_checkpoint,
+            "--rigid-checkpoint": args.rigid_checkpoint,
+            "--gate-checkpoint": args.gate_checkpoint,
+            "--gate-metrics": args.gate_metrics,
+            "--bank": args.bank,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            parser.error(
+                "material-routed-deformation requires " + ", ".join(missing)
+            )
+        routing = json.loads(Path(args.gate_metrics).read_text())["routing"]
+        score = train_material_routed_deformation(
+            *common, args.global_checkpoint, args.rigid_checkpoint,
+            args.gate_checkpoint, routing["rigid_threshold"],
+            routing["soft_threshold"], args.bank,
             config=config,
             options=_options(args, deformation_stage1=True),
             device=args.device,

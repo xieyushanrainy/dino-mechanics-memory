@@ -27,6 +27,7 @@ from .losses import (
     interaction_auxiliary_loss,
 )
 from .memory import V5MemoryBank, V5MemoryFirstModule
+from .material_routed_contact import load_final_material_routed_path
 from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
 from .rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
 from .staging import assert_unchanged, freeze, module_sha256, snapshot
@@ -544,6 +545,23 @@ class OracleGatedMemoryFirstStage(nn.Module):
         return self
 
 
+class MaterialRoutedSoftMemoryFirstStage(nn.Module):
+    """Fresh deformation stack downstream of the frozen authoritative router."""
+
+    contract_version = "v5_material_routed_soft_memory_first_stage_v1"
+
+    def __init__(self, routed_path, interaction, memory):
+        super().__init__()
+        self.routed_path = routed_path
+        self.interaction = interaction
+        self.memory = memory
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        self.routed_path.eval()
+        return self
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -921,6 +939,143 @@ def train_deformation_stage1(root, manifest, output, seed, global_checkpoint, li
             "deformation_bank_cohort": "pure_soft_only",
             "query_sampling": "equal_rigid_soft_uniform_uid",
             "qualification_gate_override": "memory_first_research_branch",
+            "test_data_used": False,
+        },
+    )
+
+
+def train_material_routed_deformation(
+    root, manifest, output, seed, global_checkpoint, rigid_checkpoint,
+    gate_checkpoint, rigid_threshold, soft_threshold, bank_path,
+    config=V5Config(), options=TrainOptions(), device="cpu",
+):
+    """Train fresh interaction/deformation layers on routed soft examples only."""
+    if not config.memory.enabled:
+        raise ValueError("memory-first training requires memory.enabled=true")
+    if manifest.get("name") != "dmm_deformation_pure_cohorts_v1_candidate":
+        raise ValueError("material-routed deformation requires the pure-cohort manifest")
+    if options.soft_amplitude_weight < 0 or options.soft_direction_weight < 0:
+        raise ValueError("soft amplitude and direction weights must be non-negative")
+    seed_all(seed)
+    device = torch.device(device)
+    train_source = dataset(root, manifest, "train", families=("soft_body",), seed=seed)
+    validation_source = dataset(
+        root, manifest, "validation", families=("soft_body",), seed=seed,
+    )
+    train_loader = DataLoader(
+        train_source, batch_size=1,
+        sampler=UIDBalancedSampler(
+            train_source, options.draws_per_epoch, seed, family_balanced=False,
+        ),
+        num_workers=0,
+    )
+    validation_loader = DataLoader(
+        validation_source, batch_size=1, shuffle=False, num_workers=0,
+    )
+    routed_path, routed_states = load_final_material_routed_path(
+        config, global_checkpoint, rigid_checkpoint, gate_checkpoint,
+        rigid_threshold, soft_threshold, device,
+    )
+    interaction = build_interaction_module(config, device)
+    bank = V5MemoryBank.load(bank_path, train_source.uids)
+    if bank.variant != "single_0":
+        raise ValueError("material-routed deformation requires a pure-soft Single-0 bank")
+    if len(bank.permitted_uids) != config.memory.permitted_uids:
+        raise ValueError("memory bank UID count does not match config.memory.permitted_uids")
+    memory = V5MemoryFirstModule(
+        query_dim=config.model.interaction_dim + 3,
+        hidden_dim=config.model.hidden_dim, heads=config.model.heads,
+        normalized_bound=1.0,
+    ).to(device)
+    stage = MaterialRoutedSoftMemoryFirstStage(
+        routed_path, interaction, memory,
+    ).to(device)
+
+    def step(batch):
+        targets, stages = targets_and_stages(batch)
+        if any(family != "soft_body" for family in batch["family"]):
+            raise RuntimeError("material-routed deformation received a non-soft example")
+        with torch.no_grad():
+            routed = routed_path(**model_inputs(batch))
+            if torch.any(routed.route == 0):
+                raise RuntimeError(
+                    "the frozen material gate routed a labelled soft training example "
+                    "to the rigid expert; refusing to train deformation across that route"
+                )
+            contact, event_time, event_valid = interaction_labels(
+                batch, targets, stages,
+            )
+            selected = [bank.retrieve_uids(
+                uid, batch["dino"][index],
+                batch["dino_valid"][index] & batch["input_mask"][index],
+                "train" if uid in bank.permitted_uids else "validation",
+            ) for index, uid in enumerate(batch["uid"])]
+        interaction_output = interaction(
+            routed.reference_shape, routed.position, batch["input_mask"],
+            batch["floor_z"], routed.physical_hidden,
+            batch.get("boundary_point"), batch.get("boundary_normal"),
+            batch.get("boundary_mask"),
+        )
+        q = (routed.reference_shape / routed.radius[:, None, None])[:, None].expand(
+            -1, config.model.frames, -1, -1,
+        )
+        predicted = memory(
+            torch.cat((q, interaction_output.latent), -1),
+            interaction_output.event_time, batch["input_mask"], routed.radius,
+            bank, selected,
+        )
+        primary = event_stabilized_deformation_mse(
+            predicted, targets.displacement, batch["target_mask"],
+            targets.valid_rotation, stages.labels[:, 1:], targets.radius,
+        )
+        shape = deformation_amplitude_direction_loss(
+            predicted, targets.displacement, batch["target_mask"],
+            targets.valid_rotation, stages.labels[:, 1:], targets.radius,
+        )
+        metrics = {
+            "deformation_unweighted": primary,
+            "soft_body_deformation": primary,
+            "soft_amplitude_loss": shape.amplitude,
+            "soft_direction_loss": shape.direction,
+            "soft_amplitude_fraction": shape.amplitude_fraction,
+            "soft_direction_cosine": shape.cosine,
+            "soft_route_fraction": (routed.route == 1).float().mean(),
+            "uncertain_route_fraction": (routed.route == 2).float().mean(),
+            f"uid_{batch['uid'][0]}_deformation": primary,
+        }
+        total = (
+            primary
+            + options.soft_amplitude_weight * shape.amplitude
+            + options.soft_direction_weight * shape.direction
+        )
+        if stage.training:
+            auxiliary = interaction_auxiliary_loss(
+                interaction_output.contact_logits, interaction_output.event_time,
+                contact, event_time, batch["input_mask"], event_valid,
+            )
+            metrics.update({
+                "contact_auxiliary": auxiliary.contact,
+                "event_time_auxiliary": auxiliary.event_time,
+            })
+            total = total + 0.01 * auxiliary.contact + 0.05 * auxiliary.event_time
+        return total, metrics
+
+    return _fit(
+        "material_routed_memory_first", stage, train_loader, validation_loader,
+        device, step, Path(output), seed, config, options,
+        (("material_routed_rigid_path", routed_path),),
+        {
+            "rigid_path_policy": "material_routed_rigid_path_v2",
+            "soft_path_policy": "frozen_global_pass_through",
+            "confident_rigid_policy": "frozen_v3_linear_bypass_deformation",
+            "training_cohort": "pure_soft_only",
+            "interaction_initialization": "fresh_random",
+            "deformation_initialization": "fresh_random",
+            "rigid_threshold": float(rigid_threshold),
+            "soft_threshold": float(soft_threshold),
+            "global_seed": routed_states["global"]["seed"],
+            "bank_content_sha256": bank.content_sha256,
+            "retrieval_policy": "dino_top3_leave_one_uid_out",
             "test_data_used": False,
         },
     )

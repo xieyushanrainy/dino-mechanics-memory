@@ -17,6 +17,16 @@
 This is a deformation research reference rather than a replacement for the
 authoritative material-routed pre-deformation architecture above.
 
+## Material-routed deformation training
+
+- `../scripts/train_material_routed_deformation_v1.csh`: trains freshly
+  initialized interaction and memory-first deformation layers on pure-soft
+  examples downstream of the frozen authoritative router. Confident-rigid
+  routes retain the V3 linear result and bypass deformation; soft and uncertain
+  routes start from the frozen-global pass-through pose. The run uses a
+  120-epoch safety cap, reduces learning rate after three non-improving
+  validation epochs, and stops after 20 non-improving checkpoint selections.
+
 The supported runtime path is: frozen global trunk -> DINO-only v3 gate -> V3
 linear rigid correction for confident rigid objects, or frozen-global
 pass-through for soft/uncertain objects. No angular or learned soft corrector is
