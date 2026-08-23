@@ -20,7 +20,9 @@ def _read_config(path: str | None) -> V5Config:
     return V5Config() if path is None else V5Config.from_dict(json.loads(Path(path).read_text()))
 
 
-def _options(args, deformation_stage1: bool = False) -> TrainOptions:
+def _options(
+    args, deformation_stage1: bool = False, causal_envelope: bool = False,
+) -> TrainOptions:
     return TrainOptions(
         epochs=args.epochs, draws_per_epoch=args.draws,
         learning_rate=args.lr, patience=args.patience,
@@ -38,6 +40,9 @@ def _options(args, deformation_stage1: bool = False) -> TrainOptions:
         checkpoint_min_soft_direction_cosine=(
             0.35 if deformation_stage1 else None
         ),
+        causal_envelope_peak_fraction=(0.05 if causal_envelope else None),
+        causal_envelope_temporal_weight=0.05,
+        causal_envelope_spatial_weight=0.01,
     )
 
 
@@ -65,6 +70,7 @@ def main(argv=None):
     train.add_argument(
         "stage", choices=(
             "shared-global", "deformation-stage1", "material-routed-deformation",
+            "material-routed-deformation-mvp",
         ),
     )
     train.add_argument("--dataset", required=True)
@@ -166,7 +172,11 @@ def main(argv=None):
             args.interaction_checkpoint,
             args.bank,
             config=config,
-            options=_options(args, deformation_stage1=True),
+            options=_options(
+                args,
+                deformation_stage1=args.stage == "material-routed-deformation",
+                causal_envelope=args.stage == "material-routed-deformation-mvp",
+            ),
             device=args.device,
         )
     else:

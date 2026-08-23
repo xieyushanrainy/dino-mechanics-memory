@@ -6,8 +6,108 @@ import torch
 from torch import Tensor
 from torch.nn import functional as F
 
+from .deformation_ops import edge_validity, gather_neighbours
+
 
 EVENT_PHASES = (2, 3, 4)
+
+
+@dataclass
+class CausalEnvelopeLoss:
+    total: Tensor
+    envelope: Tensor
+    temporal: Tensor
+    spatial: Tensor
+    peak_magnitude: Tensor
+    peak_timing_error: Tensor
+    envelope_correlation: Tensor
+    precontact_magnitude: Tensor
+
+
+def causal_visual_deformation_loss(
+    predicted: Tensor, routed_com: Tensor, point_mask: Tensor,
+    radius: Tensor, floor_z: Tensor,
+    neighbour_indices: Tensor, neighbour_mask: Tensor,
+    peak_fraction: float = 0.05, temporal_weight: float = 0.05,
+    spatial_weight: float = 0.01,
+) -> CausalEnvelopeLoss:
+    """Plausible deformation envelope driven only by the frozen causal pose."""
+    if peak_fraction <= 0:
+        raise ValueError("causal envelope scales must be positive")
+    mask = point_mask[:, None].expand(-1, predicted.shape[1], -1)
+    count = mask.sum(-1).clamp_min(1)
+    magnitude = torch.sqrt(
+        (predicted.square().sum(-1) * mask).sum(-1) / count + 1e-12
+    ) / radius[:, None]
+    with torch.no_grad():
+        height = (routed_com[..., 2] - floor_z[:, None]) / radius[:, None]
+        envelope = torch.zeros_like(height)
+        causal_peak = torch.zeros(height.shape[0], dtype=torch.long, device=height.device)
+        for batch_index in range(height.shape[0]):
+            onset = 0
+            peak = height[batch_index].argmin()
+            causal_peak[batch_index] = peak
+            onset_height = height[batch_index, onset]
+            peak_height = height[batch_index, peak]
+            raw_drop = onset_height - peak_height
+            if raw_drop <= 1e-6:
+                compression = torch.zeros_like(height[batch_index])
+                compression[peak] = 1
+            else:
+                compression = (
+                    (onset_height - height[batch_index]) / raw_drop
+                ).clamp(0, 1)
+            envelope[batch_index] = compression
+    normalized_magnitude = magnitude / peak_fraction
+    envelope_loss = F.mse_loss(normalized_magnitude, envelope)
+
+    scale = (peak_fraction * radius)[:, None, None, None].clamp_min(1e-8)
+    normalized = predicted / scale
+    velocity = normalized[:, 1:] - normalized[:, :-1]
+    velocity_mask = mask[:, 1:] & mask[:, :-1]
+    velocity_loss = (
+        velocity.square().sum(-1) * velocity_mask
+    ).sum() / velocity_mask.sum().clamp_min(1)
+    acceleration = velocity[:, 1:] - velocity[:, :-1]
+    acceleration_mask = velocity_mask[:, 1:] & velocity_mask[:, :-1]
+    acceleration_loss = (
+        acceleration.square().sum(-1) * acceleration_mask
+    ).sum() / acceleration_mask.sum().clamp_min(1)
+    temporal = velocity_loss + 0.25 * acceleration_loss
+
+    bt = predicted.shape[0] * predicted.shape[1]
+    flat = normalized.reshape(bt, predicted.shape[2], 3)
+    indices = neighbour_indices[:, None].expand(
+        -1, predicted.shape[1], -1, -1,
+    ).reshape(bt, *neighbour_indices.shape[1:])
+    neighbour_values = gather_neighbours(flat, indices)
+    valid_edges = edge_validity(
+        point_mask[:, None].expand(-1, predicted.shape[1], -1).reshape(bt, -1),
+        indices,
+        neighbour_mask[:, None].expand(-1, predicted.shape[1], -1, -1).reshape(
+            bt, *neighbour_mask.shape[1:]
+        ),
+    )
+    spatial = (
+        (neighbour_values - flat[:, :, None]).square().sum(-1) * valid_edges
+    ).sum() / valid_edges.sum().clamp_min(1)
+
+    predicted_peak = magnitude.argmax(-1)
+    peak_timing = (predicted_peak - causal_peak).abs().to(predicted.dtype).mean()
+    centred_magnitude = magnitude - magnitude.mean(-1, keepdim=True)
+    centred_envelope = envelope - envelope.mean(-1, keepdim=True)
+    correlation = F.cosine_similarity(
+        centred_magnitude, centred_envelope, dim=-1, eps=1e-6,
+    ).mean()
+    precontact = envelope < 0.05
+    precontact_magnitude = (
+        magnitude * precontact
+    ).sum() / precontact.sum().clamp_min(1)
+    total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
+    return CausalEnvelopeLoss(
+        total, envelope_loss, temporal, spatial, magnitude.amax(-1).mean(),
+        peak_timing, correlation, precontact_magnitude,
+    )
 
 
 @dataclass

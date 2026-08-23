@@ -22,6 +22,7 @@ from .contact_corrector import (
 )
 from .data import dataset, interaction_labels, model_inputs, targets_and_stages
 from .losses import (
+    causal_visual_deformation_loss,
     deformation_amplitude_direction_loss,
     event_stabilized_deformation_mse,
     interaction_auxiliary_loss,
@@ -87,6 +88,9 @@ class TrainOptions:
     # vector loss; before feasibility, normalized constraint shortfall wins.
     checkpoint_min_soft_amplitude_fraction: float | None = None
     checkpoint_min_soft_direction_cosine: float | None = None
+    causal_envelope_peak_fraction: float | None = None
+    causal_envelope_temporal_weight: float = 0.05
+    causal_envelope_spatial_weight: float = 0.01
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -304,6 +308,9 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
         resume_options.setdefault("soft_direction_weight", 0.0)
         resume_options.setdefault("checkpoint_min_soft_amplitude_fraction", None)
         resume_options.setdefault("checkpoint_min_soft_direction_cosine", None)
+        resume_options.setdefault("causal_envelope_peak_fraction", None)
+        resume_options.setdefault("causal_envelope_temporal_weight", 0.05)
+        resume_options.setdefault("causal_envelope_spatial_weight", 0.01)
         current_resume_options = {
             key: resume_options.get(key) for key in options.__dict__
         }
@@ -560,6 +567,12 @@ class MaterialRoutedSoftMemoryFirstStage(nn.Module):
         super().train(mode)
         self.routed_path.eval()
         return self
+
+
+class CausalEnvelopeMemoryFirstStage(MaterialRoutedSoftMemoryFirstStage):
+    """MVP visual deformation driven by the frozen path's causal envelope."""
+
+    contract_version = "v5_material_routed_causal_envelope_memory_first_v1"
 
 
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
@@ -987,12 +1000,16 @@ def train_material_routed_deformation(
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,
         normalized_bound=1.0,
     ).to(device)
-    stage = MaterialRoutedSoftMemoryFirstStage(
+    causal_envelope = options.causal_envelope_peak_fraction is not None
+    stage_class = (
+        CausalEnvelopeMemoryFirstStage
+        if causal_envelope else MaterialRoutedSoftMemoryFirstStage
+    )
+    stage = stage_class(
         routed_path, interaction, memory,
     ).to(device)
 
     def step(batch):
-        targets, stages = targets_and_stages(batch)
         if any(family != "soft_body" for family in batch["family"]):
             raise RuntimeError("material-routed deformation received a non-soft example")
         with torch.no_grad():
@@ -1002,9 +1019,11 @@ def train_material_routed_deformation(
                     "the frozen material gate routed a labelled soft training example "
                     "to the rigid expert; refusing to train deformation across that route"
                 )
-            contact, event_time, event_valid = interaction_labels(
-                batch, targets, stages,
-            )
+            if not causal_envelope:
+                targets, stages = targets_and_stages(batch)
+                contact, event_time, event_valid = interaction_labels(
+                    batch, targets, stages,
+                )
             selected = [bank.retrieve_uids(
                 uid, batch["dino"][index],
                 batch["dino_valid"][index] & batch["input_mask"][index],
@@ -1024,6 +1043,30 @@ def train_material_routed_deformation(
             interaction_output.event_time, batch["input_mask"], routed.radius,
             bank, selected,
         )
+        route_metrics = {
+            "soft_route_fraction": (routed.route == 1).float().mean(),
+            "uncertain_route_fraction": (routed.route == 2).float().mean(),
+        }
+        if causal_envelope:
+            plausible = causal_visual_deformation_loss(
+                predicted, routed.com, batch["input_mask"], routed.radius,
+                batch["floor_z"], batch["neighbour_indices"],
+                batch["neighbour_mask"],
+                peak_fraction=options.causal_envelope_peak_fraction,
+                temporal_weight=options.causal_envelope_temporal_weight,
+                spatial_weight=options.causal_envelope_spatial_weight,
+            )
+            return plausible.total, {
+                "causal_envelope": plausible.envelope,
+                "temporal_smoothness": plausible.temporal,
+                "spatial_smoothness": plausible.spatial,
+                "peak_deformation_fraction": plausible.peak_magnitude,
+                "peak_timing_error_frames": plausible.peak_timing_error,
+                "envelope_correlation": plausible.envelope_correlation,
+                "precontact_deformation_fraction": plausible.precontact_magnitude,
+                f"uid_{batch['uid'][0]}_deformation": plausible.envelope,
+                **route_metrics,
+            }
         primary = event_stabilized_deformation_mse(
             predicted, targets.displacement, batch["target_mask"],
             targets.valid_rotation, stages.labels[:, 1:], targets.radius,
@@ -1039,8 +1082,7 @@ def train_material_routed_deformation(
             "soft_direction_loss": shape.direction,
             "soft_amplitude_fraction": shape.amplitude_fraction,
             "soft_direction_cosine": shape.cosine,
-            "soft_route_fraction": (routed.route == 1).float().mean(),
-            "uncertain_route_fraction": (routed.route == 2).float().mean(),
+            **route_metrics,
             f"uid_{batch['uid'][0]}_deformation": primary,
         }
         total = (
@@ -1061,7 +1103,8 @@ def train_material_routed_deformation(
         return total, metrics
 
     return _fit(
-        "material_routed_memory_first", stage, train_loader, validation_loader,
+        ("material_routed_causal_envelope" if causal_envelope else "material_routed_memory_first"),
+        stage, train_loader, validation_loader,
         device, step, Path(output), seed, config, options,
         (("material_routed_rigid_path", routed_path),),
         {
@@ -1071,6 +1114,13 @@ def train_material_routed_deformation(
             "training_cohort": "pure_soft_only",
             "interaction_initialization": "fresh_random",
             "deformation_initialization": "fresh_random",
+            "deformation_loss": (
+                "causal_com_floor_envelope_mvp_v1" if causal_envelope
+                else "ground_truth_vector_amplitude_direction_v1"
+            ),
+            "causal_envelope_peak_fraction": options.causal_envelope_peak_fraction,
+            "causal_envelope_temporal_weight": options.causal_envelope_temporal_weight,
+            "causal_envelope_spatial_weight": options.causal_envelope_spatial_weight,
             "rigid_threshold": float(rigid_threshold),
             "soft_threshold": float(soft_threshold),
             "global_seed": routed_states["global"]["seed"],

@@ -19,6 +19,9 @@ authoritative material-routed pre-deformation architecture above.
 
 ## Material-routed deformation training
 
+- `MATERIAL_ROUTED_DEFORMATION_V1.md`: complete layer-by-layer methodology,
+  losses, training protocol, inference composition, provenance contract, and
+  current deployment limitations for the material-routed deformation path.
 - `../scripts/train_material_routed_deformation_v1.csh`: trains freshly
   initialized interaction and memory-first deformation layers on pure-soft
   examples downstream of the frozen authoritative router. Confident-rigid
@@ -26,6 +29,10 @@ authoritative material-routed pre-deformation architecture above.
   routes start from the frozen-global pass-through pose. The run uses a
   120-epoch safety cap, reduces learning rate after three non-improving
   validation epochs, and stops after 20 non-improving checkpoint selections.
+- `../scripts/train_material_routed_deformation_mvp_v1.csh`: pure visual
+  deformation redesign. It replaces ground-truth vector/amplitude/direction
+  supervision with a 5%-radius causal COM/floor envelope plus weak temporal
+  and graph smoothness; contact correction remains out of scope.
 
 The supported runtime path is: frozen global trunk -> DINO-only v3 gate -> V3
 linear rigid correction for confident rigid objects, or frozen-global
