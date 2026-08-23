@@ -1,9 +1,7 @@
 from dataclasses import replace
 
-import pytest
-
 from dino_mechanics_memory.training import (
-    TrainOptions, _checkpoint_selection_key, _scheduled_weight,
+    TrainOptions, _checkpoint_selection_key,
 )
 
 
@@ -41,9 +39,3 @@ def test_feasible_checkpoint_selection_uses_vector_not_composite():
         "soft_direction_cosine": .4,
     }, options)
     assert lower_vector < lower_composite
-
-
-def test_auxiliary_weight_schedule_is_linear_and_epoch_addressable():
-    assert _scheduled_weight(.25, .05, 1, 5) == .25
-    assert _scheduled_weight(.25, .05, 3, 5) == .15
-    assert _scheduled_weight(.25, .05, 5, 5) == pytest.approx(.05)

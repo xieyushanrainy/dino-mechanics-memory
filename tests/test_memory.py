@@ -2,7 +2,7 @@ import pytest
 import torch
 
 from dino_mechanics_memory.memory import (
-    CompactSourceEncoder, FiLMGatedMemoryReader, MemoryFirstReader, SourcePhase,
+    CompactSourceEncoder, MemoryFirstReader, SourcePhase,
     V5MemoryBank, V5MemoryFirstModule, interpolate_phase_tokens,
 )
 
@@ -41,10 +41,6 @@ def test_bank_scope_and_leave_one_uid_out_top3(tmp_path):
         "uid00", torch.tensor([[1., 0., 0., 0.]]), torch.tensor([True]), "train",
     )
     assert len(selected) == 3 and "uid00" not in selected
-    farthest = memory.retrieve_farthest_uids(
-        "uid00", torch.tensor([[1., 0., 0., 0.]]), torch.tensor([True]), "train",
-    )
-    assert len(farthest) == 3 and not set(selected) & set(farthest)
     path = tmp_path / "bank.pt"
     memory.save(path)
     loaded = V5MemoryBank.load(path, UIDS)
@@ -107,41 +103,6 @@ def test_memory_first_reader_requires_memory_content_and_is_zero_mean():
     assert output.abs().max() <= .2 + 1e-6
 
 
-def test_film_gated_reader_is_zero_safe_and_source_sensitive():
-    torch.manual_seed(4)
-    reader = FiLMGatedMemoryReader(12, hidden_dim=16)
-    query = torch.randn(1, 3, 6, 12)
-    mask = torch.ones(1, 6, dtype=torch.bool)
-    radius = torch.tensor([.2])
-    zero = torch.zeros(1, 3, 3, 32, 16)
-    assert torch.count_nonzero(reader(query, None, mask, radius)) == 0
-    assert torch.count_nonzero(reader(query, zero, mask, radius)) == 0
-    first = reader(query, torch.randn_like(zero), mask, radius)
-    second = reader(query, torch.randn_like(zero), mask, radius)
-    assert first.shape == (1, 3, 6, 3)
-    assert not torch.allclose(first, second)
-    assert torch.allclose(first.mean(2), torch.zeros(1, 3, 3), atol=1e-7)
-
-
-def test_end_to_end_film_gated_module_uses_three_distinct_sources():
-    memory_bank = bank()
-    module = V5MemoryFirstModule(
-        12, hidden_dim=16, heads=4, reader_variant="film_gated",
-    )
-    query = torch.randn(1, 3, 6, 12)
-    event_time = torch.tensor([[-1., 0., 1.]])
-    mask = torch.ones(1, 6, dtype=torch.bool)
-    first = module(
-        query, event_time, mask, torch.tensor([.2]), memory_bank,
-        [["uid00", "uid01", "uid02"]],
-    )
-    second = module(
-        query, event_time, mask, torch.tensor([.2]), memory_bank,
-        [["uid10", "uid11", "uid12"]],
-    )
-    assert not torch.allclose(first, second)
-
-
 def test_end_to_end_memory_first_module_encodes_top3_and_interpolates():
     memory_bank = bank()
     module = V5MemoryFirstModule(12, hidden_dim=16, heads=4)
@@ -154,18 +115,3 @@ def test_end_to_end_memory_first_module_encodes_top3_and_interpolates():
     )
     assert output.shape == (1, 3, 6, 3)
     assert torch.isfinite(output).all()
-
-
-def test_multi_mean_bank_retains_rollouts_and_encodes_them_together():
-    entries = []
-    for uid in UIDS:
-        for phase in (2, 3, 4):
-            entries.append(source(uid, phase))
-            entries.append(SourcePhase(
-                **{**source(uid, phase).__dict__, "rollout": 1},
-            ))
-    memory_bank = V5MemoryBank(entries, UIDS, variant="multi_mean")
-    assert len(memory_bank.by_key[("uid00", 2)]) == 2
-    module = V5MemoryFirstModule(12, hidden_dim=16, heads=4)
-    encoded = module.encode_sources(memory_bank, [["uid00", "uid01", "uid02"]], torch.device("cpu"))
-    assert encoded.shape == (1, 3, 3, 32, 16)

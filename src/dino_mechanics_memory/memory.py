@@ -51,12 +51,10 @@ class SourcePhase:
         return F.normalize(self.dino[valid].float().mean(0), dim=0)
 
 class V5MemoryBank:
-    def __init__(self, entries: Iterable[SourcePhase], permitted_uids: Iterable[str], variant: str = "single_0"):
-        if variant not in {"single_0", "multi_mean"}:
-            raise ValueError("bank variant must be single_0 or multi_mean")
+    def __init__(self, entries: Iterable[SourcePhase], permitted_uids: Iterable[str]):
         self.entries = tuple(entries)
         self.permitted_uids = frozenset(permitted_uids)
-        self.variant = variant
+        self.variant = "single_0"
         if len(self.permitted_uids) < 4:
             raise ValueError("memory bank requires at least four permitted UIDs")
         if not self.entries:
@@ -76,7 +74,7 @@ class V5MemoryBank:
             ))
             for key in required
         }
-        if variant == "single_0" and any(
+        if any(
             len(values) != 1 or values[0].rollout != 0
             for values in self.by_key.values()
         ):
@@ -138,24 +136,15 @@ class V5MemoryBank:
     @classmethod
     def load(cls, path: str | Path, permitted_uids: Iterable[str]) -> "V5MemoryBank":
         payload = torch.load(path, map_location="cpu", weights_only=False)
-        bank = cls(payload["entries"], permitted_uids, payload.get("manifest", {}).get("variant", "single_0"))
+        if payload.get("manifest", {}).get("variant", "single_0") != "single_0":
+            raise ValueError("only the retained Single-0 bank is supported")
+        bank = cls(payload["entries"], permitted_uids)
         manifest = payload.get("manifest", {})
         if manifest.get("content_sha256") != bank.content_sha256:
             raise ValueError("memory bank content hash mismatch")
         return bank
 
     def retrieve_uids(self, query_uid: str, query_dino: Tensor, query_valid: Tensor, query_split: str, k: int = 3) -> list[str]:
-        return self._rank_uids(
-            query_uid, query_dino, query_valid, query_split, k, farthest=False,
-        )
-
-    def retrieve_farthest_uids(self, query_uid: str, query_dino: Tensor, query_valid: Tensor, query_split: str, k: int = 3) -> list[str]:
-        """Training/evaluation counterfactual: bottom-k DINO bank objects."""
-        return self._rank_uids(
-            query_uid, query_dino, query_valid, query_split, k, farthest=True,
-        )
-
-    def _rank_uids(self, query_uid: str, query_dino: Tensor, query_valid: Tensor, query_split: str, k: int, farthest: bool) -> list[str]:
         if query_split not in {"train", "validation", "test"}:
             raise ValueError("unknown query split")
         if k != 3:
@@ -167,7 +156,7 @@ class V5MemoryBank:
         if len(candidates) < k:
             raise ValueError("insufficient leave-one-UID-out sources")
         scored = [(float(1 - torch.dot(query, self.descriptor(uid).to(query))), uid) for uid in candidates]
-        ranked = sorted(scored, reverse=farthest)
+        ranked = sorted(scored)
         return [uid for _, uid in ranked[:k]]
 
 
@@ -245,79 +234,15 @@ class MemoryFirstReader(nn.Module):
         ) * mask
 
 
-class FiLMGatedMemoryReader(nn.Module):
-    """Decode one source-conditioned candidate per neighbour, then gate them."""
-
-    def __init__(self, query_dim: int, hidden_dim: int = 128, normalized_bound: float = 1.0):
-        super().__init__()
-        self.query = nn.Linear(query_dim, hidden_dim)
-        self.source_norm = nn.LayerNorm(hidden_dim)
-        # Bias-free FiLM guarantees an exactly zero output for zero memory.
-        self.film = nn.Linear(hidden_dim, 2 * hidden_dim, bias=False)
-        self.decoder = nn.Sequential(
-            nn.LayerNorm(2 * hidden_dim),
-            nn.Linear(2 * hidden_dim, hidden_dim), nn.SiLU(),
-            nn.Linear(hidden_dim, 3),
-        )
-        self.gate_query = nn.Linear(hidden_dim, hidden_dim, bias=False)
-        self.gate_key = nn.Linear(hidden_dim, hidden_dim, bias=False)
-        self.normalized_bound = float(normalized_bound)
-
-    def forward(self, query: Tensor, memory: Tensor | None, point_mask: Tensor, radius: Tensor) -> Tensor:
-        b, t, n, _ = query.shape
-        if memory is None:
-            return query.new_zeros(b, t, n, 3)
-        if memory.ndim != 5:
-            raise ValueError("FiLM memory must be [B,T,K,M,H]")
-        q = self.query(query).reshape(b * t, n, -1)
-        k = memory.shape[2]
-        source = self.source_norm(memory.mean(3)).reshape(b * t, k, -1)
-        gamma, beta = self.film(source).chunk(2, -1)
-        conditioned = (
-            torch.tanh(gamma)[:, :, None] * q[:, None]
-            + beta[:, :, None]
-        )
-        expanded_q = q[:, None].expand(-1, k, -1, -1)
-        decoded = self.decoder(torch.cat((expanded_q, conditioned), -1))
-        baseline = self.decoder(torch.cat((
-            expanded_q, torch.zeros_like(conditioned),
-        ), -1))
-        candidates = torch.tanh(decoded - baseline)
-
-        valid = point_mask[:, None].expand(-1, t, -1).reshape(b * t, n)
-        pooled_query = (
-            q * valid[..., None]
-        ).sum(1) / valid.sum(1, keepdim=True).clamp_min(1)
-        logits = torch.einsum(
-            "bh,bkh->bk",
-            F.normalize(self.gate_query(pooled_query), dim=-1),
-            F.normalize(self.gate_key(source), dim=-1),
-        )
-        weights = torch.softmax(logits, dim=-1)
-        normalized = torch.einsum("bk,bknc->bnc", weights, candidates).reshape(
-            b, t, n, 3,
-        )
-        mask = point_mask[:, None, :, None].to(normalized.dtype)
-        raw = normalized * self.normalized_bound * radius[:, None, None, None] * mask
-        return (
-            raw - raw.sum(2, keepdim=True) / mask.sum(2, keepdim=True).clamp_min(1)
-        ) * mask
-
-
 class V5MemoryFirstModule(nn.Module):
     """Mandatory compact memory that directly predicts full deformation."""
 
-    def __init__(self, query_dim: int, hidden_dim: int = 128, heads: int = 4, normalized_bound: float = 1.0, reader_variant: str = "attention"):
+    def __init__(self, query_dim: int, hidden_dim: int = 128, heads: int = 4, normalized_bound: float = 1.0):
         super().__init__()
-        if reader_variant not in {"attention", "film_gated"}:
-            raise ValueError("unknown memory reader variant")
         self.source_encoder = CompactSourceEncoder(hidden_dim, heads, tokens=32)
-        self.reader = (
-            FiLMGatedMemoryReader(query_dim, hidden_dim, normalized_bound)
-            if reader_variant == "film_gated" else
-            MemoryFirstReader(query_dim, hidden_dim, heads, normalized_bound)
+        self.reader = MemoryFirstReader(
+            query_dim, hidden_dim, heads, normalized_bound,
         )
-        self.reader_variant = reader_variant
 
     @staticmethod
     def normalized_source(entry: SourcePhase, device: torch.device) -> tuple[Tensor, Tensor]:
@@ -344,8 +269,7 @@ class V5MemoryFirstModule(nn.Module):
                             entry.contact.to(device)[None],
                             entry.point_valid.to(device)[None],
                         )[0])
-                    # multi_mean averages encoded rollout tokens, never raw
-                    # point clouds.  Single-0 has exactly one element here.
+                    # Single-0 has exactly one retained rollout per phase.
                     phases.append(torch.stack(rollout_tokens).mean(0))
                 objects.append(torch.stack(phases))
             rows.append(torch.stack(objects))

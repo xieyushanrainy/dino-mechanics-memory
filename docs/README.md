@@ -6,6 +6,17 @@
   pre-deformation architecture and deformation handoff.
 - `RIGID_MULTIBOUNDARY_DATASET_V2.md`: frozen floor/box dataset contract.
 
+## Working deformation reference
+
+- `STAGE1_DEFORMATION_WORKING_CHECKPOINT.md`: the current visible,
+  anti-collapse deformation checkpoint, its architecture, balanced dataset,
+  loss changes, experiment lineage, metrics, and remaining oracle-gate limits.
+- `../scripts/train_deformation_stage1.csh`: the only supported deformation
+  training/resume launcher.
+
+This is a deformation research reference rather than a replacement for the
+authoritative material-routed pre-deformation architecture above.
+
 The supported runtime path is: frozen global trunk -> DINO-only v3 gate -> V3
 linear rigid correction for confident rigid objects, or frozen-global
 pass-through for soft/uncertain objects. No angular or learned soft corrector is
@@ -13,3 +24,5 @@ part of architecture v2.
 
 Historical designs and failed experiments are under `archive/`. Code needed
 only to reproduce those experiments is under `../archive/experimental_code/`.
+The detailed deformation failure ledger is
+`archive/DEFORMATION_FAILED_EXPERIMENTS.md`.

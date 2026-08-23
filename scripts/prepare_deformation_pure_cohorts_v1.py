@@ -183,13 +183,7 @@ def main() -> int:
             "uids": [row["uid"] for row in splits["train"]],
             "uid_count": len(splits["train"]),
             "environment": "floor_only",
-            "variants": {
-                "single_0": "three phases from retained clean rollout zero",
-                "multi_mean": (
-                    "encode every retained clean floor rollout and average "
-                    "corresponding valid phase token slots"
-                ),
-            },
+            "variant": "single_0: three phases from retained clean rollout zero",
             "deployment_tokens_per_uid": 96,
             "deployment_token_width": 128,
         },

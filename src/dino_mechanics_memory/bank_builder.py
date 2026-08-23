@@ -11,15 +11,9 @@ from .memory import CompactSourceEncoder, PHASES, SourcePhase, V5MemoryBank, V5M
 
 
 @torch.no_grad()
-def build_training_bank(root, manifest, output: str | Path, seed: int = 42, variant: str = "single_0", soft_only: bool = False, permitted_uids: Iterable[str] | None = None) -> V5MemoryBank:
-    """Build a training-only bank for Single-0 or encoded-token Multi-mean."""
-    if variant not in {"single_0", "multi_mean"}:
-        raise ValueError("bank variant must be single_0 or multi_mean")
-    families = ("soft_body",) if soft_only else (
-        ("rigid", "soft_body")
-        if manifest.get("name") in {"dmm_external_force_v1", "dmm_deformation_pure_cohorts_v1_candidate"}
-        else ("soft_body",)
-    )
+def build_training_bank(root, manifest, output: str | Path, seed: int = 42, permitted_uids: Iterable[str] | None = None) -> V5MemoryBank:
+    """Build the retained pure-soft, rollout-zero Stage-1 bank."""
+    families = ("soft_body",)
     # Retrieval requires one object descriptor, not a pointwise DINO copy in
     # every source phase.  Keep that descriptor only in the first phase.
     compact_dino = True
@@ -33,10 +27,9 @@ def build_training_bank(root, manifest, output: str | Path, seed: int = 42, vari
     entries = []
     for uid in selected_uids:
         indices = sorted(source.by_uid[uid], key=lambda index: source.rows[index]["rollout"])
-        if variant == "single_0":
-            indices = [index for index in indices if source.rows[index]["rollout"] == 0]
-            if len(indices) != 1:
-                raise ValueError(f"{uid} must have exactly one retained rollout zero")
+        indices = [index for index in indices if source.rows[index]["rollout"] == 0]
+        if len(indices) != 1:
+            raise ValueError(f"{uid} must have exactly one retained rollout zero")
         for index in indices:
             sample = source[index]
             batch = {
@@ -82,9 +75,8 @@ def build_training_bank(root, manifest, output: str | Path, seed: int = 42, vari
                     descriptor_uses_point_valid=not compact_dino,
                 ))
             # Graphs are only needed to derive this rollout's phase labels.
-            # Do not retain all 976 rollout graphs while building Multi-mean.
             source._graphs.pop((uid, source.rows[index]["environment"], source.rows[index]["rollout"]), None)
-    bank = V5MemoryBank(entries, selected_uids, variant=variant)
+    bank = V5MemoryBank(entries, selected_uids)
     bank.save(output)
     return bank
 
@@ -93,7 +85,7 @@ def build_training_bank(root, manifest, output: str | Path, seed: int = 42, vari
 def export_deployed_tokens(bank_path: str | Path, checkpoint_path: str | Path, output: str | Path, hidden_dim: int = 128, heads: int = 4) -> dict:
     """Export only the trained compact mechanics tokens, never raw DINO or source inputs."""
     raw = torch.load(bank_path, map_location="cpu", weights_only=False)
-    bank = V5MemoryBank(raw["entries"], raw["manifest"]["uids"], raw["manifest"]["variant"])
+    bank = V5MemoryBank(raw["entries"], raw["manifest"]["uids"])
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     encoder = CompactSourceEncoder(hidden_dim=hidden_dim, heads=heads)
     prefix = "memory.source_encoder."

@@ -1,5 +1,8 @@
 # Failed and superseded experiment ledger
 
+For the detailed deformation experiment chronology, metrics, dispositions, and
+retained lessons, see `DEFORMATION_FAILED_EXPERIMENTS.md`.
+
 This ledger explains why archived paths are not part of final architecture v2.
 Archived code is in `../../archive/experimental_code/scripts/`.
 
@@ -24,12 +27,15 @@ Archived code is in `../../archive/experimental_code/scripts/`.
 
 ## Deformation experiments
 
-The direction curriculum, single-object overfits, oracle gate, rebalance,
-anti-collapse and hard-UID runs were diagnostic studies against the original
-rigid-path/interaction contract. They do not establish a final deformation
-model, and their checkpoints are incompatible with the new routed-pose input.
-Their documents and launchers are archived pending a clean interaction-v2
-retrain.
+The single-object overfits, weighted rebalance, hard-UID, FiLM/counterfactual,
+anti-collapse baseline, and Stage-2 refinement were diagnostic studies against
+the original rigid-path/interaction contract. Their launchers remain archived.
+
+Stage 1 of the direction curriculum is the sole retained working deformation
+reference because it preserves visible amplitude while improving vector and
+direction metrics. Its clean launcher is `../../scripts/train_deformation_stage1.csh`.
+It still uses the old frozen angular rigid stack and an oracle rigidity label,
+so it is not yet compatible with the new routed-pose deployment architecture.
 
 ## Retained evidence, not dependencies
 

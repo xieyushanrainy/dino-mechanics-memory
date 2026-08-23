@@ -10,6 +10,7 @@ from .data import load_manifest
 from .provenance import file_sha256
 from .training import (
     TrainOptions,
+    train_deformation_stage1,
     train_shared_global,
 )
 
@@ -18,7 +19,7 @@ def _read_config(path: str | None) -> V5Config:
     return V5Config() if path is None else V5Config.from_dict(json.loads(Path(path).read_text()))
 
 
-def _options(args) -> TrainOptions:
+def _options(args, deformation_stage1: bool = False) -> TrainOptions:
     return TrainOptions(
         epochs=args.epochs, draws_per_epoch=args.draws,
         learning_rate=args.lr, patience=args.patience,
@@ -28,6 +29,14 @@ def _options(args) -> TrainOptions:
         min_learning_rate=args.min_lr,
         global_com_weight=args.global_com_weight,
         global_rotation_weight=args.global_rotation_weight,
+        soft_amplitude_weight=(0.5 if deformation_stage1 else 0.0),
+        soft_direction_weight=(0.5 if deformation_stage1 else 0.0),
+        checkpoint_min_soft_amplitude_fraction=(
+            0.4 if deformation_stage1 else None
+        ),
+        checkpoint_min_soft_direction_cosine=(
+            0.35 if deformation_stage1 else None
+        ),
     )
 
 
@@ -44,8 +53,6 @@ def main(argv=None):
     bank.add_argument("--manifest", required=True)
     bank.add_argument("--output", required=True)
     bank.add_argument("--seed", type=int, default=42, choices=(42, 123, 456))
-    bank.add_argument("--variant", required=True, choices=("single_0", "multi_mean"))
-    bank.add_argument("--soft-only", action="store_true")
     bank.add_argument("--uids-json")
     export = sub.add_parser("export-deployed-tokens")
     export.add_argument("--bank", required=True)
@@ -54,9 +61,9 @@ def main(argv=None):
     export.add_argument("--config", required=True)
 
     train = sub.add_parser("train")
-    # Interaction and deformation commands are intentionally disabled until
-    # their inputs are migrated to the final v2 routed-pose contract.
-    train.add_argument("stage", choices=("shared-global",))
+    train.add_argument(
+        "stage", choices=("shared-global", "deformation-stage1"),
+    )
     train.add_argument("--dataset", required=True)
     train.add_argument("--manifest", required=True)
     train.add_argument("--output", required=True)
@@ -74,6 +81,11 @@ def main(argv=None):
     train.add_argument("--min-lr", type=float, default=1e-6)
     train.add_argument("--global-com-weight", type=float, default=1.0)
     train.add_argument("--global-rotation-weight", type=float, default=2.0)
+    train.add_argument("--global-checkpoint")
+    train.add_argument("--linear-checkpoint")
+    train.add_argument("--angular-checkpoint")
+    train.add_argument("--interaction-checkpoint")
+    train.add_argument("--bank")
 
     args = parser.parse_args(argv)
     if args.command == "init-config":
@@ -104,8 +116,8 @@ def main(argv=None):
             uid_payload = json.loads(Path(args.uids_json).read_text())
             permitted_uids = uid_payload["uids"] if isinstance(uid_payload, dict) else uid_payload
         built = build_training_bank(
-            args.dataset, manifest, args.output, args.seed, args.variant,
-            soft_only=args.soft_only, permitted_uids=permitted_uids,
+            args.dataset, manifest, args.output, args.seed,
+            permitted_uids=permitted_uids,
         )
         print(json.dumps(built.manifest(), indent=2))
         return 0
@@ -122,8 +134,35 @@ def main(argv=None):
     if manifest["manifest_content_sha256"] != config.training.split_content_sha256:
         parser.error("config split_content_sha256 does not match the manifest")
     common = (args.dataset, manifest, args.output, args.seed)
-    keyword = {"config": config, "options": _options(args), "device": args.device}
-    score = train_shared_global(*common, **keyword)
+    if args.stage == "shared-global":
+        keyword = {
+            "config": config, "options": _options(args), "device": args.device,
+        }
+        score = train_shared_global(*common, **keyword)
+    else:
+        required = {
+            "--global-checkpoint": args.global_checkpoint,
+            "--linear-checkpoint": args.linear_checkpoint,
+            "--angular-checkpoint": args.angular_checkpoint,
+            "--interaction-checkpoint": args.interaction_checkpoint,
+            "--bank": args.bank,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            parser.error(
+                "deformation-stage1 requires " + ", ".join(missing)
+            )
+        score = train_deformation_stage1(
+            *common,
+            args.global_checkpoint,
+            args.linear_checkpoint,
+            args.angular_checkpoint,
+            args.interaction_checkpoint,
+            args.bank,
+            config=config,
+            options=_options(args, deformation_stage1=True),
+            device=args.device,
+        )
     print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
     return 0
 
