@@ -7,6 +7,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from .contact_corrector import point_plane_distance
+from .canonical_geometry import rotation_chordal, rotation_matrix_to_vector
 from .floor_boundary_graph import BOUNDARY_KEYS, floor_as_boundary
 from .model import centered_reference, reconstruct_positions
 from .rigidity_gate import masked_mean_std
@@ -19,9 +20,9 @@ DEDICATED_SOFT_ROOTS = {
 
 
 class CausalDinoGeometryGate(nn.Module):
-    """Object material gate using only pre-correction causal features."""
+    """Object material gate using only DINO and static shape features."""
 
-    contract_version = "causal_dino_geometry_material_gate_v1"
+    contract_version = "causal_dino_static_geometry_material_gate_v2"
 
     def __init__(
         self, dino_dim: int, geometry_dim: int,
@@ -46,19 +47,54 @@ class CausalDinoGeometryGate(nn.Module):
         return self.classifier(torch.cat((self.dino(dino), self.geometry(geometry)), -1)).squeeze(-1)
 
 
+class CausalDinoOnlyGate(nn.Module):
+    """Material gate with no geometry, trajectory, force, or expert inputs."""
+
+    contract_version = "causal_dino_only_material_gate_v3"
+
+    def __init__(self, dino_dim: int, hidden_dim: int = 64, dropout: float = 0.1):
+        super().__init__()
+        self.dino_dim = int(dino_dim)
+        self.classifier = nn.Sequential(
+            nn.LayerNorm(dino_dim), nn.Linear(dino_dim, hidden_dim), nn.SiLU(),
+            nn.Dropout(dropout), nn.Linear(hidden_dim, 1),
+        )
+
+    def forward(self, dino: Tensor) -> Tensor:
+        return self.classifier(dino).squeeze(-1)
+
+
+@torch.no_grad()
+def causal_dino_features(batch: dict) -> Tensor:
+    point_mask = batch["input_mask"]
+    return masked_mean_std(batch["dino"], point_mask & batch["dino_valid"], (1,))
+
+
 @torch.no_grad()
 def causal_material_features(batch: dict, global_output, reference_shape: Tensor, radius: Tensor):
+    del global_output  # No predicted trajectory/force-dependent hidden state enters the gate.
     point_mask = batch["input_mask"]
-    dino_mask = point_mask & batch["dino_valid"]
-    dino = masked_mean_std(batch["dino"], dino_mask, (1,))
+    dino = causal_dino_features(batch)
+    centred = reference_shape / radius[:, None, None]
+    valid = point_mask[..., None]
+    lower = centred.masked_fill(~valid, torch.inf).amin(1)
+    upper = centred.masked_fill(~valid, -torch.inf).amax(1)
+    geometry = torch.cat((lower, upper, radius[:, None]), -1)
+    return dino, geometry
+
+
+@torch.no_grad()
+def legacy_material_features(batch: dict, global_output, reference_shape: Tensor, radius: Tensor):
+    """Compatibility path for inspecting the superseded v1 gate only."""
+    point_mask = batch["input_mask"]
+    dino = masked_mean_std(batch["dino"], point_mask & batch["dino_valid"], (1,))
     physical_mask = point_mask[:, None].expand(-1, global_output.physical_hidden.shape[1], -1)
     physical = masked_mean_std(global_output.physical_hidden, physical_mask, (1, 2))
     centred = reference_shape / radius[:, None, None]
     valid = point_mask[..., None]
     lower = centred.masked_fill(~valid, torch.inf).amin(1)
     upper = centred.masked_fill(~valid, -torch.inf).amax(1)
-    geometry = torch.cat((physical, lower, upper, radius[:, None]), -1)
-    return dino, geometry
+    return dino, torch.cat((physical, lower, upper, radius[:, None]), -1)
 
 
 @dataclass
@@ -173,6 +209,86 @@ def soft_rebound_loss(
 
 
 @dataclass
+class SoftSE3Loss:
+    total: Tensor
+    rebound: SoftReboundLoss
+    rotation: Tensor
+    angular_velocity: Tensor
+    angular_path: Tensor
+    under_rotation: Tensor
+    pre_contact_angular_change: Tensor
+    rotation_confidence: Tensor
+
+    def metrics(self):
+        values = {f"rebound_{name}": value for name, value in self.rebound.metrics().items()}
+        values.update({
+            name: value for name, value in self.__dict__.items()
+            if name not in {"total", "rebound"}
+        })
+        return values
+
+
+def soft_se3_contact_loss(
+    output, target_position: Tensor, target_mask: Tensor, targets,
+    proposal_com: Tensor, proposal_rotation: Tensor, radius: Tensor,
+    observed_com: Tensor, boundary_point: Tensor, boundary_normal: Tensor,
+    boundary_mask: Tensor, contact_fraction: float = 0.02,
+) -> SoftSE3Loss:
+    """Joint soft translation/rotation objective with deformation-aware SO(3)."""
+    rebound = soft_rebound_loss(
+        output, target_position, target_mask, proposal_com, radius, observed_com,
+        boundary_point, boundary_normal, boundary_mask, contact_fraction,
+    )
+    frame_valid = target_mask.any(2)
+    distance = point_plane_distance(target_position, boundary_point, boundary_normal)
+    valid_boundary = target_mask[..., None] & boundary_mask[:, None, None]
+    contact = distance.masked_fill(~valid_boundary, torch.inf).amin((2, 3)) <= contact_fraction * radius[:, None]
+    occurred = contact.long().cumsum(1).gt(0)
+
+    # Kabsch displacement is the non-rigid residual. Downweight orientation
+    # targets when deformation makes a single object rotation ambiguous.
+    residual = torch.linalg.vector_norm(targets.displacement, dim=-1) / radius[:, None, None]
+    residual = (residual * target_mask).sum(2) / target_mask.sum(2).clamp_min(1)
+    confidence = 1.0 / (1.0 + (residual / 0.15).square())
+    rotation_weight = confidence * targets.valid_rotation * frame_valid * occurred
+    rotation_error = rotation_chordal(output.rotation, targets.rotation)
+    rotation = (rotation_error * rotation_weight).sum() / rotation_weight.sum().clamp_min(1e-6)
+
+    def omega(value):
+        relative = value[:, :-1].transpose(-1, -2) @ value[:, 1:]
+        return rotation_matrix_to_vector(relative)
+
+    predicted_omega, target_omega = omega(output.rotation), omega(targets.rotation)
+    pair_weight = torch.minimum(confidence[:, 1:], confidence[:, :-1])
+    pair_weight = pair_weight * targets.valid_rotation[:, 1:] * targets.valid_rotation[:, :-1] * occurred[:, 1:]
+    omega_error = F.smooth_l1_loss(
+        predicted_omega, target_omega, reduction="none", beta=0.01,
+    ).sum(-1)
+    angular_velocity = (omega_error * pair_weight).sum() / pair_weight.sum().clamp_min(1e-6)
+    predicted_path = (torch.linalg.vector_norm(predicted_omega, dim=-1) * pair_weight).sum(1)
+    target_path = (torch.linalg.vector_norm(target_omega, dim=-1) * pair_weight).sum(1)
+    normalizer = pair_weight.sum(1).clamp_min(1)
+    angular_path = F.smooth_l1_loss(
+        predicted_path / normalizer, target_path / normalizer,
+        reduction="mean", beta=0.01,
+    )
+    under_rotation = (torch.relu((target_path - predicted_path) / normalizer - 0.005).square()).mean()
+    pre_contact = (~occurred) & frame_valid
+    pre_change = rotation_chordal(output.rotation, proposal_rotation)
+    pre_contact_angular_change = (pre_change * pre_contact).sum() / pre_contact.sum().clamp_min(1)
+    total = (
+        rebound.total + rotation + 2.0 * angular_velocity
+        + angular_path + 2.0 * under_rotation
+        + 0.25 * pre_contact_angular_change
+    )
+    return SoftSE3Loss(
+        total, rebound, rotation, angular_velocity, angular_path,
+        under_rotation, pre_contact_angular_change,
+        (confidence * frame_valid).sum() / frame_valid.sum().clamp_min(1),
+    )
+
+
+@dataclass
 class RoutedContactOutput:
     position: Tensor
     com: Tensor
@@ -190,7 +306,8 @@ class MaterialRoutedLinearContact(nn.Module):
     contract_version = "material_routed_linear_contact_mvp_v1"
 
     def __init__(self, physical, rigid_expert, soft_expert, gate,
-                 rigid_threshold: float, soft_threshold: float):
+                 rigid_threshold: float, soft_threshold: float,
+                 feature_contract: str = "static_v2"):
         super().__init__()
         if not 0 <= rigid_threshold < soft_threshold <= 1:
             raise ValueError("material routing thresholds must satisfy 0 <= rigid < soft <= 1")
@@ -200,6 +317,7 @@ class MaterialRoutedLinearContact(nn.Module):
         self.gate = gate
         self.rigid_threshold = float(rigid_threshold)
         self.soft_threshold = float(soft_threshold)
+        self.feature_contract = feature_contract
 
     def forward(self, **inputs) -> RoutedContactOutput:
         global_output = self.physical(**inputs)
@@ -219,8 +337,12 @@ class MaterialRoutedLinearContact(nn.Module):
             global_output.physical_hidden, inputs["input_mask"], radius,
             observed_com, **boundaries,
         )
-        dino, geometry = causal_material_features(inputs, global_output, shape, radius)
-        probability = self.gate(dino, geometry).sigmoid()
+        if self.feature_contract == "dino_only_v3":
+            probability = self.gate(causal_dino_features(inputs)).sigmoid()
+        else:
+            feature_fn = legacy_material_features if self.feature_contract == "legacy_v1" else causal_material_features
+            dino, geometry = feature_fn(inputs, global_output, shape, radius)
+            probability = self.gate(dino, geometry).sigmoid()
         route = torch.where(
             probability <= self.rigid_threshold, torch.zeros_like(probability, dtype=torch.long),
             torch.where(
@@ -272,9 +394,15 @@ def load_material_routed_contact(
     soft = UnifiedSE3ContactCorrectorV3(
         config.model.hidden_dim, boundary_top_k=config.model.boundary_top_k,
     ).to(device)
-    soft_state = load_v5_stage(
-        soft, soft_checkpoint, "soft_rebound_linear_expert_mvp_v1", device,
-    )
+    soft_header = torch.load(soft_checkpoint, map_location="cpu", weights_only=False)
+    soft_stage = soft_header.get("stage")
+    if soft_stage not in {
+        "soft_rebound_linear_expert_mvp_v1",
+        "soft_rebound_angular_joint_expert_v2",
+        "soft_rebound_angular_joint_expert_fresh_v2",
+    }:
+        raise ValueError("unsupported soft expert stage")
+    soft_state = load_v5_stage(soft, soft_checkpoint, soft_stage, device)
     seeds = {int(s.get("seed", -1)) for s in (global_state, rigid_state, soft_state)}
     if len(seeds) != 1:
         raise ValueError("global, rigid and soft expert checkpoints must share one seed")
@@ -285,13 +413,25 @@ def load_material_routed_contact(
     if protected.get("shared_physical") != physical_hash or protected.get("rigid_linear_expert") != rigid_hash:
         raise ValueError("soft expert does not protect the selected trunk and rigid expert")
     gate_state = torch.load(gate_checkpoint, map_location=device, weights_only=False)
-    if gate_state.get("contract") != CausalDinoGeometryGate.contract_version:
+    gate_contract = gate_state.get("contract")
+    if gate_contract not in {
+        CausalDinoGeometryGate.contract_version,
+        "causal_dino_geometry_material_gate_v1",
+        CausalDinoOnlyGate.contract_version,
+    }:
         raise ValueError("unsupported material gate checkpoint")
     dimensions = gate_state["dimensions"]
-    gate = CausalDinoGeometryGate(dimensions["dino"], dimensions["geometry"]).to(device)
+    gate = (
+        CausalDinoOnlyGate(dimensions["dino"]).to(device)
+        if gate_contract == CausalDinoOnlyGate.contract_version
+        else CausalDinoGeometryGate(dimensions["dino"], dimensions["geometry"]).to(device)
+    )
     gate.load_state_dict(gate_state["model"], strict=True)
     routed = MaterialRoutedLinearContact(
         physical, rigid, soft, gate, rigid_threshold, soft_threshold,
+        "dino_only_v3" if gate_contract == CausalDinoOnlyGate.contract_version
+        else "legacy_v1" if gate_contract == "causal_dino_geometry_material_gate_v1"
+        else "static_v2",
     ).to(device)
     freeze(routed); routed.eval()
     return routed, {

@@ -414,7 +414,7 @@ def _scheduled_weight(start: float, end: float | None, epoch: int, epochs: int) 
     return float(start + progress * (end - start))
 
 
-def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device, step, output: Path, seed: int, config: V5Config, options: TrainOptions, protected=(), metadata=None):
+def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device, step, output: Path, seed: int, config: V5Config, options: TrainOptions, protected=(), metadata=None, include_initial_checkpoint: bool = False):
     run_started = time.monotonic()
     output.mkdir(parents=True, exist_ok=True)
     optimizer = _optimizer(module, options)
@@ -490,6 +490,41 @@ def _fit(stage: str, module: nn.Module, train_loader, validation_loader, device,
             atomic_json_save({"stage": stage, "seed": seed, "best_validation": best}, output / "complete.json")
             return best
         print(f"[{stage} seed={seed}] resuming after epoch {start_epoch - 1}", flush=True)
+    elif include_initial_checkpoint:
+        validation_score, validation_metrics = _run_batches(
+            module, validation_loader, device, step, None,
+            options.accumulation, options.max_batches,
+        )
+        best = validation_score
+        best_selection_key = _checkpoint_selection_key(
+            validation_score, validation_metrics, options,
+        )
+        history.append({
+            "epoch": 0, "train": None, "validation": validation_score,
+            "learning_rate": optimizer.param_groups[0]["lr"],
+            "train_metrics": {}, "validation_metrics": validation_metrics,
+            "epoch_seconds": 0.0, "elapsed_seconds": time.monotonic() - run_started,
+            "checkpoint_selection": {
+                "key": list(best_selection_key), "constraints_feasible": best_selection_key[0] == 0,
+                "minimum_soft_amplitude_fraction": options.checkpoint_min_soft_amplitude_fraction,
+                "minimum_soft_direction_cosine": options.checkpoint_min_soft_direction_cosine,
+            },
+        })
+        atomic_save({
+            "contract": "v5_random_initialization_stage_v1",
+            "architecture_contract": getattr(module, "contract_version", None),
+            "stage": stage, "seed": seed, "epoch": 0,
+            "model": module.state_dict(), "validation": validation_score,
+            "checkpoint_selection_key": list(best_selection_key),
+            "checkpoint_constraints_feasible": best_selection_key[0] == 0,
+            "config": config.to_dict(), "options": options.__dict__,
+            "validation_metrics": validation_metrics,
+            "protected": protected_hashes, "metadata": dict(metadata or {}),
+        }, output / "best.pt")
+        print(
+            f"[{stage} seed={seed}] epoch=0 baseline validation={validation_score:.6f}",
+            flush=True,
+        )
     for epoch in range(start_epoch, options.epochs + 1):
         module.training_epoch = epoch
         if hasattr(train_loader.sampler, "set_epoch"):
