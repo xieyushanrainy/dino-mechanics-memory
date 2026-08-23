@@ -1,0 +1,28 @@
+from types import SimpleNamespace
+
+from dino_mechanics_memory.cli import _material_options
+
+
+def arguments(stage):
+    return SimpleNamespace(
+        stage=stage, epochs=120, draws=320, lr=3e-4, patience=20,
+        accumulation=4, max_batches=None, lr_plateau_patience=3,
+        lr_plateau_factor=0.5, min_lr=1e-6, global_com_weight=1.0,
+        global_rotation_weight=2.0,
+    )
+
+
+def test_mvp_cli_selects_causal_envelope_without_ground_truth_constraints():
+    options = _material_options(arguments("material-routed-deformation-mvp"))
+    assert options.causal_envelope_peak_fraction == 0.05
+    assert options.soft_amplitude_weight == 0
+    assert options.soft_direction_weight == 0
+    assert options.checkpoint_min_soft_amplitude_fraction is None
+    assert options.checkpoint_min_soft_direction_cosine is None
+
+
+def test_original_material_stage_retains_ground_truth_objective():
+    options = _material_options(arguments("material-routed-deformation"))
+    assert options.causal_envelope_peak_fraction is None
+    assert options.soft_amplitude_weight == 0.5
+    assert options.soft_direction_weight == 0.5

@@ -46,6 +46,14 @@ def _options(
     )
 
 
+def _material_options(args) -> TrainOptions:
+    return _options(
+        args,
+        deformation_stage1=args.stage == "material-routed-deformation",
+        causal_envelope=args.stage == "material-routed-deformation-mvp",
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="V5 Memory-first causal deformation")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,11 +180,7 @@ def main(argv=None):
             args.interaction_checkpoint,
             args.bank,
             config=config,
-            options=_options(
-                args,
-                deformation_stage1=args.stage == "material-routed-deformation",
-                causal_envelope=args.stage == "material-routed-deformation-mvp",
-            ),
+            options=_options(args, deformation_stage1=True),
             device=args.device,
         )
     else:
@@ -198,7 +202,7 @@ def main(argv=None):
             args.gate_checkpoint, routing["rigid_threshold"],
             routing["soft_threshold"], args.bank,
             config=config,
-            options=_options(args, deformation_stage1=True),
+            options=_material_options(args),
             device=args.device,
         )
     print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
