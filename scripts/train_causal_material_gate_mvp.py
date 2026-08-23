@@ -33,6 +33,14 @@ def atomic_json(value, path: Path):
     temporary.write_text(json.dumps(value, indent=2) + "\n"); os.replace(temporary, path)
 
 
+def rollout_identity(sample: dict) -> str:
+    """Stable rollout identity from the public dataset sample contract."""
+    episode = sample.get("episode_id")
+    if not isinstance(episode, str) or not episode:
+        raise ValueError("material gate sample is missing episode_id")
+    return episode.rsplit("__", 1)[-1]
+
+
 def selected_manifest(manifest, cohort_manifest):
     value = copy.deepcopy(manifest)
     for split in ("train", "validation", "test"):
@@ -68,7 +76,7 @@ def build_cache(args, manifest, protected, device):
             for environment, indices in sorted(source.by_uid_environment[uid].items()):
                 for index in indices:
                     batch = source[index]
-                    rollout = batch["rollout"]
+                    rollout = rollout_identity(batch)
                     batch = {key: (value[None] if torch.is_tensor(value) else [value]) for key, value in batch.items()}
                     batch = move(batch, device)
                     dino = causal_dino_features(batch)

@@ -7,7 +7,7 @@ from dino_mechanics_memory.material_routed_contact import (
     soft_se3_contact_loss,
 )
 from dino_mechanics_memory.unified_contact_corrector import UnifiedContactOutput
-from train_causal_material_gate_mvp import conservative_abstention_thresholds
+from train_causal_material_gate_mvp import conservative_abstention_thresholds, rollout_identity
 
 
 def output(com, minimum_distance):
@@ -71,6 +71,10 @@ def test_conservative_calibration_abstains_on_ambiguous_rigid_probability():
     assert rigid_to_soft == 0
     assert soft_to_rigid == 0
     assert coverage < 1
+
+
+def test_gate_cache_uses_public_episode_identity_contract():
+    assert rollout_identity({"episode_id": "uid__box__impulse_7"}) == "impulse_7"
 
 
 def test_soft_rebound_loss_is_finite_without_contact():
