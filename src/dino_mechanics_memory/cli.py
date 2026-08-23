@@ -11,8 +11,6 @@ from .provenance import file_sha256
 from .training import (
     TrainOptions,
     train_shared_global,
-    train_shared_interaction,
-    train_shared_memory_first,
 )
 
 
@@ -30,25 +28,6 @@ def _options(args) -> TrainOptions:
         min_learning_rate=args.min_lr,
         global_com_weight=args.global_com_weight,
         global_rotation_weight=args.global_rotation_weight,
-        rigid_deformation_weight=args.rigid_deformation_weight,
-        oracle_deformation_gate=args.oracle_deformation_gate,
-        micro_overfit_uid_file=args.micro_overfit_uid_file,
-        micro_overfit_query_uid_file=args.micro_overfit_query_uid_file,
-        soft_only_deformation=args.soft_only_deformation,
-        hard_uid_file=args.hard_uid_file,
-        hard_uid_fraction=args.hard_uid_fraction,
-        film_gated_memory=args.film_gated_memory,
-        counterfactual_margin=args.counterfactual_margin,
-        counterfactual_weight=args.counterfactual_weight,
-        soft_amplitude_weight=args.soft_amplitude_weight,
-        soft_direction_weight=args.soft_direction_weight,
-        soft_amplitude_end_weight=args.soft_amplitude_end_weight,
-        soft_direction_end_weight=args.soft_direction_end_weight,
-        soft_amplitude_floor=args.soft_amplitude_floor,
-        soft_amplitude_floor_weight=args.soft_amplitude_floor_weight,
-        checkpoint_min_soft_amplitude_fraction=args.checkpoint_min_soft_amplitude_fraction,
-        checkpoint_min_soft_direction_cosine=args.checkpoint_min_soft_direction_cosine,
-        memory_first_initial_checkpoint=args.initial_checkpoint,
     )
 
 
@@ -75,7 +54,9 @@ def main(argv=None):
     export.add_argument("--config", required=True)
 
     train = sub.add_parser("train")
-    train.add_argument("stage", choices=("shared-global", "shared-interaction", "shared-memory-first"))
+    # Interaction and deformation commands are intentionally disabled until
+    # their inputs are migrated to the final v2 routed-pose contract.
+    train.add_argument("stage", choices=("shared-global",))
     train.add_argument("--dataset", required=True)
     train.add_argument("--manifest", required=True)
     train.add_argument("--output", required=True)
@@ -93,30 +74,6 @@ def main(argv=None):
     train.add_argument("--min-lr", type=float, default=1e-6)
     train.add_argument("--global-com-weight", type=float, default=1.0)
     train.add_argument("--global-rotation-weight", type=float, default=2.0)
-    train.add_argument("--rigid-deformation-weight", type=float)
-    train.add_argument("--oracle-deformation-gate", action="store_true")
-    train.add_argument("--micro-overfit-uid-file")
-    train.add_argument("--micro-overfit-query-uid-file")
-    train.add_argument("--soft-only-deformation", action="store_true")
-    train.add_argument("--hard-uid-file")
-    train.add_argument("--hard-uid-fraction", type=float, default=0.2)
-    train.add_argument("--film-gated-memory", action="store_true")
-    train.add_argument("--counterfactual-margin", type=float, default=0.05)
-    train.add_argument("--counterfactual-weight", type=float, default=0.2)
-    train.add_argument("--soft-amplitude-weight", type=float, default=0.0)
-    train.add_argument("--soft-direction-weight", type=float, default=0.0)
-    train.add_argument("--soft-amplitude-end-weight", type=float)
-    train.add_argument("--soft-direction-end-weight", type=float)
-    train.add_argument("--soft-amplitude-floor", type=float)
-    train.add_argument("--soft-amplitude-floor-weight", type=float, default=0.0)
-    train.add_argument("--checkpoint-min-soft-amplitude-fraction", type=float)
-    train.add_argument("--checkpoint-min-soft-direction-cosine", type=float)
-    train.add_argument("--initial-checkpoint")
-    train.add_argument("--global-checkpoint")
-    train.add_argument("--linear-checkpoint")
-    train.add_argument("--angular-checkpoint")
-    train.add_argument("--interaction-checkpoint")
-    train.add_argument("--bank")
 
     args = parser.parse_args(argv)
     if args.command == "init-config":
@@ -166,23 +123,7 @@ def main(argv=None):
         parser.error("config split_content_sha256 does not match the manifest")
     common = (args.dataset, manifest, args.output, args.seed)
     keyword = {"config": config, "options": _options(args), "device": args.device}
-    if args.stage == "shared-global":
-        score = train_shared_global(*common, **keyword)
-    elif args.stage == "shared-interaction":
-        if not all((args.global_checkpoint, args.linear_checkpoint, args.angular_checkpoint)):
-            parser.error("shared-interaction requires global, linear and angular checkpoints")
-        score = train_shared_interaction(
-            *common, args.global_checkpoint, args.linear_checkpoint,
-            args.angular_checkpoint, **keyword,
-        )
-    else:
-        if not all((args.global_checkpoint, args.linear_checkpoint, args.angular_checkpoint, args.interaction_checkpoint, args.bank)):
-            parser.error("shared-memory-first requires global, linear, angular and interaction checkpoints plus a bank")
-        score = train_shared_memory_first(
-            *common, args.global_checkpoint, args.linear_checkpoint,
-            args.angular_checkpoint, args.interaction_checkpoint, args.bank,
-            **keyword,
-        )
+    score = train_shared_global(*common, **keyword)
     print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
     return 0
 

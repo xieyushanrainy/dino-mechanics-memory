@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate the frozen-global -> unified SE(3) rigid contact pipeline."""
+"""Evaluate the final frozen-global -> V3 linear-only rigid expert."""
 from __future__ import annotations
 
 import argparse
@@ -15,10 +15,7 @@ from dino_mechanics_memory.contact_corrector import point_plane_distance
 from dino_mechanics_memory.data import dataset, load_manifest, model_inputs, targets_and_stages
 from dino_mechanics_memory.model import centered_reference
 from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
-from dino_mechanics_memory.unified_contact_corrector import (
-    UnifiedSE3ContactCorrector, UnifiedSE3ContactCorrectorV2,
-    UnifiedSE3ContactCorrectorV3,
-)
+from dino_mechanics_memory.unified_contact_corrector import UnifiedSE3ContactCorrectorV3
 from dino_mechanics_memory.validation_panels import classify_boundary_panel
 
 
@@ -32,8 +29,6 @@ def main() -> None:
     for name in ("dataset", "manifest", "config", "global-checkpoint", "corrector-checkpoint", "output"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--architecture", choices=("v1", "v2", "v3"), default="v1")
-    parser.add_argument("--checkpoint-stage", choices=("linear", "angular", "joint"), default="joint")
     args = parser.parse_args()
     device = torch.device(args.device)
     manifest = load_manifest(args.manifest)
@@ -41,22 +36,12 @@ def main() -> None:
     physical, _ = build_shared_modules(config, device)
     load_v5_stage(physical, args.global_checkpoint, "shared_global", device)
     physical.eval()
-    corrector_class = {
-        "v1": UnifiedSE3ContactCorrector,
-        "v2": UnifiedSE3ContactCorrectorV2,
-        "v3": UnifiedSE3ContactCorrectorV3,
-    }[args.architecture]
-    corrector = corrector_class(
+    corrector = UnifiedSE3ContactCorrectorV3(
         config.model.hidden_dim, boundary_top_k=config.model.boundary_top_k,
     ).to(device)
-    expected_stage = {
-        "v1": "unified_se3_contact_corrector",
-        "v2": "unified_se3_contact_corrector_v2",
-        "v3": f"unified_se3_contact_v3_{args.checkpoint_stage}",
-    }[args.architecture]
     state = load_v5_stage(
         corrector, args.corrector_checkpoint,
-        expected_stage, device,
+        "unified_se3_contact_v3_linear", device,
     )
     corrector.eval()
     validation = dataset(
@@ -99,7 +84,7 @@ def main() -> None:
             )
             for name, rotation, position, com in (
                 ("baseline", baseline.rotation, baseline.position, baseline.com),
-                ("unified", corrected.rotation, corrected.position, corrected.com),
+                ("linear_v3", corrected.rotation, corrected.position, corrected.com),
             ):
                 point = torch.linalg.vector_norm(position - batch["target"], dim=-1) / radius[:, None, None]
                 point = float((point * batch["target_mask"]).sum() / batch["target_mask"].sum().clamp_min(1))
@@ -135,7 +120,7 @@ def main() -> None:
     mean = lambda values: {key: sum(items) / len(items) for key, items in values.items()}
     report = {
         "seed": state["seed"], "split": "validation", "test_data_used": False,
-        "pipeline": f"frozen_global_then_unified_se3_contact_{args.architecture}",
+        "pipeline": "frozen_global_then_v3_linear_contact_v2",
         "metrics": {name: mean(values) for name, values in groups.items()},
         "panels": {name: mean(values) for name, values in panels.items()},
     }

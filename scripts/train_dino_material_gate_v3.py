@@ -144,10 +144,6 @@ def main():
     parser = argparse.ArgumentParser()
     for name in ("dataset", "manifest", "cohort-manifest", "config", "output", "cache"):
         parser.add_argument(f"--{name}", required=True, type=Path)
-    # Accepted only so an older launcher fails neither parsing nor provenance;
-    # these downstream artifacts never enter the v2 gate or feature cache.
-    for name in ("global-checkpoint", "rigid-checkpoint", "soft-checkpoint"):
-        parser.add_argument(f"--{name}", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--seed", type=int, default=42); parser.add_argument("--device", default="cuda")
     parser.add_argument("--epochs", type=int, default=100); parser.add_argument("--patience", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=64); parser.add_argument("--lr", type=float, default=3e-4)
@@ -206,7 +202,7 @@ def main():
     uid_p,uid_y,uids=uid_aggregate(probability,valid_y,cache["splits"]["validation"])
     low,high,wrong_rigid,wrong_soft,coverage=conservative_abstention_thresholds(probability,valid_y)
     metrics={
-        "contract":"causal_material_gate_mvp_metrics_v1","sealed_test_used":False,
+        "contract":"dino_only_material_gate_metrics_v3","sealed_test_used":False,
         "best_epoch":best_state["epoch"],"best_validation_bce":best_state["best"],
         "episode":asdict(binary_metrics(probability,valid_y,0.5)),
         "uid":asdict(binary_metrics(uid_p,uid_y,0.5)),

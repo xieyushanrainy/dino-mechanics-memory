@@ -20,8 +20,8 @@ and it is independent of the deferred deformation bank.
 | Validation | 13 | 13 | 26 |
 | Sealed test | 12 | 12 | 24 |
 
-The global stage samples the two cohorts 1:1. The linear and angular correctors
-use only the pure-rigid view. Every retained UID has paired floor and box
+The global stage samples the two cohorts 1:1. The final V3 linear corrector
+uses only the pure-rigid view; no angular stage is deployed. Every retained UID has paired floor and box
 environments and at least six clean force rollouts in each environment.
 The official model configuration uses `boundary_top_k=3`, covering simultaneous
 floor--wall--wall contact without adding boundary-specific parameters. The
@@ -68,17 +68,15 @@ After reviewing the audit artifacts, the new training command is:
 
 ```csh
 cd /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory
-nohup csh -f scripts/train_official_rigid_multiboundary.csh \
+nohup csh -f scripts/train_final_rigid_linear_v2.csh \
   /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets \
   >& runs/official_rigid_multiboundary_v2/console.log &
 ```
 
 Dataset preparation does not launch this command.
 
-The launcher runs seed 42 completely before seed 123, and executes the global,
-linear-contact, and angular-contact stages in order. Each stage writes an
-atomic `latest.pt` checkpoint after every epoch plus `history.json` and
-`complete.json`; rerunning the same command resumes an incomplete stage and
-skips completed stages. Existing checkpoints without a resumable `latest.pt`
-are rejected instead of being overwritten. The dataset argument is optional
-when run on the lab host (the launcher uses the canonical lab path by default).
+The final launcher trains only the selected V3 linear rigid expert from the
+already frozen global checkpoint. It runs seed 42 before seed 123 when `all` is
+requested, writes atomic resumable checkpoints, and refuses an unsafe directory
+that contains `best.pt` without `latest.pt`. The dataset argument is optional on
+the lab host.
