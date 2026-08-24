@@ -2,7 +2,7 @@
 
 ## Decision status
 
-This is the authoritative pre-deformation architecture. It replaces the
+This is the authoritative material-routed architecture. It replaces the
 single corrected-rigid path documented in
 `archive/MEMORY_FIRST_ARCHITECTURE.md`. Frozen run artifacts still require
 local hash verification when transferred between machines.
@@ -10,6 +10,24 @@ local hash verification when transferred between machines.
 The selected design prioritizes validation evidence, causal simplicity and a
 stable handoff to deformation training. Failed angular and joint-soft variants
 remain experimental evidence only.
+
+The selected downstream deformation realization is now the successful
+directional MVP v2:
+
+```text
+runs/material_routed_deformation_directional_mvp_v2/seed42/best.pt
+architecture: v5_material_routed_causal_directional_memory_first_v2
+selected epoch: 60
+validation loss: 0.00996843
+```
+
+It preserves the frozen routing and pose branches described below. Freshly
+initialized interaction and memory-first deformation layers are trained only
+on pure-soft examples. The success designation means that validation and
+visual inspection confirm non-collapsed 5%-radius magnitude, inward
+compression, outward restoration velocity, high causal-envelope correlation,
+pre-impact suppression, and no expansion beyond the configured tolerance. It
+is not a claim of sealed-test promotion or final contact/penetration handling.
 
 ## Corrected component selection
 
@@ -122,16 +140,19 @@ observed DINO points -> frozen DINO-only material gate
                    +------ routed causal pose ------+
                                       |
                    causal interaction encoder v2
-                        |         |          |
-                     latent   contact*   event time
-                        |                    |
-         training-only memory retrieval and phase interpolation
-                        |                    |
+                        |         |
+                     latent   contact*
+                        |
+ routed COM + floor -> deterministic envelope/phase clock
+                        |
+       top-3 memory retrieval and causal phase interpolation
+                        |
                  Memory-first deformation reader
                                       |
                          canonical deformation
 
-* Auxiliary training target only; never an inference input.
+* Diagnostic/training head only; never an inference input. The learned
+  interaction event-time head is not used by selected directional MVP v2.
 ```
 
 Routing is object-level and deterministic for one rollout:
@@ -150,6 +171,35 @@ object.
 
 Global weighted-Kabsch rotation is retained on both branches. No angular
 contact corrector, staged angular branch or joint SE(3) soft expert is deployed.
+
+### Selected deformation policy
+
+For soft and uncertain routes, the routed global COM height above the floor
+defines a normalized compression envelope. The selected deformation reader
+targets a peak RMS displacement of `0.05 * object radius`. The same envelope
+drives an ordered memory clock: `-1 -> 0` during compression and `0 -> +1`
+only during restoration observed inside the predicted horizon.
+
+The loss combines causal-envelope and peak-band matching, floor-facing inward
+compression, outward restoration velocity, pre-impact suppression,
+conditional terminal restoration, temporal and graph smoothness, a 2%
+no-expansion strain cap, and a minimum 25% floor-band deformation-energy share.
+No ground-truth future deformation, COM, or rotation is used by this objective.
+
+At the selected epoch, validation envelope correlation is `0.9873`, peak
+deformation is `0.04999` radius, compression and restoration direction losses
+are `0.00109` and `0.00158`, mean contact energy is `0.280`, and pre-contact
+deformation is `0.000925` radius. The median per-UID envelope loss is `0.00449`;
+the worst UID remains `6c901e2` at `0.02462`.
+
+The principal remaining deformation limitation is an early, broad
+near-maximum plateau on some objects. Contact localization also remains weaker
+on the hardest UID. The deterministic clock also maps the routed-COM minimum
+to interpolation coordinate zero while the third stored bank phase retains its
+historical peak-deformation label; the jointly trained reader adapts to that
+mapping, but phase-token semantics still require ablation. These limitations
+are recorded so later refinements do not silently replace the successful v2
+baseline.
 
 ## Changes from `MEMORY_FIRST_ARCHITECTURE.md`
 
@@ -174,6 +224,11 @@ pose and not the historical global-linear-angular pose. Its inputs are:
 - routed causal COM/rotation/rigid point trajectory;
 - frozen global physical point features;
 - active planar boundaries and masks.
+
+For the selected directional MVP v2, memory interpolation additionally consumes
+the deterministic phase clock derived from routed COM and floor height. The
+interaction encoder's learned event-time output is not the deployed memory
+clock. This distinction is part of the checkpoint and inference contract.
 
 The material probability and route ID should be logged for audit. For the first
 deformation run they should not be additional interaction or deformation-reader
@@ -213,6 +268,8 @@ draft does not silently approve a historical mixed bank.
 7. Retrain interaction from random initialization on the frozen routed pose.
 8. Treat all angular-corrector and joint-soft checkpoints as archived
    experiments rather than fallback inference stages.
+9. For directional MVP v2, use the deterministic causal phase clock identically
+   in training, validation, visualization, and packaged inference.
 
 ## Deployment prerequisites
 

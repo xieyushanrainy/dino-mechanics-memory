@@ -1,7 +1,7 @@
 # DINO Mechanics Memory
 
 Standalone implementation of the selected material-routed causal motion path
-and the Memory-first deformation research code.
+and successful directional Memory-first deformation v2.
 
 ## Final architecture v2
 
@@ -13,9 +13,19 @@ The supported pre-deformation path is:
 4. frozen-global pass-through for soft or uncertain objects.
 
 There is no deployed angular corrector and no learned soft expert. The causal
-interaction encoder must be retrained from random initialization on this routed
-pose before new deformation training. See
+interaction and deformation layers are trained from random initialization on
+the routed soft path. The selected deformation checkpoint uses a deterministic
+routed-COM phase clock, 5%-radius causal envelope, inward compression, outward
+restoration velocity, conditional terminal restoration, and a tolerant
+no-expansion constraint. See
 [`docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V2.md`](docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V2.md).
+
+Selected deformation artifact and launcher:
+
+```text
+runs/material_routed_deformation_directional_mvp_v2/seed42/best.pt
+scripts/train_material_routed_deformation_directional_mvp_v2.csh
+```
 
 ## Dataset
 

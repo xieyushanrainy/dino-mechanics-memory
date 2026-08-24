@@ -1,6 +1,50 @@
-# Material-routed deformation v1: methodology and architecture
+# Material-routed deformation: methodology and selected architecture
 
 ## 1. Status and scope
+
+### Selected result: directional MVP v2
+
+The selected successful deformation realization is
+`material_routed_deformation_directional_mvp_v2`, seed 42, best epoch 60:
+
+```text
+runs/material_routed_deformation_directional_mvp_v2/seed42/best.pt
+```
+
+Its checkpoint contract is:
+
+```text
+v5_material_routed_causal_directional_memory_first_v2
+```
+
+This selection supersedes the ground-truth-vector v1 objective and the two
+intermediate causal MVP objectives for the current visual-deformation path. It
+does not change the authoritative frozen global trunk, material gate, rigid
+expert, routing thresholds, soft global-pass-through policy, or memory bank.
+The interaction and deformation modules were initialized freshly; no earlier
+deformation checkpoint was fine-tuned.
+
+Validation evidence at the selected checkpoint is:
+
+| Metric | Value |
+|---|---:|
+| composite validation loss | `0.00996843` |
+| causal envelope loss | `0.00649943` |
+| envelope correlation | `0.987314` |
+| peak deformation / radius | `0.0499896` |
+| compression-direction loss | `0.00108712` |
+| restoration-direction loss | `0.00158279` |
+| temporal smoothness | `0.00391898` |
+| contact-band energy fraction | `0.279971` |
+| pre-contact deformation / radius | `0.00092543` |
+| terminal and strain-cap losses | `0.0` |
+
+All validation examples used the soft route. The sealed test was not used for
+training, debugging, checkpoint selection, or the success decision recorded
+here. The run stopped at epoch 80 after 20 non-improving epochs, retaining
+epoch 60. The remaining measured weaknesses are early/broad peak saturation
+and inconsistent contact localization on the hardest UIDs; these are follow-up
+quality improvements rather than evidence of magnitude or direction collapse.
 
 `material_routed_deformation_v1` predicts the future motion of a sampled 3D
 object after an impulse and contact with planar boundaries. The input contains
@@ -41,22 +85,22 @@ are UID-disjoint, so trajectories from one object cannot appear in both
 training and validation. A **rollout** is one simulated impulse trajectory for
 a UID under a specified environment and force configuration.
 
-The implemented training contract is:
+The selected training contract is:
 
 ```text
-v5_material_routed_soft_memory_first_stage_v1
+v5_material_routed_causal_directional_memory_first_v2
 ```
 
 The training command is exposed as:
 
 ```text
-python -m dino_mechanics_memory.cli train material-routed-deformation ...
+python -m dino_mechanics_memory.cli train material-routed-deformation-directional-mvp-v2 ...
 ```
 
 The supported launcher is:
 
 ```text
-scripts/train_material_routed_deformation_v1.csh
+scripts/train_material_routed_deformation_directional_mvp_v2.csh
 ```
 
 This document describes the code as implemented. Training and resumable
@@ -427,7 +471,7 @@ Invalid points are zero-masked after the input projection and after every
 block. The resulting `[B,59,N,128]` tensor is the interaction latent used by
 the deformation reader.
 
-### 5.3 Auxiliary heads and losses
+### 5.3 Retained diagnostic heads
 
 The contact head is:
 
@@ -435,9 +479,9 @@ The contact head is:
 LayerNorm(128) -> Linear(128,1)
 ```
 
-It predicts pointwise contact logits. Its target is derived from target points'
-minimum boundary gap, using a contact tolerance of `0.01 * radius`. The loss is
-masked binary cross-entropy:
+It predicts pointwise contact logits. In the historical supervised interaction
+stage its target is derived from target points' minimum boundary gap, using a
+contact tolerance of `0.01 * radius`, with masked binary cross-entropy:
 
 ```text
 L_contact = BCEWithLogits(contact_logits, contact_target)
@@ -449,17 +493,20 @@ The event-time head first mean-pools valid point latents, then applies:
 LayerNorm(128) -> Linear(128,128) -> SiLU -> Linear(128,1) -> tanh
 ```
 
-It predicts normalized event time in `[-1,1]`, where the derived contact onset
-maps toward `-1` and the centre of the peak-deformation interval maps toward
-`+1`. Invalid event sequences are masked. The loss is Smooth-L1:
+In the historical supervised interaction stage it predicts normalized event
+time in `[-1,1]`, where derived contact onset maps toward `-1` and the centre
+of peak deformation maps toward `+1`. Invalid sequences are masked and the
+loss is Smooth-L1:
 
 ```text
 L_time = SmoothL1(predicted_event_time, target_event_time)
 ```
 
-These heads shape the interaction representation during training. Contact and
-target event time are not inference inputs. Predicted event time is used by the
-memory reader at both training and inference.
+These heads remain in the module and checkpoint for architectural compatibility.
+They are not directly supervised by the selected causal directional v2 loss.
+Contact and target event time are never inference inputs. Most importantly,
+the predicted event time is not used by the selected v2 memory reader; the
+deterministic routed-COM envelope clock replaces it in training and inference.
 
 ## 6. Trainable memory-first deformation layer
 
@@ -521,16 +568,24 @@ shape:
 [batch, 3 retrieved UIDs, 3 phases, 32 tokens, 128 channels]
 ```
 
-### 6.4 Phase interpolation
+### 6.4 Selected phase interpolation
 
-The interaction encoder's predicted event time linearly interpolates the three
-phase token sets:
+The deterministic routed-COM phase clock linearly interpolates the three token
+sets:
 
 - `[-1,0]`: interpolate phase 2 to phase 3;
 - `[0,1]`: interpolate phase 3 to phase 4.
 
 This creates time-varying memory with shape
 `[B,59,3,32,128]`.
+
+The stored source phases retain their historical labels: contact onset,
+compression, and peak deformation. The selected clock maps the routed-COM
+minimum to interpolation coordinate `0`, so the learned source encoder and
+reader adapt jointly to this reparameterization. Consequently, semantic
+alignment between named stored phases and the deterministic interpolation
+coordinate remains an explicit audit item even though the selected validation
+result is successful.
 
 ### 6.5 Memory-first reader
 
@@ -614,14 +669,85 @@ contract.
 The optimizer sees only parameters with `requires_grad=True`. Frozen modules are
 also hash-snapshotted and checked after every epoch.
 
-### 7.3 Canonical targets and event selection
+### 7.3 Selected causal directional objective
+
+The selected v2 objective does not compare predicted deformation against the
+ground-truth deformation field, ground-truth COM, or ground-truth rotation.
+It derives a normalized compression envelope `e_t` only from the frozen routed
+COM height above the floor. Its minimum routed-COM height is the causal peak.
+The requested RMS deformation magnitude is `0.05 * radius * e_t`.
+
+The deterministic memory phase clock is derived from the same envelope:
+
+```text
+compression, through causal peak: phase = envelope - 1    # -1 -> 0
+observed restoration:             phase = 1 - envelope    #  0 -> +1
+```
+
+This clock replaces the learned interaction `event_time` for phase-token
+interpolation in both v2 training and inference. It prevents the reversed,
+nearly object-independent clock observed in directional MVP v1.
+
+For a soft query, the selected objective is:
+
+```text
+L_total = 1.00 L_envelope
+        + 1.00 L_peak_band
+        + 0.50 L_compression_direction
+        + 0.50 L_restoration_velocity
+        + 0.50 L_preimpact
+        + 0.25 L_conditional_terminal
+        + 0.10 L_temporal
+        + 0.03 L_spatial
+        + 0.10 L_strain_cap
+        + 0.25 L_contact_energy_shortfall
+```
+
+The terms have the following roles:
+
+- `L_envelope` matches per-frame RMS deformation to the 5%-radius causal
+  envelope;
+- `L_peak_band` keeps the maximum within a 10% band around that scale;
+- compression displacement points radially inward on the floor-facing lower
+  quartile of the routed canonical shape;
+- restoration supervises outward deformation velocity, not outward absolute
+  displacement, thereby avoiding overshoot beyond the rest shape;
+- pre-impact deformation is suppressed before the first non-trivial envelope
+  frame;
+- terminal zeroing is active only if the routed COM envelope has actually
+  returned below `0.05`; a sequence ending near maximum compression is not
+  forced to restore outside the observed horizon;
+- temporal loss penalizes normalized velocity and acceleration;
+- spatial loss regularizes displacement differences across reference-graph
+  neighbours;
+- strain cap penalizes edge or radial expansion beyond 2% of the rest shape;
+- the floor-facing band must carry at least 25% of compression-phase
+  deformation energy.
+
+The objective uses no future solver deformation as a target. Visual
+plausibility relative to the frozen causal pose is the selection principle.
+
+### 7.4 Optimization, selection, and plateau policy
+
+The selected launcher uses seed 42, AdamW, initial learning rate `3e-4`, weight
+decay `1e-4`, four-step gradient accumulation, 320 UID-uniform draws per epoch,
+a 120-epoch safety cap, LR reduction after three non-improving validation
+epochs, minimum LR `1e-6`, and early stopping after 20 non-improving epochs.
+The lowest composite validation loss selects `best.pt`.
+
+### 7.5 Historical ground-truth-vector baseline
+
+The remainder of this section records the original v1 objective for
+reproducibility. It is not the selected deformation objective.
+
+#### Historical canonical targets and event selection
 
 Training targets are canonical non-rigid displacement fields derived by
 separating target COM and rigid rotation from point motion. Losses operate on
 valid-rotation frames and the event phases 2, 3, and 4 only. This focuses the
 deformation objective on contact, compression, and peak response.
 
-### 7.4 Total training loss
+#### Historical total training loss
 
 For a soft query, the implemented objective is:
 
@@ -667,7 +793,7 @@ During validation, `L_contact` and `L_time` are reported only indirectly through
 the learned representation; they are not added to the validation selection
 score. The validation scalar is the vector/amplitude/direction objective.
 
-### 7.5 Optimization and plateau policy
+#### Historical optimization and plateau policy
 
 The launcher uses:
 
@@ -690,7 +816,7 @@ Checkpoints are written atomically. `latest.pt` contains model, optimizer,
 scheduler, history, protected hashes, and resume state. `best.pt` contains the
 best selected model.
 
-### 7.6 Checkpoint selection
+#### Historical checkpoint selection
 
 The intended shape constraints are:
 
@@ -743,7 +869,8 @@ Deployment inference should execute:
 5. If route 1 or 2:
      run interaction encoder from routed global pose;
      retrieve top-3 bank UIDs using query DINO;
-     encode/interpolate mechanics tokens using predicted event time;
+     derive the deterministic phase clock from routed COM/floor envelope;
+     encode/interpolate mechanics tokens using that causal phase clock;
      predict canonical deformation;
      reconstruct world points with routed COM and rotation.
 ```
@@ -759,8 +886,9 @@ else:
     x_final = reconstruct_positions(global_com, global_rotation, q, d_final)
 ```
 
-The route probability and route ID should be logged, but not passed into the
-deformation reader in v1.
+The route probability and route ID are logged but are not deformation-reader
+features. The learned interaction event-time head is not used for selected-v2
+memory interpolation.
 
 ### 8.3 Current inference limitation
 
@@ -782,13 +910,16 @@ implemented before claiming a deployable end-to-end model.
 
 The downstream checkpoint protects:
 
-- architecture contract `v5_material_routed_soft_memory_first_stage_v1`;
+- architecture contract
+  `v5_material_routed_causal_directional_memory_first_v2`;
 - the full frozen `material_routed_rigid_path_v2` module hash;
 - global checkpoint seed;
 - rigid and soft routing thresholds;
 - pure-soft Single-0 bank content hash;
 - fresh interaction/deformation initialization policy;
 - DINO top-3 leave-one-UID-out retrieval policy;
+- deterministic causal COM-envelope memory phase policy;
+- conditional terminal-restoration policy and 25% contact-energy floor;
 - full configuration and optimizer options;
 - confirmation that sealed test data was not used.
 
@@ -823,7 +954,18 @@ initialization under this checkpoint contract.
 7. **Uncertain objects use deformation.** This is intentionally conservative
    with respect to soft preservation, but uncertain rigid objects could receive
    false deformation. Route-stratified rigid/soft validation is required.
-8. **The inference wrapper is pending.** Training completion alone is not a
+8. **Peak timing remains broad.** Magnitude reaches its near-maximum plateau
+   before the routed-COM minimum on several validation UIDs even though the
+   envelope correlation is high.
+9. **Contact localization has a hard tail.** Mean contact-band energy exceeds
+   the 25% floor, but the hardest UID remains below it and should be retained in
+   every visual panel.
+10. **Stored-phase semantics are reparameterized.** The routed-COM minimum maps
+   to phase-clock coordinate zero while the third stored bank phase is named
+   peak deformation. The jointly trained reader succeeds under this mapping,
+   but phase-token ablations are still required before making a mechanistic
+   interpretation of retrieval.
+11. **The inference wrapper is pending.** Training completion alone is not a
    deployment promotion.
 
 Minimum validation panels for promotion are:
@@ -855,10 +997,10 @@ runs/deformation_single0_oracle_gate_v1/banks/soft_only_single_0.pt
 From the repository root:
 
 ```bash
-nohup csh -f scripts/train_material_routed_deformation_v1.csh \
+nohup csh -f scripts/train_material_routed_deformation_directional_mvp_v2.csh \
   /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets \
-  runs/material_routed_deformation_v1/seed42 \
-  >& runs/material_routed_deformation_v1/console.log &
+  runs/material_routed_deformation_directional_mvp_v2/seed42 \
+  >& runs/material_routed_deformation_directional_mvp_v2/console.log &
 ```
 
 Some artifact directory names contain version or experiment labels such as

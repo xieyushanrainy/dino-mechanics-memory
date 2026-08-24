@@ -6,16 +6,17 @@
   pre-deformation architecture and deformation handoff.
 - `RIGID_MULTIBOUNDARY_DATASET_V2.md`: frozen floor/box dataset contract.
 
-## Working deformation reference
+## Selected deformation reference
 
-- `STAGE1_DEFORMATION_WORKING_CHECKPOINT.md`: the current visible,
-  anti-collapse deformation checkpoint, its architecture, balanced dataset,
-  loss changes, experiment lineage, metrics, and remaining oracle-gate limits.
-- `../scripts/train_deformation_stage1.csh`: the only supported deformation
-  training/resume launcher.
+- `MATERIAL_ROUTED_DEFORMATION_V1.md`: standalone methodology for the selected
+  directional MVP v2, including all frozen and trainable layers, causal loss,
+  phase clock, training/inference pipelines, validation evidence, provenance,
+  and remaining limitations.
+- `../scripts/train_material_routed_deformation_directional_mvp_v2.csh`: the
+  selected deformation training/resume launcher.
 
-This is a deformation research reference rather than a replacement for the
-authoritative material-routed pre-deformation architecture above.
+`STAGE1_DEFORMATION_WORKING_CHECKPOINT.md` is retained as earlier anti-collapse
+research evidence rather than the current selected design.
 
 ## Material-routed deformation training
 
@@ -38,6 +39,11 @@ authoritative material-routed pre-deformation architecture above.
   floor-facing inward compression, outward restoration velocity,
   pre-impact/terminal zeroing, and a tolerant no-expansion strain cap. It does
   not initialize from the causal-envelope checkpoint.
+- `../scripts/train_material_routed_deformation_directional_mvp_v2.csh`:
+  selected successful deformation run. It uses a deterministic routed-COM
+  phase clock, conditional terminal restoration, localized floor-band energy,
+  and reduced spatial smoothing while retaining the causal magnitude and
+  direction terms.
 
 The supported runtime path is: frozen global trunk -> DINO-only v3 gate -> V3
 linear rigid correction for confident rigid objects, or frozen-global
