@@ -91,6 +91,7 @@ class TrainOptions:
     causal_envelope_peak_fraction: float | None = None
     causal_envelope_temporal_weight: float = 0.05
     causal_envelope_spatial_weight: float = 0.01
+    causal_directional_mvp: bool = False
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -575,6 +576,12 @@ class CausalEnvelopeMemoryFirstStage(MaterialRoutedSoftMemoryFirstStage):
     contract_version = "v5_material_routed_causal_envelope_memory_first_v1"
 
 
+class CausalDirectionalMemoryFirstStage(MaterialRoutedSoftMemoryFirstStage):
+    """Causal magnitude plus floor-facing compression/restoration direction."""
+
+    contract_version = "v5_material_routed_causal_directional_memory_first_v1"
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -1002,8 +1009,9 @@ def train_material_routed_deformation(
     ).to(device)
     causal_envelope = options.causal_envelope_peak_fraction is not None
     stage_class = (
-        CausalEnvelopeMemoryFirstStage
-        if causal_envelope else MaterialRoutedSoftMemoryFirstStage
+        CausalDirectionalMemoryFirstStage if options.causal_directional_mvp
+        else CausalEnvelopeMemoryFirstStage if causal_envelope
+        else MaterialRoutedSoftMemoryFirstStage
     )
     stage = stage_class(
         routed_path, interaction, memory,
@@ -1055,8 +1063,11 @@ def train_material_routed_deformation(
                 peak_fraction=options.causal_envelope_peak_fraction,
                 temporal_weight=options.causal_envelope_temporal_weight,
                 spatial_weight=options.causal_envelope_spatial_weight,
+                reference_shape=routed.reference_shape,
+                rotation=routed.rotation,
+                directional_mvp=options.causal_directional_mvp,
             )
-            return plausible.total, {
+            metrics = {
                 "causal_envelope": plausible.envelope,
                 "temporal_smoothness": plausible.temporal,
                 "spatial_smoothness": plausible.spatial,
@@ -1067,6 +1078,16 @@ def train_material_routed_deformation(
                 f"uid_{batch['uid'][0]}_deformation": plausible.envelope,
                 **route_metrics,
             }
+            if options.causal_directional_mvp:
+                metrics.update({
+                    "peak_band": plausible.peak_band,
+                    "compression_direction": plausible.compression,
+                    "restoration_direction": plausible.restoration,
+                    "preimpact": plausible.preimpact,
+                    "restore_or_terminal": plausible.restore_or_terminal,
+                    "strain_cap": plausible.strain_cap,
+                })
+            return plausible.total, metrics
         primary = event_stabilized_deformation_mse(
             predicted, targets.displacement, batch["target_mask"],
             targets.valid_rotation, stages.labels[:, 1:], targets.radius,
@@ -1103,7 +1124,11 @@ def train_material_routed_deformation(
         return total, metrics
 
     return _fit(
-        ("material_routed_causal_envelope" if causal_envelope else "material_routed_memory_first"),
+        (
+            "material_routed_causal_directional" if options.causal_directional_mvp
+            else "material_routed_causal_envelope" if causal_envelope
+            else "material_routed_memory_first"
+        ),
         stage, train_loader, validation_loader,
         device, step, Path(output), seed, config, options,
         (("material_routed_rigid_path", routed_path),),
@@ -1115,12 +1140,20 @@ def train_material_routed_deformation(
             "interaction_initialization": "fresh_random",
             "deformation_initialization": "fresh_random",
             "deformation_loss": (
-                "causal_com_floor_envelope_mvp_v1" if causal_envelope
+                "causal_com_floor_directional_mvp_v1"
+                if options.causal_directional_mvp
+                else "causal_com_floor_envelope_mvp_v1" if causal_envelope
                 else "ground_truth_vector_amplitude_direction_v1"
             ),
             "causal_envelope_peak_fraction": options.causal_envelope_peak_fraction,
             "causal_envelope_temporal_weight": options.causal_envelope_temporal_weight,
             "causal_envelope_spatial_weight": options.causal_envelope_spatial_weight,
+            "causal_directional_mvp": options.causal_directional_mvp,
+            "direction_policy": (
+                "floor_facing_inward_compression_outward_restoration_velocity_v1"
+                if options.causal_directional_mvp else None
+            ),
+            "expansion_tolerance": 0.02 if options.causal_directional_mvp else None,
             "rigid_threshold": float(rigid_threshold),
             "soft_threshold": float(soft_threshold),
             "global_seed": routed_states["global"]["seed"],

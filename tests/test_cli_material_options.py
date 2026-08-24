@@ -26,3 +26,13 @@ def test_original_material_stage_retains_ground_truth_objective():
     assert options.causal_envelope_peak_fraction is None
     assert options.soft_amplitude_weight == 0.5
     assert options.soft_direction_weight == 0.5
+
+
+def test_directional_mvp_keeps_causal_scale_and_uses_revised_smoothness():
+    options = _material_options(
+        arguments("material-routed-deformation-directional-mvp")
+    )
+    assert options.causal_envelope_peak_fraction == 0.05
+    assert options.causal_envelope_temporal_weight == 0.1
+    assert options.causal_envelope_spatial_weight == 0.1
+    assert options.causal_directional_mvp is True

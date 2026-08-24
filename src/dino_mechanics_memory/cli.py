@@ -22,6 +22,7 @@ def _read_config(path: str | None) -> V5Config:
 
 def _options(
     args, deformation_stage1: bool = False, causal_envelope: bool = False,
+    causal_directional: bool = False,
 ) -> TrainOptions:
     return TrainOptions(
         epochs=args.epochs, draws_per_epoch=args.draws,
@@ -41,8 +42,9 @@ def _options(
             0.35 if deformation_stage1 else None
         ),
         causal_envelope_peak_fraction=(0.05 if causal_envelope else None),
-        causal_envelope_temporal_weight=0.05,
-        causal_envelope_spatial_weight=0.01,
+        causal_envelope_temporal_weight=(0.1 if causal_directional else 0.05),
+        causal_envelope_spatial_weight=(0.1 if causal_directional else 0.01),
+        causal_directional_mvp=causal_directional,
     )
 
 
@@ -50,7 +52,13 @@ def _material_options(args) -> TrainOptions:
     return _options(
         args,
         deformation_stage1=args.stage == "material-routed-deformation",
-        causal_envelope=args.stage == "material-routed-deformation-mvp",
+        causal_envelope=args.stage in {
+            "material-routed-deformation-mvp",
+            "material-routed-deformation-directional-mvp",
+        },
+        causal_directional=(
+            args.stage == "material-routed-deformation-directional-mvp"
+        ),
     )
 
 
@@ -79,6 +87,7 @@ def main(argv=None):
         "stage", choices=(
             "shared-global", "deformation-stage1", "material-routed-deformation",
             "material-routed-deformation-mvp",
+            "material-routed-deformation-directional-mvp",
         ),
     )
     train.add_argument("--dataset", required=True)

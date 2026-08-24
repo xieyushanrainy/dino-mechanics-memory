@@ -22,6 +22,12 @@ class CausalEnvelopeLoss:
     peak_timing_error: Tensor
     envelope_correlation: Tensor
     precontact_magnitude: Tensor
+    peak_band: Tensor
+    compression: Tensor
+    restoration: Tensor
+    preimpact: Tensor
+    restore_or_terminal: Tensor
+    strain_cap: Tensor
 
 
 def causal_visual_deformation_loss(
@@ -30,6 +36,8 @@ def causal_visual_deformation_loss(
     neighbour_indices: Tensor, neighbour_mask: Tensor,
     peak_fraction: float = 0.05, temporal_weight: float = 0.05,
     spatial_weight: float = 0.01,
+    reference_shape: Tensor | None = None, rotation: Tensor | None = None,
+    directional_mvp: bool = False, expansion_tolerance: float = 0.02,
 ) -> CausalEnvelopeLoss:
     """Plausible deformation envelope driven only by the frozen causal pose."""
     if peak_fraction <= 0:
@@ -103,10 +111,108 @@ def causal_visual_deformation_loss(
     precontact_magnitude = (
         magnitude * precontact
     ).sum() / precontact.sum().clamp_min(1)
-    total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
+    zero = predicted.new_zeros(())
+    peak_band = compression = restoration = preimpact_loss = terminal = strain_cap = zero
+    if directional_mvp:
+        if reference_shape is None or rotation is None:
+            raise ValueError("directional causal loss requires reference shape and rotation")
+        if expansion_tolerance < 0:
+            raise ValueError("expansion tolerance must be non-negative")
+
+        # A soft 10% band protects the learned peak without requiring one exact
+        # value.  This is separate from the frame-wise envelope fit.
+        relative_peak = magnitude.amax(-1) / peak_fraction
+        peak_band = F.relu((relative_peak - 1).abs() - 0.10).square().mean()
+
+        # The canonical direction that maps to world-space floor-up under the
+        # routed row-vector rotation convention.  Only the lowest quartile of
+        # the rest shape receives directional supervision.
+        floor_up = rotation[..., :, 2]
+        floor_height = torch.einsum("bni,bti->btn", reference_shape, floor_up)
+        valid_height = torch.where(mask, floor_height, torch.inf)
+        low = valid_height.amin(-1, keepdim=True)
+        high = torch.where(mask, floor_height, -torch.inf).amax(-1, keepdim=True)
+        contact_band = mask & (floor_height <= low + 0.25 * (high - low).clamp_min(1e-6))
+
+        radial = F.normalize(reference_shape, dim=-1, eps=1e-8)
+        inward = -radial[:, None].expand_as(predicted)
+        outward = radial[:, None].expand_as(predicted)
+        predicted_direction = F.normalize(predicted, dim=-1, eps=1e-8)
+        deformation_velocity = predicted[:, 1:] - predicted[:, :-1]
+        velocity_direction = F.normalize(deformation_velocity, dim=-1, eps=1e-8)
+        envelope_delta = envelope[:, 1:] - envelope[:, :-1]
+
+        rising = torch.cat((torch.zeros_like(envelope[:, :1]), envelope_delta), 1) > 1e-4
+        compression_mask = contact_band & rising[..., None]
+        compression_error = 1 - (predicted_direction * inward).sum(-1)
+        compression = (
+            compression_error * compression_mask
+        ).sum() / compression_mask.sum().clamp_min(1)
+
+        falling = envelope_delta < -1e-4
+        restoration_mask = (
+            contact_band[:, 1:] & contact_band[:, :-1] & falling[..., None]
+        )
+        restoration_error = 1 - (velocity_direction * outward[:, 1:]).sum(-1)
+        restoration = (
+            restoration_error * restoration_mask
+        ).sum() / restoration_mask.sum().clamp_min(1)
+
+        # Pre-impact is strictly before the first non-trivial envelope frame;
+        # the terminal term separately handles incomplete restoration.
+        preimpact_mask = torch.zeros_like(envelope, dtype=torch.bool)
+        for batch_index in range(envelope.shape[0]):
+            active = torch.where(envelope[batch_index] >= 0.05)[0]
+            onset = int(active[0]) if len(active) else envelope.shape[1]
+            preimpact_mask[batch_index, :onset] = True
+        preimpact_loss = (
+            normalized_magnitude.square() * preimpact_mask
+        ).sum() / preimpact_mask.sum().clamp_min(1)
+        terminal = normalized_magnitude[:, -1].square().mean()
+
+        # Cap expansion rather than compression.  Local graph edges prevent
+        # shear/stretch and the radial term prevents whole-shape overshoot.
+        reference = reference_shape[:, None].expand_as(predicted)
+        deformed = reference + predicted
+        rest_flat = reference.reshape(bt, predicted.shape[2], 3)
+        deformed_flat = deformed.reshape(bt, predicted.shape[2], 3)
+        rest_neighbours = gather_neighbours(rest_flat, indices)
+        deformed_neighbours = gather_neighbours(deformed_flat, indices)
+        rest_lengths = torch.linalg.vector_norm(
+            rest_neighbours - rest_flat[:, :, None], dim=-1,
+        ).clamp_min(1e-8)
+        deformed_lengths = torch.linalg.vector_norm(
+            deformed_neighbours - deformed_flat[:, :, None], dim=-1,
+        )
+        edge_expansion = F.relu(
+            deformed_lengths / rest_lengths - (1 + expansion_tolerance)
+        ).square()
+        edge_cap = (
+            edge_expansion * valid_edges
+        ).sum() / valid_edges.sum().clamp_min(1)
+        rest_radius = torch.linalg.vector_norm(reference, dim=-1).clamp_min(1e-8)
+        deformed_radius = torch.linalg.vector_norm(deformed, dim=-1)
+        radial_expansion = F.relu(
+            deformed_radius / rest_radius - (1 + expansion_tolerance)
+        ).square()
+        radial_cap = (
+            radial_expansion * mask
+        ).sum() / mask.sum().clamp_min(1)
+        strain_cap = edge_cap + radial_cap
+
+        total = (
+            envelope_loss + peak_band
+            + 0.5 * compression + 0.5 * restoration
+            + 0.5 * preimpact_loss + 0.25 * terminal
+            + temporal_weight * temporal + spatial_weight * spatial
+            + 0.1 * strain_cap
+        )
+    else:
+        total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
     return CausalEnvelopeLoss(
         total, envelope_loss, temporal, spatial, magnitude.amax(-1).mean(),
-        peak_timing, correlation, precontact_magnitude,
+        peak_timing, correlation, precontact_magnitude, peak_band, compression,
+        restoration, preimpact_loss, terminal, strain_cap,
     )
 
 

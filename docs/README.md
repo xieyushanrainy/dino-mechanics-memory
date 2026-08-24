@@ -33,6 +33,11 @@ authoritative material-routed pre-deformation architecture above.
   deformation redesign. It replaces ground-truth vector/amplitude/direction
   supervision with a 5%-radius causal COM/floor envelope plus weak temporal
   and graph smoothness; contact correction remains out of scope.
+- `../scripts/train_material_routed_deformation_directional_mvp_v1.csh`:
+  fresh soft-path training that retains the causal envelope and adds
+  floor-facing inward compression, outward restoration velocity,
+  pre-impact/terminal zeroing, and a tolerant no-expansion strain cap. It does
+  not initialize from the causal-envelope checkpoint.
 
 The supported runtime path is: frozen global trunk -> DINO-only v3 gate -> V3
 linear rigid correction for confident rigid objects, or frozen-global
