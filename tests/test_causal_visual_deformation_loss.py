@@ -1,6 +1,8 @@
 import torch
 
-from dino_mechanics_memory.losses import causal_visual_deformation_loss
+from dino_mechanics_memory.losses import (
+    causal_envelope_phase_clock, causal_visual_deformation_loss,
+)
 
 
 def inputs():
@@ -75,3 +77,25 @@ def test_directional_mvp_penalizes_expansion_beyond_rest_shape():
         reference_shape=reference, rotation=rotation, directional_mvp=True,
     )
     assert result.strain_cap.item() > 0
+
+
+def test_causal_phase_clock_uses_ordered_compression_and_restoration_phases():
+    envelope = torch.tensor([[0.0, 0.5, 1.0, 0.5, 0.0]])
+    phase = causal_envelope_phase_clock(envelope, torch.tensor([2]))
+    assert torch.allclose(phase, torch.tensor([[-1.0, -0.5, 0.0, 0.5, 1.0]]))
+
+
+def test_v2_terminal_zero_is_inactive_without_observed_restoration():
+    com, _, mask, indices, neighbours = inputs()
+    # Finish at the causal minimum: the envelope is still one at the boundary.
+    com[0, :, 2] = torch.tensor([0.20, 0.15, 0.10, 0.05, 0.02])
+    reference = torch.tensor([[[-1.0, 0, -1.0], [0.0, 0, -1.0], [1.0, 0, -1.0]]])
+    rotation = torch.eye(3)[None, None].expand(1, 5, 3, 3)
+    deformation = -torch.nn.functional.normalize(reference, dim=-1)[:, None] * 0.05
+    result = causal_visual_deformation_loss(
+        deformation.expand(-1, 5, -1, -1), com, mask, torch.ones(1),
+        torch.zeros(1), indices, neighbours, reference_shape=reference,
+        rotation=rotation, directional_mvp=True, conditional_terminal=True,
+        contact_energy_min_fraction=0.25,
+    )
+    assert result.restore_or_terminal.item() == 0

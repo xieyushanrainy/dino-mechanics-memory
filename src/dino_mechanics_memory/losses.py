@@ -28,6 +28,38 @@ class CausalEnvelopeLoss:
     preimpact: Tensor
     restore_or_terminal: Tensor
     strain_cap: Tensor
+    contact_energy_share: Tensor
+    contact_energy_fraction: Tensor
+
+
+def causal_com_floor_envelope(
+    routed_com: Tensor, radius: Tensor, floor_z: Tensor,
+) -> tuple[Tensor, Tensor]:
+    """Frozen-pose compression envelope and its per-example peak frame."""
+    height = (routed_com[..., 2] - floor_z[:, None]) / radius[:, None]
+    envelope = torch.zeros_like(height)
+    causal_peak = torch.zeros(height.shape[0], dtype=torch.long, device=height.device)
+    for batch_index in range(height.shape[0]):
+        peak = height[batch_index].argmin()
+        causal_peak[batch_index] = peak
+        raw_drop = height[batch_index, 0] - height[batch_index, peak]
+        if raw_drop <= 1e-6:
+            envelope[batch_index, peak] = 1
+        else:
+            envelope[batch_index] = (
+                (height[batch_index, 0] - height[batch_index]) / raw_drop
+            ).clamp(0, 1)
+    return envelope, causal_peak
+
+
+def causal_envelope_phase_clock(envelope: Tensor, causal_peak: Tensor) -> Tensor:
+    """Map causal compression/restoration to memory phases [-1, 0, +1]."""
+    phase = torch.empty_like(envelope)
+    for batch_index, peak_value in enumerate(causal_peak):
+        peak = int(peak_value)
+        phase[batch_index, :peak + 1] = envelope[batch_index, :peak + 1] - 1
+        phase[batch_index, peak + 1:] = 1 - envelope[batch_index, peak + 1:]
+    return phase.clamp(-1, 1)
 
 
 def causal_visual_deformation_loss(
@@ -38,6 +70,8 @@ def causal_visual_deformation_loss(
     spatial_weight: float = 0.01,
     reference_shape: Tensor | None = None, rotation: Tensor | None = None,
     directional_mvp: bool = False, expansion_tolerance: float = 0.02,
+    conditional_terminal: bool = False,
+    contact_energy_min_fraction: float | None = None,
 ) -> CausalEnvelopeLoss:
     """Plausible deformation envelope driven only by the frozen causal pose."""
     if peak_fraction <= 0:
@@ -48,24 +82,9 @@ def causal_visual_deformation_loss(
         (predicted.square().sum(-1) * mask).sum(-1) / count + 1e-12
     ) / radius[:, None]
     with torch.no_grad():
-        height = (routed_com[..., 2] - floor_z[:, None]) / radius[:, None]
-        envelope = torch.zeros_like(height)
-        causal_peak = torch.zeros(height.shape[0], dtype=torch.long, device=height.device)
-        for batch_index in range(height.shape[0]):
-            onset = 0
-            peak = height[batch_index].argmin()
-            causal_peak[batch_index] = peak
-            onset_height = height[batch_index, onset]
-            peak_height = height[batch_index, peak]
-            raw_drop = onset_height - peak_height
-            if raw_drop <= 1e-6:
-                compression = torch.zeros_like(height[batch_index])
-                compression[peak] = 1
-            else:
-                compression = (
-                    (onset_height - height[batch_index]) / raw_drop
-                ).clamp(0, 1)
-            envelope[batch_index] = compression
+        envelope, causal_peak = causal_com_floor_envelope(
+            routed_com, radius, floor_z,
+        )
     normalized_magnitude = magnitude / peak_fraction
     envelope_loss = F.mse_loss(normalized_magnitude, envelope)
 
@@ -113,6 +132,8 @@ def causal_visual_deformation_loss(
     ).sum() / precontact.sum().clamp_min(1)
     zero = predicted.new_zeros(())
     peak_band = compression = restoration = preimpact_loss = terminal = strain_cap = zero
+    contact_energy_share = zero
+    contact_energy_fraction = zero
     if directional_mvp:
         if reference_shape is None or rotation is None:
             raise ValueError("directional causal loss requires reference shape and rotation")
@@ -168,7 +189,26 @@ def causal_visual_deformation_loss(
         preimpact_loss = (
             normalized_magnitude.square() * preimpact_mask
         ).sum() / preimpact_mask.sum().clamp_min(1)
-        terminal = normalized_magnitude[:, -1].square().mean()
+        if conditional_terminal:
+            restored = envelope[:, -1] < 0.05
+            terminal = (
+                normalized_magnitude[:, -1].square() * restored
+            ).sum() / restored.sum().clamp_min(1)
+        else:
+            terminal = normalized_magnitude[:, -1].square().mean()
+
+        if contact_energy_min_fraction is not None:
+            if not 0 < contact_energy_min_fraction < 1:
+                raise ValueError("contact energy fraction must lie in (0, 1)")
+            active = rising[..., None] & mask
+            point_energy = predicted.square().sum(-1)
+            band_energy = (point_energy * contact_band * active).sum()
+            total_energy = (point_energy * active).sum().clamp_min(1e-12)
+            energy_share = band_energy / total_energy
+            contact_energy_fraction = energy_share.detach()
+            contact_energy_share = F.relu(
+                predicted.new_tensor(contact_energy_min_fraction) - energy_share
+            ).square()
 
         # Cap expansion rather than compression.  Local graph edges prevent
         # shear/stretch and the radial term prevents whole-shape overshoot.
@@ -205,14 +245,15 @@ def causal_visual_deformation_loss(
             + 0.5 * compression + 0.5 * restoration
             + 0.5 * preimpact_loss + 0.25 * terminal
             + temporal_weight * temporal + spatial_weight * spatial
-            + 0.1 * strain_cap
+            + 0.1 * strain_cap + 0.25 * contact_energy_share
         )
     else:
         total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
     return CausalEnvelopeLoss(
         total, envelope_loss, temporal, spatial, magnitude.amax(-1).mean(),
         peak_timing, correlation, precontact_magnitude, peak_band, compression,
-        restoration, preimpact_loss, terminal, strain_cap,
+        restoration, preimpact_loss, terminal, strain_cap, contact_energy_share,
+        contact_energy_fraction,
     )
 
 
