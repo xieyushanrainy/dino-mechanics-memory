@@ -99,3 +99,27 @@ def test_v2_terminal_zero_is_inactive_without_observed_restoration():
         contact_energy_min_fraction=0.25,
     )
     assert result.restore_or_terminal.item() == 0
+
+
+def test_v3_top_lift_prefers_upward_motion_of_floor_opposite_band():
+    com, _, mask, indices, neighbours = inputs()
+    reference = torch.tensor([[[-1.0, 0, -1.0], [0.0, 0, 1.0], [1.0, 0, -1.0]]])
+    rotation = torch.eye(3)[None, None].expand(1, 5, 3, 3)
+    envelope = torch.tensor([0.0, 2 / 3, 1.0, 2 / 3, 0.0])
+    lifted = torch.zeros(1, 5, 3, 3)
+    lifted[0, :, 1, 2] = envelope * 0.05 * 0.15
+    lifted[0, :, (0, 2), 2] = -lifted[0, :, 1, 2, None] / 2
+    contracted = -lifted
+    common = dict(
+        predicted=None, routed_com=com, point_mask=mask, radius=torch.ones(1),
+        floor_z=torch.zeros(1), neighbour_indices=indices,
+        neighbour_mask=neighbours, reference_shape=reference,
+        rotation=rotation, directional_mvp=True, conditional_terminal=True,
+        contact_energy_min_fraction=0.35, top_lift_fraction=0.15,
+        object_extent_cap=True, edge_expansion_tolerance=0.05,
+    )
+    common["predicted"] = lifted
+    good = causal_visual_deformation_loss(**common)
+    common["predicted"] = contracted
+    bad = causal_visual_deformation_loss(**common)
+    assert good.top_lift.item() < bad.top_lift.item()

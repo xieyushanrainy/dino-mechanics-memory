@@ -30,6 +30,7 @@ class CausalEnvelopeLoss:
     strain_cap: Tensor
     contact_energy_share: Tensor
     contact_energy_fraction: Tensor
+    top_lift: Tensor
 
 
 def causal_com_floor_envelope(
@@ -72,6 +73,9 @@ def causal_visual_deformation_loss(
     directional_mvp: bool = False, expansion_tolerance: float = 0.02,
     conditional_terminal: bool = False,
     contact_energy_min_fraction: float | None = None,
+    top_lift_fraction: float | None = None,
+    object_extent_cap: bool = False,
+    edge_expansion_tolerance: float | None = None,
 ) -> CausalEnvelopeLoss:
     """Plausible deformation envelope driven only by the frozen causal pose."""
     if peak_fraction <= 0:
@@ -134,6 +138,7 @@ def causal_visual_deformation_loss(
     peak_band = compression = restoration = preimpact_loss = terminal = strain_cap = zero
     contact_energy_share = zero
     contact_energy_fraction = zero
+    top_lift = zero
     if directional_mvp:
         if reference_shape is None or rotation is None:
             raise ValueError("directional causal loss requires reference shape and rotation")
@@ -154,6 +159,7 @@ def causal_visual_deformation_loss(
         low = valid_height.amin(-1, keepdim=True)
         high = torch.where(mask, floor_height, -torch.inf).amax(-1, keepdim=True)
         contact_band = mask & (floor_height <= low + 0.25 * (high - low).clamp_min(1e-6))
+        top_band = mask & (floor_height >= high - 0.25 * (high - low).clamp_min(1e-6))
 
         radial = F.normalize(reference_shape, dim=-1, eps=1e-8)
         inward = -radial[:, None].expand_as(predicted)
@@ -210,6 +216,26 @@ def causal_visual_deformation_loss(
                 predicted.new_tensor(contact_energy_min_fraction) - energy_share
             ).square()
 
+        if top_lift_fraction is not None:
+            if not 0 < top_lift_fraction < 1:
+                raise ValueError("top lift fraction must lie in (0, 1)")
+            normalized_up = (
+                predicted * floor_up[:, :, None]
+            ).sum(-1) / (peak_fraction * radius)[:, None, None].clamp_min(1e-8)
+            top_count = top_band.sum(-1).clamp_min(1)
+            top_up = (normalized_up * top_band).sum(-1) / top_count
+            frame = torch.arange(
+                envelope.shape[1], device=envelope.device,
+            )[None]
+            compression_phase = (
+                (frame <= causal_peak[:, None]) & (envelope >= 0.05)
+            )
+            target_top_up = top_lift_fraction * envelope
+            top_lift = F.smooth_l1_loss(
+                top_up[compression_phase], target_top_up[compression_phase],
+                beta=0.05,
+            ) if compression_phase.any() else zero
+
         # Cap expansion rather than compression.  Local graph edges prevent
         # shear/stretch and the radial term prevents whole-shape overshoot.
         reference = reference_shape[:, None].expand_as(predicted)
@@ -224,21 +250,51 @@ def causal_visual_deformation_loss(
         deformed_lengths = torch.linalg.vector_norm(
             deformed_neighbours - deformed_flat[:, :, None], dim=-1,
         )
+        edge_tolerance = (
+            expansion_tolerance if edge_expansion_tolerance is None
+            else edge_expansion_tolerance
+        )
         edge_expansion = F.relu(
-            deformed_lengths / rest_lengths - (1 + expansion_tolerance)
+            deformed_lengths / rest_lengths - (1 + edge_tolerance)
         ).square()
         edge_cap = (
             edge_expansion * valid_edges
         ).sum() / valid_edges.sum().clamp_min(1)
-        rest_radius = torch.linalg.vector_norm(reference, dim=-1).clamp_min(1e-8)
-        deformed_radius = torch.linalg.vector_norm(deformed, dim=-1)
-        radial_expansion = F.relu(
-            deformed_radius / rest_radius - (1 + expansion_tolerance)
-        ).square()
-        radial_cap = (
-            radial_expansion * mask
-        ).sum() / mask.sum().clamp_min(1)
-        strain_cap = edge_cap + radial_cap
+        if object_extent_cap:
+            world_reference = torch.einsum(
+                "btni,btij->btnj", reference, rotation,
+            )
+            world_deformed = torch.einsum(
+                "btni,btij->btnj", deformed, rotation,
+            )
+            rest_min = torch.where(
+                mask[..., None], world_reference, torch.inf,
+            ).amin(2)
+            rest_max = torch.where(
+                mask[..., None], world_reference, -torch.inf,
+            ).amax(2)
+            deformed_min = torch.where(
+                mask[..., None], world_deformed, torch.inf,
+            ).amin(2)
+            deformed_max = torch.where(
+                mask[..., None], world_deformed, -torch.inf,
+            ).amax(2)
+            rest_extent = (rest_max - rest_min).clamp_min(1e-8)
+            deformed_extent = deformed_max - deformed_min
+            extent_cap = F.relu(
+                deformed_extent / rest_extent - (1 + expansion_tolerance)
+            ).square().mean()
+            strain_cap = edge_cap + extent_cap
+        else:
+            rest_radius = torch.linalg.vector_norm(reference, dim=-1).clamp_min(1e-8)
+            deformed_radius = torch.linalg.vector_norm(deformed, dim=-1)
+            radial_expansion = F.relu(
+                deformed_radius / rest_radius - (1 + expansion_tolerance)
+            ).square()
+            radial_cap = (
+                radial_expansion * mask
+            ).sum() / mask.sum().clamp_min(1)
+            strain_cap = edge_cap + radial_cap
 
         total = (
             envelope_loss + peak_band
@@ -246,6 +302,7 @@ def causal_visual_deformation_loss(
             + 0.5 * preimpact_loss + 0.25 * terminal
             + temporal_weight * temporal + spatial_weight * spatial
             + 0.1 * strain_cap + 0.25 * contact_energy_share
+            + 0.5 * top_lift
         )
     else:
         total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
@@ -253,7 +310,7 @@ def causal_visual_deformation_loss(
         total, envelope_loss, temporal, spatial, magnitude.amax(-1).mean(),
         peak_timing, correlation, precontact_magnitude, peak_band, compression,
         restoration, preimpact_loss, terminal, strain_cap, contact_energy_share,
-        contact_energy_fraction,
+        contact_energy_fraction, top_lift,
     )
 
 

@@ -47,3 +47,14 @@ def test_directional_mvp_v2_uses_localized_spatial_weight_and_causal_clock():
     assert options.causal_directional_mvp_v2 is True
     assert options.causal_envelope_temporal_weight == 0.1
     assert options.causal_envelope_spatial_weight == 0.03
+
+
+def test_directional_mvp_v3_retains_v2_and_reduces_spatial_homogenization():
+    options = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v3")
+    )
+    assert options.causal_directional_mvp is True
+    assert options.causal_directional_mvp_v2 is True
+    assert options.causal_directional_mvp_v3 is True
+    assert options.causal_envelope_peak_fraction == 0.05
+    assert options.causal_envelope_spatial_weight == 0.01

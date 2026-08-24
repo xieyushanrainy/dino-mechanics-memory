@@ -23,6 +23,7 @@ def _read_config(path: str | None) -> V5Config:
 def _options(
     args, deformation_stage1: bool = False, causal_envelope: bool = False,
     causal_directional: bool = False, causal_directional_v2: bool = False,
+    causal_directional_v3: bool = False,
 ) -> TrainOptions:
     return TrainOptions(
         epochs=args.epochs, draws_per_epoch=args.draws,
@@ -44,10 +45,13 @@ def _options(
         causal_envelope_peak_fraction=(0.05 if causal_envelope else None),
         causal_envelope_temporal_weight=(0.1 if causal_directional else 0.05),
         causal_envelope_spatial_weight=(
-            0.03 if causal_directional_v2 else 0.1 if causal_directional else 0.01
+            0.01 if causal_directional_v3
+            else 0.03 if causal_directional_v2
+            else 0.1 if causal_directional else 0.01
         ),
         causal_directional_mvp=causal_directional,
         causal_directional_mvp_v2=causal_directional_v2,
+        causal_directional_mvp_v3=causal_directional_v3,
     )
 
 
@@ -59,13 +63,19 @@ def _material_options(args) -> TrainOptions:
             "material-routed-deformation-mvp",
             "material-routed-deformation-directional-mvp",
             "material-routed-deformation-directional-mvp-v2",
+            "material-routed-deformation-directional-mvp-v3",
         },
         causal_directional=args.stage in {
             "material-routed-deformation-directional-mvp",
             "material-routed-deformation-directional-mvp-v2",
+            "material-routed-deformation-directional-mvp-v3",
         },
-        causal_directional_v2=(
-            args.stage == "material-routed-deformation-directional-mvp-v2"
+        causal_directional_v2=args.stage in {
+            "material-routed-deformation-directional-mvp-v2",
+            "material-routed-deformation-directional-mvp-v3",
+        },
+        causal_directional_v3=(
+            args.stage == "material-routed-deformation-directional-mvp-v3"
         ),
     )
 
@@ -97,6 +107,7 @@ def main(argv=None):
             "material-routed-deformation-mvp",
             "material-routed-deformation-directional-mvp",
             "material-routed-deformation-directional-mvp-v2",
+            "material-routed-deformation-directional-mvp-v3",
         ),
     )
     train.add_argument("--dataset", required=True)

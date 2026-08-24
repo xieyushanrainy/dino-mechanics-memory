@@ -94,6 +94,7 @@ class TrainOptions:
     causal_envelope_spatial_weight: float = 0.01
     causal_directional_mvp: bool = False
     causal_directional_mvp_v2: bool = False
+    causal_directional_mvp_v3: bool = False
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -590,6 +591,12 @@ class CausalDirectionalMemoryFirstStageV2(MaterialRoutedSoftMemoryFirstStage):
     contract_version = "v5_material_routed_causal_directional_memory_first_v2"
 
 
+class CausalDirectionalMemoryFirstStageV3(MaterialRoutedSoftMemoryFirstStage):
+    """V2 causal success plus localized bottom compression and top lift."""
+
+    contract_version = "v5_material_routed_causal_directional_memory_first_v3"
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -1017,7 +1024,8 @@ def train_material_routed_deformation(
     ).to(device)
     causal_envelope = options.causal_envelope_peak_fraction is not None
     stage_class = (
-        CausalDirectionalMemoryFirstStageV2 if options.causal_directional_mvp_v2
+        CausalDirectionalMemoryFirstStageV3 if options.causal_directional_mvp_v3
+        else CausalDirectionalMemoryFirstStageV2 if options.causal_directional_mvp_v2
         else CausalDirectionalMemoryFirstStage if options.causal_directional_mvp
         else CausalEnvelopeMemoryFirstStage if causal_envelope
         else MaterialRoutedSoftMemoryFirstStage
@@ -1086,7 +1094,15 @@ def train_material_routed_deformation(
                 directional_mvp=options.causal_directional_mvp,
                 conditional_terminal=options.causal_directional_mvp_v2,
                 contact_energy_min_fraction=(
-                    0.25 if options.causal_directional_mvp_v2 else None
+                    0.35 if options.causal_directional_mvp_v3
+                    else 0.25 if options.causal_directional_mvp_v2 else None
+                ),
+                top_lift_fraction=(
+                    0.15 if options.causal_directional_mvp_v3 else None
+                ),
+                object_extent_cap=options.causal_directional_mvp_v3,
+                edge_expansion_tolerance=(
+                    0.05 if options.causal_directional_mvp_v3 else None
                 ),
             )
             metrics = {
@@ -1115,6 +1131,10 @@ def train_material_routed_deformation(
                     "contact_energy_fraction": plausible.contact_energy_fraction,
                     "causal_phase_clock_min": memory_event_time.amin(),
                     "causal_phase_clock_max": memory_event_time.amax(),
+                })
+            if options.causal_directional_mvp_v3:
+                metrics.update({
+                    "top_lift": plausible.top_lift,
                 })
             return plausible.total, metrics
         primary = event_stabilized_deformation_mse(
@@ -1154,7 +1174,8 @@ def train_material_routed_deformation(
 
     return _fit(
         (
-            "material_routed_causal_directional_v2" if options.causal_directional_mvp_v2
+            "material_routed_causal_directional_v3" if options.causal_directional_mvp_v3
+            else "material_routed_causal_directional_v2" if options.causal_directional_mvp_v2
             else "material_routed_causal_directional" if options.causal_directional_mvp
             else "material_routed_causal_envelope" if causal_envelope
             else "material_routed_memory_first"
@@ -1170,7 +1191,9 @@ def train_material_routed_deformation(
             "interaction_initialization": "fresh_random",
             "deformation_initialization": "fresh_random",
             "deformation_loss": (
-                "causal_com_floor_directional_mvp_v2"
+                "causal_com_floor_directional_mvp_v3"
+                if options.causal_directional_mvp_v3
+                else "causal_com_floor_directional_mvp_v2"
                 if options.causal_directional_mvp_v2
                 else "causal_com_floor_directional_mvp_v1"
                 if options.causal_directional_mvp
@@ -1182,6 +1205,7 @@ def train_material_routed_deformation(
             "causal_envelope_spatial_weight": options.causal_envelope_spatial_weight,
             "causal_directional_mvp": options.causal_directional_mvp,
             "causal_directional_mvp_v2": options.causal_directional_mvp_v2,
+            "causal_directional_mvp_v3": options.causal_directional_mvp_v3,
             "direction_policy": (
                 "floor_facing_inward_compression_outward_restoration_velocity_v1"
                 if options.causal_directional_mvp else None
@@ -1196,7 +1220,17 @@ def train_material_routed_deformation(
                 if options.causal_directional_mvp_v2 else "unconditional_zero"
             ),
             "contact_energy_min_fraction": (
-                0.25 if options.causal_directional_mvp_v2 else None
+                0.35 if options.causal_directional_mvp_v3
+                else 0.25 if options.causal_directional_mvp_v2 else None
+            ),
+            "top_lift_fraction_of_peak": (
+                0.15 if options.causal_directional_mvp_v3 else None
+            ),
+            "strain_cap_policy": (
+                "five_percent_edge_two_percent_object_extent_v1"
+                if options.causal_directional_mvp_v3
+                else "two_percent_edge_and_point_radial_v1"
+                if options.causal_directional_mvp else None
             ),
             "rigid_threshold": float(rigid_threshold),
             "soft_threshold": float(soft_threshold),
