@@ -99,6 +99,7 @@ class TrainOptions:
     causal_directional_mvp_v3: bool = False
     phase_aware_gt_guidance_weight: float = 0.0
     phase_aligned_gt_scalar_weight: float = 0.0
+    top_no_down_tolerance: float | None = None
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -613,6 +614,12 @@ class CausalDirectionalGTScalarMemoryFirstStageV31(MaterialRoutedSoftMemoryFirst
     contract_version = "v5_material_routed_causal_directional_gt_scalar_memory_first_v3_1"
 
 
+class CausalDirectionalGTScalarTopNoDownMemoryFirstStageV32(MaterialRoutedSoftMemoryFirstStage):
+    """V3.1 scalar guidance with a top-only anti-downward-motion constraint."""
+
+    contract_version = "v5_material_routed_causal_directional_gt_scalar_top_no_down_memory_first_v3_2"
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -1040,7 +1047,9 @@ def train_material_routed_deformation(
     ).to(device)
     causal_envelope = options.causal_envelope_peak_fraction is not None
     stage_class = (
-        CausalDirectionalGTScalarMemoryFirstStageV31
+        CausalDirectionalGTScalarTopNoDownMemoryFirstStageV32
+        if options.top_no_down_tolerance is not None
+        else CausalDirectionalGTScalarMemoryFirstStageV31
         if options.phase_aligned_gt_scalar_weight > 0
         else CausalDirectionalGTGuidedMemoryFirstStageV3
         if options.phase_aware_gt_guidance_weight > 0
@@ -1127,8 +1136,12 @@ def train_material_routed_deformation(
                     0.15 if options.causal_directional_mvp_v3 else None
                 ),
                 top_stability_margin=(
-                    0.15 if options.phase_aligned_gt_scalar_weight > 0 else None
+                    0.15 if (
+                        options.phase_aligned_gt_scalar_weight > 0
+                        and options.top_no_down_tolerance is None
+                    ) else None
                 ),
+                top_no_down_tolerance=options.top_no_down_tolerance,
                 object_extent_cap=(
                     options.causal_directional_mvp_v3
                     or options.phase_aligned_gt_scalar_weight > 0
@@ -1171,8 +1184,13 @@ def train_material_routed_deformation(
                 metrics.update({
                     "top_lift": plausible.top_lift,
                 })
-            if options.phase_aligned_gt_scalar_weight > 0:
+            if (
+                options.phase_aligned_gt_scalar_weight > 0
+                and options.top_no_down_tolerance is None
+            ):
                 metrics["top_stability"] = plausible.top_stability
+            if options.top_no_down_tolerance is not None:
+                metrics["top_no_down"] = plausible.top_no_down
             total = plausible.total
             if options.phase_aware_gt_guidance_weight > 0:
                 guidance = phase_aware_gt_deformation_guidance_loss(
@@ -1243,7 +1261,9 @@ def train_material_routed_deformation(
 
     return _fit(
         (
-            "material_routed_causal_directional_gt_scalar_v3_1"
+            "material_routed_causal_directional_gt_scalar_top_no_down_v3_2"
+            if options.top_no_down_tolerance is not None
+            else "material_routed_causal_directional_gt_scalar_v3_1"
             if options.phase_aligned_gt_scalar_weight > 0
             else "material_routed_causal_directional_gt_guided_v3"
             if options.phase_aware_gt_guidance_weight > 0
@@ -1264,7 +1284,9 @@ def train_material_routed_deformation(
             "interaction_initialization": "fresh_random",
             "deformation_initialization": "fresh_random",
             "deformation_loss": (
-                "directional_v2_plus_causal_aligned_gt_scalar_top_stability_v3_1"
+                "directional_v2_plus_causal_aligned_gt_scalar_top_no_down_v3_2"
+                if options.top_no_down_tolerance is not None
+                else "directional_v2_plus_causal_aligned_gt_scalar_top_stability_v3_1"
                 if options.phase_aligned_gt_scalar_weight > 0
                 else "causal_com_floor_directional_mvp_v3_plus_phase_gt_guidance_v1"
                 if options.phase_aware_gt_guidance_weight > 0
@@ -1313,8 +1335,12 @@ def train_material_routed_deformation(
                 0.15 if options.causal_directional_mvp_v3 else None
             ),
             "top_stability_margin_of_peak": (
-                0.15 if options.phase_aligned_gt_scalar_weight > 0 else None
+                0.15 if (
+                    options.phase_aligned_gt_scalar_weight > 0
+                    and options.top_no_down_tolerance is None
+                ) else None
             ),
+            "top_no_down_tolerance_of_peak": options.top_no_down_tolerance,
             "strain_cap_policy": (
                 "five_percent_edge_two_percent_object_extent_v1"
                 if (

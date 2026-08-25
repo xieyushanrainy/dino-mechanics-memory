@@ -82,3 +82,13 @@ def test_v31_scalar_guidance_uses_v2_base_and_separate_weight():
     assert options.causal_envelope_spatial_weight == 0.03
     assert options.phase_aware_gt_guidance_weight == 0.0
     assert options.phase_aligned_gt_scalar_weight == 0.1
+
+
+def test_v32_replaces_relative_top_stability_with_top_no_down():
+    options = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v3-2-top-no-down")
+    )
+    assert options.causal_directional_mvp_v2 is True
+    assert options.causal_directional_mvp_v3 is False
+    assert options.phase_aligned_gt_scalar_weight == 0.1
+    assert options.top_no_down_tolerance == 0.03

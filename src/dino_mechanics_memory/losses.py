@@ -208,6 +208,7 @@ class CausalEnvelopeLoss:
     contact_energy_fraction: Tensor
     top_lift: Tensor
     top_stability: Tensor
+    top_no_down: Tensor
 
 
 def causal_com_floor_envelope(
@@ -252,6 +253,7 @@ def causal_visual_deformation_loss(
     contact_energy_min_fraction: float | None = None,
     top_lift_fraction: float | None = None,
     top_stability_margin: float | None = None,
+    top_no_down_tolerance: float | None = None,
     object_extent_cap: bool = False,
     edge_expansion_tolerance: float | None = None,
 ) -> CausalEnvelopeLoss:
@@ -318,6 +320,7 @@ def causal_visual_deformation_loss(
     contact_energy_fraction = zero
     top_lift = zero
     top_stability = zero
+    top_no_down = zero
     if directional_mvp:
         if reference_shape is None or rotation is None:
             raise ValueError("directional causal loss requires reference shape and rotation")
@@ -436,6 +439,24 @@ def causal_visual_deformation_loss(
                 if compression_phase.any() else zero
             )
 
+        if top_no_down_tolerance is not None:
+            if top_no_down_tolerance < 0:
+                raise ValueError("top no-down tolerance must be non-negative")
+            normalized_up = (
+                predicted * floor_up[:, :, None]
+            ).sum(-1) / (peak_fraction * radius)[:, None, None].clamp_min(1e-8)
+            top_up = (normalized_up * top_band).sum(-1) / top_band.sum(-1).clamp_min(1)
+            frame = torch.arange(envelope.shape[1], device=envelope.device)[None]
+            compression_phase = (
+                (frame <= causal_peak[:, None]) & (envelope >= 0.05)
+            )
+            tolerated_downward = top_no_down_tolerance * envelope
+            violation = F.relu(-top_up - tolerated_downward)
+            top_no_down = (
+                violation[compression_phase].square().mean()
+                if compression_phase.any() else zero
+            )
+
         # Cap expansion rather than compression.  Local graph edges prevent
         # shear/stretch and the radial term prevents whole-shape overshoot.
         reference = reference_shape[:, None].expand_as(predicted)
@@ -504,6 +525,7 @@ def causal_visual_deformation_loss(
             + 0.1 * strain_cap + 0.25 * contact_energy_share
             + 0.5 * top_lift
             + 0.1 * top_stability
+            + 0.1 * top_no_down
         )
     else:
         total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
@@ -511,7 +533,7 @@ def causal_visual_deformation_loss(
         total, envelope_loss, temporal, spatial, magnitude.amax(-1).mean(),
         peak_timing, correlation, precontact_magnitude, peak_band, compression,
         restoration, preimpact_loss, terminal, strain_cap, contact_energy_share,
-        contact_energy_fraction, top_lift, top_stability,
+        contact_energy_fraction, top_lift, top_stability, top_no_down,
     )
 
 

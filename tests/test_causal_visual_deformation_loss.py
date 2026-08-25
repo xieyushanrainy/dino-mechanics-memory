@@ -190,3 +190,25 @@ def test_top_stability_allows_top_to_trail_bottom_within_margin():
     good = causal_visual_deformation_loss(predicted=stable, **common)
     bad = causal_visual_deformation_loss(predicted=collapsing, **common)
     assert good.top_stability.item() < bad.top_stability.item()
+
+
+def test_top_no_down_penalizes_only_significant_downward_top_motion():
+    com, _, mask, indices, neighbours = inputs()
+    reference = torch.tensor([[[-1.0, 0, -1.0], [0.0, 0, 1.0], [1.0, 0, -1.0]]])
+    rotation = torch.eye(3)[None, None].expand(1, 5, 3, 3)
+    envelope = torch.tensor([0.0, 2 / 3, 1.0, 2 / 3, 0.0])
+    still_top = torch.zeros(1, 5, 3, 3)
+    still_top[0, :, (0, 2), 2] = envelope[:, None] * 0.05 * 0.2
+    downward_top = still_top.clone()
+    downward_top[0, :, 1, 2] = -envelope * 0.05 * 0.1
+    common = dict(
+        routed_com=com, point_mask=mask, radius=torch.ones(1),
+        floor_z=torch.zeros(1), neighbour_indices=indices,
+        neighbour_mask=neighbours, reference_shape=reference,
+        rotation=rotation, directional_mvp=True, conditional_terminal=True,
+        contact_energy_min_fraction=0.25, top_no_down_tolerance=0.03,
+        object_extent_cap=True, edge_expansion_tolerance=0.05,
+    )
+    good = causal_visual_deformation_loss(predicted=still_top, **common)
+    bad = causal_visual_deformation_loss(predicted=downward_top, **common)
+    assert good.top_no_down.item() < bad.top_no_down.item()

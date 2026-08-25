@@ -8,6 +8,7 @@ runs/
 /checkpoints/
 /new_dataset/
 /new_datasets/
+/video/
 *.log
 *.pid
 .DS_Store
