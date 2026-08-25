@@ -27,6 +27,7 @@ from .losses import (
     deformation_amplitude_direction_loss,
     event_stabilized_deformation_mse,
     interaction_auxiliary_loss,
+    phase_aware_gt_deformation_guidance_loss,
 )
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .material_routed_contact import load_final_material_routed_path
@@ -95,6 +96,7 @@ class TrainOptions:
     causal_directional_mvp: bool = False
     causal_directional_mvp_v2: bool = False
     causal_directional_mvp_v3: bool = False
+    phase_aware_gt_guidance_weight: float = 0.0
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -597,6 +599,12 @@ class CausalDirectionalMemoryFirstStageV3(MaterialRoutedSoftMemoryFirstStage):
     contract_version = "v5_material_routed_causal_directional_memory_first_v3"
 
 
+class CausalDirectionalGTGuidedMemoryFirstStageV3(MaterialRoutedSoftMemoryFirstStage):
+    """Causal directional v3 plus low-weight phase-aware GT guidance."""
+
+    contract_version = "v5_material_routed_causal_directional_gt_guided_memory_first_v3"
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -1024,7 +1032,9 @@ def train_material_routed_deformation(
     ).to(device)
     causal_envelope = options.causal_envelope_peak_fraction is not None
     stage_class = (
-        CausalDirectionalMemoryFirstStageV3 if options.causal_directional_mvp_v3
+        CausalDirectionalGTGuidedMemoryFirstStageV3
+        if options.phase_aware_gt_guidance_weight > 0
+        else CausalDirectionalMemoryFirstStageV3 if options.causal_directional_mvp_v3
         else CausalDirectionalMemoryFirstStageV2 if options.causal_directional_mvp_v2
         else CausalDirectionalMemoryFirstStage if options.causal_directional_mvp
         else CausalEnvelopeMemoryFirstStage if causal_envelope
@@ -1044,8 +1054,9 @@ def train_material_routed_deformation(
                     "the frozen material gate routed a labelled soft training example "
                     "to the rigid expert; refusing to train deformation across that route"
                 )
-            if not causal_envelope:
+            if not causal_envelope or options.phase_aware_gt_guidance_weight > 0:
                 targets, stages = targets_and_stages(batch)
+            if not causal_envelope:
                 contact, event_time, event_valid = interaction_labels(
                     batch, targets, stages,
                 )
@@ -1136,7 +1147,23 @@ def train_material_routed_deformation(
                 metrics.update({
                     "top_lift": plausible.top_lift,
                 })
-            return plausible.total, metrics
+            total = plausible.total
+            if options.phase_aware_gt_guidance_weight > 0:
+                guidance = phase_aware_gt_deformation_guidance_loss(
+                    predicted, targets.displacement, batch["target_mask"],
+                    targets.valid_rotation, stages.labels[:, 1:], targets.radius,
+                )
+                total = total + options.phase_aware_gt_guidance_weight * guidance.total
+                metrics.update({
+                    "gt_guidance": guidance.total,
+                    "gt_precontact_zero": guidance.precontact_zero,
+                    "gt_contact_magnitude": guidance.contact_magnitude,
+                    "gt_contact_profile": guidance.contact_profile,
+                    "gt_contact_vector": guidance.contact_vector,
+                    "gt_recovery_magnitude_velocity": guidance.recovery_magnitude_velocity,
+                    "gt_recovery_vector_velocity": guidance.recovery_vector_velocity,
+                })
+            return total, metrics
         primary = event_stabilized_deformation_mse(
             predicted, targets.displacement, batch["target_mask"],
             targets.valid_rotation, stages.labels[:, 1:], targets.radius,
@@ -1174,7 +1201,9 @@ def train_material_routed_deformation(
 
     return _fit(
         (
-            "material_routed_causal_directional_v3" if options.causal_directional_mvp_v3
+            "material_routed_causal_directional_gt_guided_v3"
+            if options.phase_aware_gt_guidance_weight > 0
+            else "material_routed_causal_directional_v3" if options.causal_directional_mvp_v3
             else "material_routed_causal_directional_v2" if options.causal_directional_mvp_v2
             else "material_routed_causal_directional" if options.causal_directional_mvp
             else "material_routed_causal_envelope" if causal_envelope
@@ -1191,7 +1220,9 @@ def train_material_routed_deformation(
             "interaction_initialization": "fresh_random",
             "deformation_initialization": "fresh_random",
             "deformation_loss": (
-                "causal_com_floor_directional_mvp_v3"
+                "causal_com_floor_directional_mvp_v3_plus_phase_gt_guidance_v1"
+                if options.phase_aware_gt_guidance_weight > 0
+                else "causal_com_floor_directional_mvp_v3"
                 if options.causal_directional_mvp_v3
                 else "causal_com_floor_directional_mvp_v2"
                 if options.causal_directional_mvp_v2
@@ -1206,6 +1237,11 @@ def train_material_routed_deformation(
             "causal_directional_mvp": options.causal_directional_mvp,
             "causal_directional_mvp_v2": options.causal_directional_mvp_v2,
             "causal_directional_mvp_v3": options.causal_directional_mvp_v3,
+            "phase_aware_gt_guidance_weight": options.phase_aware_gt_guidance_weight,
+            "gt_guidance_policy": (
+                "training_only_phase_descriptors_and_weak_vectors_v1"
+                if options.phase_aware_gt_guidance_weight > 0 else None
+            ),
             "direction_policy": (
                 "floor_facing_inward_compression_outward_restoration_velocity_v1"
                 if options.causal_directional_mvp else None

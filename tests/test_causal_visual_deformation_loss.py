@@ -2,6 +2,7 @@ import torch
 
 from dino_mechanics_memory.losses import (
     causal_envelope_phase_clock, causal_visual_deformation_loss,
+    phase_aware_gt_deformation_guidance_loss,
 )
 
 
@@ -123,3 +124,22 @@ def test_v3_top_lift_prefers_upward_motion_of_floor_opposite_band():
     common["predicted"] = contracted
     bad = causal_visual_deformation_loss(**common)
     assert good.top_lift.item() < bad.top_lift.item()
+
+
+def test_phase_aware_gt_guidance_prefers_matching_contact_and_recovery_motion():
+    target = torch.zeros(1, 5, 3, 3)
+    target[:, 1, :, 2] = 0.02
+    target[:, 2, :, 2] = 0.05
+    target[:, 3, :, 2] = 0.03
+    target[:, 4, :, 2] = 0.01
+    labels = torch.tensor([[1, 2, 4, 5, 6]])
+    mask = torch.ones(1, 5, 3, dtype=torch.bool)
+    valid_rotation = torch.ones(1, 5, dtype=torch.bool)
+    good = phase_aware_gt_deformation_guidance_loss(
+        target.clone(), target, mask, valid_rotation, labels, torch.ones(1),
+    )
+    bad = phase_aware_gt_deformation_guidance_loss(
+        torch.zeros_like(target), target, mask, valid_rotation, labels,
+        torch.ones(1),
+    )
+    assert good.total.item() < bad.total.item()

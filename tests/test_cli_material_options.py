@@ -58,3 +58,15 @@ def test_directional_mvp_v3_retains_v2_and_reduces_spatial_homogenization():
     assert options.causal_directional_mvp_v3 is True
     assert options.causal_envelope_peak_fraction == 0.05
     assert options.causal_envelope_spatial_weight == 0.01
+
+
+def test_gt_guided_contrast_is_separate_and_uses_exact_point_one_weight():
+    causal = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v3")
+    )
+    guided = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v3-gt-guided")
+    )
+    assert causal.phase_aware_gt_guidance_weight == 0.0
+    assert guided.phase_aware_gt_guidance_weight == 0.1
+    assert guided.causal_directional_mvp_v3 is True

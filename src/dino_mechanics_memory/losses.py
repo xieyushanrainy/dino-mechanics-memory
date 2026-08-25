@@ -7,9 +7,111 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from .deformation_ops import edge_validity, gather_neighbours
+from .event_stages import ImpactStage
 
 
 EVENT_PHASES = (2, 3, 4)
+
+
+@dataclass
+class PhaseAwareGTGuidanceLoss:
+    total: Tensor
+    precontact_zero: Tensor
+    contact_magnitude: Tensor
+    contact_profile: Tensor
+    contact_vector: Tensor
+    recovery_magnitude_velocity: Tensor
+    recovery_vector_velocity: Tensor
+
+
+def phase_aware_gt_deformation_guidance_loss(
+    predicted: Tensor, target: Tensor, target_mask: Tensor,
+    valid_rotation: Tensor, stage_labels: Tensor, radius: Tensor,
+) -> PhaseAwareGTGuidanceLoss:
+    """Training-only GT guidance without replacing the causal objective."""
+    if stage_labels.shape[1] == predicted.shape[1] + 1:
+        stage_labels = stage_labels[:, 1:]
+    if stage_labels.shape != predicted.shape[:2]:
+        raise ValueError("GT guidance stages must align with predicted frames")
+    valid = target_mask & valid_rotation[:, :, None]
+    frame_valid = valid.any(-1)
+    scale = radius[:, None, None].clamp_min(1e-8)
+    predicted_normalized = predicted / scale[..., None]
+    target_normalized = target.detach() / scale[..., None]
+    predicted_point_magnitude = torch.linalg.vector_norm(
+        predicted_normalized, dim=-1,
+    )
+    target_point_magnitude = torch.linalg.vector_norm(
+        target_normalized, dim=-1,
+    )
+    count = valid.sum(-1).clamp_min(1)
+    predicted_rms = torch.sqrt(
+        (predicted_point_magnitude.square() * valid).sum(-1) / count + 1e-12
+    )
+    target_rms = torch.sqrt(
+        (target_point_magnitude.square() * valid).sum(-1) / count + 1e-12
+    ).detach()
+
+    precontact = stage_labels.eq(int(ImpactStage.FREE_FLIGHT)) & frame_valid
+    contact = (
+        stage_labels.eq(int(ImpactStage.CONTACT_ONSET))
+        | stage_labels.eq(int(ImpactStage.COMPRESSION))
+        | stage_labels.eq(int(ImpactStage.PEAK_DEFORMATION))
+    ) & frame_valid
+    recovery = (
+        stage_labels.eq(int(ImpactStage.RECOVERY))
+        | stage_labels.eq(int(ImpactStage.POST_PRIMARY_EVENT))
+    ) & frame_valid
+
+    zero = predicted.new_zeros(())
+    precontact_zero = (
+        predicted_rms[precontact].square().mean() if precontact.any() else zero
+    )
+    contact_magnitude = F.smooth_l1_loss(
+        predicted_rms[contact], target_rms[contact], beta=0.01,
+    ) if contact.any() else zero
+    contact_points = contact[..., None] & valid
+    contact_profile = F.smooth_l1_loss(
+        predicted_point_magnitude[contact_points],
+        target_point_magnitude[contact_points], beta=0.01,
+    ) if contact_points.any() else zero
+    contact_vector = F.smooth_l1_loss(
+        predicted_normalized[contact_points],
+        target_normalized[contact_points], beta=0.02,
+    ) if contact_points.any() else zero
+
+    pair_valid = valid[:, 1:] & valid[:, :-1]
+    recovery_pairs = recovery[:, 1:] & recovery[:, :-1] & pair_valid.any(-1)
+    predicted_magnitude_velocity = predicted_rms[:, 1:] - predicted_rms[:, :-1]
+    target_magnitude_velocity = (target_rms[:, 1:] - target_rms[:, :-1]).detach()
+    recovery_magnitude_velocity = F.smooth_l1_loss(
+        predicted_magnitude_velocity[recovery_pairs],
+        target_magnitude_velocity[recovery_pairs], beta=0.01,
+    ) if recovery_pairs.any() else zero
+    recovery_point_pairs = recovery_pairs[..., None] & pair_valid
+    predicted_vector_velocity = (
+        predicted_normalized[:, 1:] - predicted_normalized[:, :-1]
+    )
+    target_vector_velocity = (
+        target_normalized[:, 1:] - target_normalized[:, :-1]
+    ).detach()
+    recovery_vector_velocity = F.smooth_l1_loss(
+        predicted_vector_velocity[recovery_point_pairs],
+        target_vector_velocity[recovery_point_pairs], beta=0.02,
+    ) if recovery_point_pairs.any() else zero
+
+    total = (
+        0.5 * precontact_zero
+        + contact_magnitude
+        + 0.25 * contact_profile
+        + 0.1 * contact_vector
+        + 0.5 * recovery_magnitude_velocity
+        + 0.1 * recovery_vector_velocity
+    )
+    return PhaseAwareGTGuidanceLoss(
+        total, precontact_zero, contact_magnitude, contact_profile,
+        contact_vector, recovery_magnitude_velocity, recovery_vector_velocity,
+    )
 
 
 @dataclass
