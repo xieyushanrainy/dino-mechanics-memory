@@ -2,6 +2,7 @@ import torch
 
 from dino_mechanics_memory.losses import (
     causal_envelope_phase_clock, causal_visual_deformation_loss,
+    phase_aligned_gt_scalar_guidance_loss,
     phase_aware_gt_deformation_guidance_loss,
 )
 
@@ -143,3 +144,49 @@ def test_phase_aware_gt_guidance_prefers_matching_contact_and_recovery_motion():
         torch.ones(1),
     )
     assert good.total.item() < bad.total.item()
+
+
+def test_phase_aligned_scalar_guidance_warps_gt_peak_to_causal_peak():
+    target = torch.zeros(1, 5, 3, 3)
+    target[:, 1, :, 2] = 0.05
+    target[:, 2, :, 2] = 0.03
+    target[:, 3, :, 2] = 0.01
+    envelope = torch.tensor([[0.0, 0.5, 1.0, 0.5, 0.0]])
+    aligned = torch.zeros_like(target)
+    aligned[:, 1, :, 2] = 0.025
+    aligned[:, 2, :, 2] = 0.05
+    aligned[:, 3, :, 2] = 0.03
+    aligned[:, 4, :, 2] = 0.01
+    common = dict(
+        target=target, target_mask=torch.ones(1, 5, 3, dtype=torch.bool),
+        valid_rotation=torch.ones(1, 5, dtype=torch.bool), radius=torch.ones(1),
+        causal_envelope=envelope, causal_peak=torch.tensor([2]),
+    )
+    good = phase_aligned_gt_scalar_guidance_loss(predicted=aligned, **common)
+    bad = phase_aligned_gt_scalar_guidance_loss(
+        predicted=torch.zeros_like(target), **common,
+    )
+    assert good.total.item() < bad.total.item()
+
+
+def test_top_stability_allows_top_to_trail_bottom_within_margin():
+    com, _, mask, indices, neighbours = inputs()
+    reference = torch.tensor([[[-1.0, 0, -1.0], [0.0, 0, 1.0], [1.0, 0, -1.0]]])
+    rotation = torch.eye(3)[None, None].expand(1, 5, 3, 3)
+    envelope = torch.tensor([0.0, 2 / 3, 1.0, 2 / 3, 0.0])
+    stable = torch.zeros(1, 5, 3, 3)
+    stable[0, :, (0, 2), 2] = envelope[:, None] * 0.05 * 0.2
+    stable[0, :, 1, 2] = envelope * 0.05 * 0.1
+    collapsing = stable.clone()
+    collapsing[0, :, 1, 2] = -envelope * 0.05 * 0.1
+    common = dict(
+        routed_com=com, point_mask=mask, radius=torch.ones(1),
+        floor_z=torch.zeros(1), neighbour_indices=indices,
+        neighbour_mask=neighbours, reference_shape=reference,
+        rotation=rotation, directional_mvp=True, conditional_terminal=True,
+        contact_energy_min_fraction=0.25, top_stability_margin=0.15,
+        object_extent_cap=True, edge_expansion_tolerance=0.05,
+    )
+    good = causal_visual_deformation_loss(predicted=stable, **common)
+    bad = causal_visual_deformation_loss(predicted=collapsing, **common)
+    assert good.top_stability.item() < bad.top_stability.item()

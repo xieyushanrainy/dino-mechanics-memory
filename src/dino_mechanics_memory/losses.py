@@ -24,6 +24,80 @@ class PhaseAwareGTGuidanceLoss:
     recovery_vector_velocity: Tensor
 
 
+@dataclass
+class PhaseAlignedGTScalarLoss:
+    total: Tensor
+    contact_magnitude: Tensor
+    recovery_magnitude_velocity: Tensor
+
+
+def phase_aligned_gt_scalar_guidance_loss(
+    predicted: Tensor, target: Tensor, target_mask: Tensor,
+    valid_rotation: Tensor, radius: Tensor,
+    causal_envelope: Tensor, causal_peak: Tensor,
+) -> PhaseAlignedGTScalarLoss:
+    """Pose-invariant GT magnitude guidance warped onto the causal clock."""
+    valid = target_mask & valid_rotation[:, :, None]
+    scale = radius[:, None, None].clamp_min(1e-8)
+    predicted_magnitude = torch.linalg.vector_norm(
+        predicted / scale[..., None], dim=-1,
+    )
+    target_magnitude = torch.linalg.vector_norm(
+        target.detach() / scale[..., None], dim=-1,
+    )
+    count = valid.sum(-1).clamp_min(1)
+    predicted_rms = torch.sqrt(
+        (predicted_magnitude.square() * valid).sum(-1) / count + 1e-12
+    )
+    target_rms = torch.sqrt(
+        (target_magnitude.square() * valid).sum(-1) / count + 1e-12
+    ).detach()
+
+    aligned = torch.zeros_like(target_rms)
+    for batch_index in range(target.shape[0]):
+        valid_frames = torch.where(valid[batch_index].any(-1))[0]
+        if not len(valid_frames):
+            continue
+        source = target_rms[batch_index, valid_frames]
+        source_peak = int(source.argmax())
+        destination_peak = int(causal_peak[batch_index])
+        compression = F.interpolate(
+            source[:source_peak + 1][None, None],
+            size=destination_peak + 1, mode="linear", align_corners=True,
+        )[0, 0]
+        aligned[batch_index, :destination_peak + 1] = compression
+        recovery_length = target.shape[1] - destination_peak
+        if recovery_length > 1:
+            recovery_source = source[source_peak:]
+            recovery = F.interpolate(
+                recovery_source[None, None], size=recovery_length,
+                mode="linear", align_corners=True,
+            )[0, 0]
+            aligned[batch_index, destination_peak:] = recovery
+
+    frame = torch.arange(target.shape[1], device=target.device)[None]
+    compression_mask = (
+        (frame <= causal_peak[:, None]) & (causal_envelope >= 0.05)
+        & valid.any(-1)
+    )
+    zero = predicted.new_zeros(())
+    contact_magnitude = F.smooth_l1_loss(
+        predicted_rms[compression_mask], aligned[compression_mask], beta=0.01,
+    ) if compression_mask.any() else zero
+    falling = causal_envelope[:, 1:] < causal_envelope[:, :-1] - 1e-4
+    recovery_pairs = falling & valid[:, 1:].any(-1) & valid[:, :-1].any(-1)
+    predicted_velocity = predicted_rms[:, 1:] - predicted_rms[:, :-1]
+    target_velocity = aligned[:, 1:] - aligned[:, :-1]
+    recovery_magnitude_velocity = F.smooth_l1_loss(
+        predicted_velocity[recovery_pairs], target_velocity[recovery_pairs],
+        beta=0.01,
+    ) if recovery_pairs.any() else zero
+    total = contact_magnitude + 0.5 * recovery_magnitude_velocity
+    return PhaseAlignedGTScalarLoss(
+        total, contact_magnitude, recovery_magnitude_velocity,
+    )
+
+
 def phase_aware_gt_deformation_guidance_loss(
     predicted: Tensor, target: Tensor, target_mask: Tensor,
     valid_rotation: Tensor, stage_labels: Tensor, radius: Tensor,
@@ -133,6 +207,7 @@ class CausalEnvelopeLoss:
     contact_energy_share: Tensor
     contact_energy_fraction: Tensor
     top_lift: Tensor
+    top_stability: Tensor
 
 
 def causal_com_floor_envelope(
@@ -176,6 +251,7 @@ def causal_visual_deformation_loss(
     conditional_terminal: bool = False,
     contact_energy_min_fraction: float | None = None,
     top_lift_fraction: float | None = None,
+    top_stability_margin: float | None = None,
     object_extent_cap: bool = False,
     edge_expansion_tolerance: float | None = None,
 ) -> CausalEnvelopeLoss:
@@ -241,6 +317,7 @@ def causal_visual_deformation_loss(
     contact_energy_share = zero
     contact_energy_fraction = zero
     top_lift = zero
+    top_stability = zero
     if directional_mvp:
         if reference_shape is None or rotation is None:
             raise ValueError("directional causal loss requires reference shape and rotation")
@@ -338,6 +415,27 @@ def causal_visual_deformation_loss(
                 beta=0.05,
             ) if compression_phase.any() else zero
 
+        if top_stability_margin is not None:
+            if top_stability_margin < 0:
+                raise ValueError("top stability margin must be non-negative")
+            normalized_up = (
+                predicted * floor_up[:, :, None]
+            ).sum(-1) / (peak_fraction * radius)[:, None, None].clamp_min(1e-8)
+            top_up = (normalized_up * top_band).sum(-1) / top_band.sum(-1).clamp_min(1)
+            bottom_up = (
+                normalized_up * contact_band
+            ).sum(-1) / contact_band.sum(-1).clamp_min(1)
+            frame = torch.arange(envelope.shape[1], device=envelope.device)[None]
+            compression_phase = (
+                (frame <= causal_peak[:, None]) & (envelope >= 0.05)
+            )
+            allowed_gap = top_stability_margin * envelope
+            violation = F.relu(bottom_up - top_up - allowed_gap)
+            top_stability = (
+                violation[compression_phase].square().mean()
+                if compression_phase.any() else zero
+            )
+
         # Cap expansion rather than compression.  Local graph edges prevent
         # shear/stretch and the radial term prevents whole-shape overshoot.
         reference = reference_shape[:, None].expand_as(predicted)
@@ -405,6 +503,7 @@ def causal_visual_deformation_loss(
             + temporal_weight * temporal + spatial_weight * spatial
             + 0.1 * strain_cap + 0.25 * contact_energy_share
             + 0.5 * top_lift
+            + 0.1 * top_stability
         )
     else:
         total = envelope_loss + temporal_weight * temporal + spatial_weight * spatial
@@ -412,7 +511,7 @@ def causal_visual_deformation_loss(
         total, envelope_loss, temporal, spatial, magnitude.amax(-1).mean(),
         peak_timing, correlation, precontact_magnitude, peak_band, compression,
         restoration, preimpact_loss, terminal, strain_cap, contact_energy_share,
-        contact_energy_fraction, top_lift,
+        contact_energy_fraction, top_lift, top_stability,
     )
 
 

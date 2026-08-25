@@ -70,3 +70,15 @@ def test_gt_guided_contrast_is_separate_and_uses_exact_point_one_weight():
     assert causal.phase_aware_gt_guidance_weight == 0.0
     assert guided.phase_aware_gt_guidance_weight == 0.1
     assert guided.causal_directional_mvp_v3 is True
+
+
+def test_v31_scalar_guidance_uses_v2_base_and_separate_weight():
+    options = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v3-1-gt-scalar")
+    )
+    assert options.causal_directional_mvp is True
+    assert options.causal_directional_mvp_v2 is True
+    assert options.causal_directional_mvp_v3 is False
+    assert options.causal_envelope_spatial_weight == 0.03
+    assert options.phase_aware_gt_guidance_weight == 0.0
+    assert options.phase_aligned_gt_scalar_weight == 0.1
