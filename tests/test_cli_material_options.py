@@ -92,3 +92,22 @@ def test_v32_replaces_relative_top_stability_with_top_no_down():
     assert options.causal_directional_mvp_v3 is False
     assert options.phase_aligned_gt_scalar_weight == 0.1
     assert options.top_no_down_tolerance == 0.03
+
+
+def test_multibounce_ablation_arms_share_v31_base_without_conflicting_gt_losses():
+    causal = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v4-multibounce")
+    )
+    guided = _material_options(
+        arguments("material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental")
+    )
+    for options in (causal, guided):
+        assert options.causal_directional_mvp_v2 is True
+        assert options.causal_directional_mvp_v3 is False
+        assert options.causal_envelope_spatial_weight == 0.03
+        assert options.top_no_down_tolerance == 0.03
+        assert options.phase_aware_gt_guidance_weight == 0.0
+        assert options.phase_aligned_gt_scalar_weight == 0.0
+        assert options.causal_multi_bounce is True
+    assert causal.multi_bounce_gt_incremental_weight == 0.0
+    assert guided.multi_bounce_gt_incremental_weight == 0.1

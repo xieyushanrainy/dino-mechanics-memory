@@ -22,11 +22,13 @@ from .contact_corrector import (
 )
 from .data import dataset, interaction_labels, model_inputs, targets_and_stages
 from .losses import (
-    causal_com_floor_envelope, causal_envelope_phase_clock,
+    causal_com_floor_envelope, causal_com_floor_multibounce_envelope,
+    causal_envelope_phase_clock, multi_bounce_envelope_phase_clock,
     causal_visual_deformation_loss,
     deformation_amplitude_direction_loss,
     event_stabilized_deformation_mse,
     interaction_auxiliary_loss,
+    multi_bounce_gt_incremental_guidance_loss,
     phase_aligned_gt_scalar_guidance_loss,
     phase_aware_gt_deformation_guidance_loss,
 )
@@ -100,6 +102,8 @@ class TrainOptions:
     phase_aware_gt_guidance_weight: float = 0.0
     phase_aligned_gt_scalar_weight: float = 0.0
     top_no_down_tolerance: float | None = None
+    causal_multi_bounce: bool = False
+    multi_bounce_gt_incremental_weight: float = 0.0
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -620,6 +624,18 @@ class CausalDirectionalGTScalarTopNoDownMemoryFirstStageV32(MaterialRoutedSoftMe
     contract_version = "v5_material_routed_causal_directional_gt_scalar_top_no_down_memory_first_v3_2"
 
 
+class CausalDirectionalMultiBounceMemoryFirstStageV4(MaterialRoutedSoftMemoryFirstStage):
+    """V3.2 plausibility terms driven by a causal per-bounce envelope."""
+
+    contract_version = "v5_material_routed_causal_directional_multibounce_memory_first_v4"
+
+
+class CausalDirectionalMultiBounceGTMemoryFirstStageV4(MaterialRoutedSoftMemoryFirstStage):
+    """Causal multi-bounce envelope plus weak incremental GT guidance."""
+
+    contract_version = "v5_material_routed_causal_directional_multibounce_gt_memory_first_v4"
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -1047,7 +1063,11 @@ def train_material_routed_deformation(
     ).to(device)
     causal_envelope = options.causal_envelope_peak_fraction is not None
     stage_class = (
-        CausalDirectionalGTScalarTopNoDownMemoryFirstStageV32
+        CausalDirectionalMultiBounceGTMemoryFirstStageV4
+        if options.multi_bounce_gt_incremental_weight > 0
+        else CausalDirectionalMultiBounceMemoryFirstStageV4
+        if options.causal_multi_bounce
+        else CausalDirectionalGTScalarTopNoDownMemoryFirstStageV32
         if options.top_no_down_tolerance is not None
         else CausalDirectionalGTScalarMemoryFirstStageV31
         if options.phase_aligned_gt_scalar_weight > 0
@@ -1077,6 +1097,7 @@ def train_material_routed_deformation(
                 not causal_envelope
                 or options.phase_aware_gt_guidance_weight > 0
                 or options.phase_aligned_gt_scalar_weight > 0
+                or options.multi_bounce_gt_incremental_weight > 0
             ):
                 targets, stages = targets_and_stages(batch)
             if not causal_envelope:
@@ -1100,12 +1121,22 @@ def train_material_routed_deformation(
         memory_event_time = interaction_output.event_time
         if options.causal_directional_mvp_v2:
             with torch.no_grad():
-                causal_envelope_value, causal_peak = causal_com_floor_envelope(
-                    routed.com, routed.radius, batch["floor_z"],
-                )
-                memory_event_time = causal_envelope_phase_clock(
-                    causal_envelope_value, causal_peak,
-                )
+                if options.causal_multi_bounce:
+                    causal_envelope_value, causal_peak, _, _ = (
+                        causal_com_floor_multibounce_envelope(
+                            routed.com, routed.radius, batch["floor_z"],
+                        )
+                    )
+                    memory_event_time = multi_bounce_envelope_phase_clock(
+                        causal_envelope_value,
+                    )
+                else:
+                    causal_envelope_value, causal_peak = causal_com_floor_envelope(
+                        routed.com, routed.radius, batch["floor_z"],
+                    )
+                    memory_event_time = causal_envelope_phase_clock(
+                        causal_envelope_value, causal_peak,
+                    )
         predicted = memory(
             torch.cat((q, interaction_output.latent), -1),
             memory_event_time, batch["input_mask"], routed.radius,
@@ -1142,6 +1173,7 @@ def train_material_routed_deformation(
                     ) else None
                 ),
                 top_no_down_tolerance=options.top_no_down_tolerance,
+                multi_bounce=options.causal_multi_bounce,
                 object_extent_cap=(
                     options.causal_directional_mvp_v3
                     or options.phase_aligned_gt_scalar_weight > 0
@@ -1191,6 +1223,11 @@ def train_material_routed_deformation(
                 metrics["top_stability"] = plausible.top_stability
             if options.top_no_down_tolerance is not None:
                 metrics["top_no_down"] = plausible.top_no_down
+            if options.causal_multi_bounce:
+                metrics.update({
+                    "causal_bounce_count": plausible.bounce_count,
+                    "causal_secondary_bounce_scale": plausible.secondary_bounce_scale,
+                })
             total = plausible.total
             if options.phase_aware_gt_guidance_weight > 0:
                 guidance = phase_aware_gt_deformation_guidance_loss(
@@ -1221,6 +1258,22 @@ def train_material_routed_deformation(
                     "gt_scalar_contact_magnitude": scalar_guidance.contact_magnitude,
                     "gt_scalar_recovery_magnitude_velocity": (
                         scalar_guidance.recovery_magnitude_velocity
+                    ),
+                })
+            if options.multi_bounce_gt_incremental_weight > 0:
+                incremental = multi_bounce_gt_incremental_guidance_loss(
+                    predicted, targets.displacement, batch["target_mask"],
+                    targets.valid_rotation, targets.radius,
+                    causal_envelope_value,
+                )
+                total = total + (
+                    options.multi_bounce_gt_incremental_weight * incremental.total
+                )
+                metrics.update({
+                    "gt_incremental_guidance": incremental.total,
+                    "gt_incremental_magnitude": incremental.contact_magnitude,
+                    "gt_incremental_recovery_velocity": (
+                        incremental.recovery_magnitude_velocity
                     ),
                 })
             return total, metrics
@@ -1261,7 +1314,11 @@ def train_material_routed_deformation(
 
     return _fit(
         (
-            "material_routed_causal_directional_gt_scalar_top_no_down_v3_2"
+            "material_routed_causal_directional_multibounce_gt_v4"
+            if options.multi_bounce_gt_incremental_weight > 0
+            else "material_routed_causal_directional_multibounce_v4"
+            if options.causal_multi_bounce
+            else "material_routed_causal_directional_gt_scalar_top_no_down_v3_2"
             if options.top_no_down_tolerance is not None
             else "material_routed_causal_directional_gt_scalar_v3_1"
             if options.phase_aligned_gt_scalar_weight > 0
@@ -1284,7 +1341,11 @@ def train_material_routed_deformation(
             "interaction_initialization": "fresh_random",
             "deformation_initialization": "fresh_random",
             "deformation_loss": (
-                "directional_v2_plus_causal_aligned_gt_scalar_top_no_down_v3_2"
+                "v31_base_multibounce_plus_incremental_gt_top_no_down_v4"
+                if options.multi_bounce_gt_incremental_weight > 0
+                else "v31_base_multibounce_causal_top_no_down_v4"
+                if options.causal_multi_bounce
+                else "directional_v2_plus_causal_aligned_gt_scalar_top_no_down_v3_2"
                 if options.top_no_down_tolerance is not None
                 else "directional_v2_plus_causal_aligned_gt_scalar_top_stability_v3_1"
                 if options.phase_aligned_gt_scalar_weight > 0
@@ -1307,8 +1368,14 @@ def train_material_routed_deformation(
             "causal_directional_mvp_v3": options.causal_directional_mvp_v3,
             "phase_aware_gt_guidance_weight": options.phase_aware_gt_guidance_weight,
             "phase_aligned_gt_scalar_weight": options.phase_aligned_gt_scalar_weight,
+            "causal_multi_bounce": options.causal_multi_bounce,
+            "multi_bounce_gt_incremental_weight": (
+                options.multi_bounce_gt_incremental_weight
+            ),
             "gt_guidance_policy": (
-                "causal_phase_aligned_pose_invariant_scalar_v1"
+                "causal_event_aligned_incremental_scalar_v1"
+                if options.multi_bounce_gt_incremental_weight > 0
+                else "causal_phase_aligned_pose_invariant_scalar_v1"
                 if options.phase_aligned_gt_scalar_weight > 0
                 else "training_only_phase_descriptors_and_weak_vectors_v1"
                 if options.phase_aware_gt_guidance_weight > 0 else None
@@ -1319,7 +1386,9 @@ def train_material_routed_deformation(
             ),
             "expansion_tolerance": 0.02 if options.causal_directional_mvp else None,
             "memory_phase_policy": (
-                "deterministic_causal_com_envelope_v1"
+                "deterministic_amplitude_aware_causal_com_multibounce_envelope_v1"
+                if options.causal_multi_bounce
+                else "deterministic_causal_com_envelope_v1"
                 if options.causal_directional_mvp_v2 else "learned_interaction_event_time"
             ),
             "terminal_policy": (
@@ -1341,6 +1410,10 @@ def train_material_routed_deformation(
                 ) else None
             ),
             "top_no_down_tolerance_of_peak": options.top_no_down_tolerance,
+            "bounce_amplitude_policy": (
+                "apex_to_contact_drop_relative_to_first_v1"
+                if options.causal_multi_bounce else None
+            ),
             "strain_cap_policy": (
                 "five_percent_edge_two_percent_object_extent_v1"
                 if (

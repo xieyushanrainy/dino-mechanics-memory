@@ -26,6 +26,8 @@ def _options(
     causal_directional_v3: bool = False, phase_aware_gt_guidance: bool = False,
     phase_aligned_gt_scalar: bool = False,
     top_no_down: bool = False,
+    causal_multi_bounce: bool = False,
+    multi_bounce_gt_incremental: bool = False,
 ) -> TrainOptions:
     return TrainOptions(
         epochs=args.epochs, draws_per_epoch=args.draws,
@@ -57,6 +59,10 @@ def _options(
         phase_aware_gt_guidance_weight=(0.1 if phase_aware_gt_guidance else 0.0),
         phase_aligned_gt_scalar_weight=(0.1 if phase_aligned_gt_scalar else 0.0),
         top_no_down_tolerance=(0.03 if top_no_down else None),
+        causal_multi_bounce=causal_multi_bounce,
+        multi_bounce_gt_incremental_weight=(
+            0.1 if multi_bounce_gt_incremental else 0.0
+        ),
     )
 
 
@@ -72,6 +78,8 @@ def _material_options(args) -> TrainOptions:
             "material-routed-deformation-directional-mvp-v3-gt-guided",
             "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
             "material-routed-deformation-directional-mvp-v3-2-top-no-down",
+            "material-routed-deformation-directional-mvp-v4-multibounce",
+            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
         },
         causal_directional=args.stage in {
             "material-routed-deformation-directional-mvp",
@@ -80,6 +88,8 @@ def _material_options(args) -> TrainOptions:
             "material-routed-deformation-directional-mvp-v3-gt-guided",
             "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
             "material-routed-deformation-directional-mvp-v3-2-top-no-down",
+            "material-routed-deformation-directional-mvp-v4-multibounce",
+            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
         },
         causal_directional_v2=args.stage in {
             "material-routed-deformation-directional-mvp-v2",
@@ -87,6 +97,8 @@ def _material_options(args) -> TrainOptions:
             "material-routed-deformation-directional-mvp-v3-gt-guided",
             "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
             "material-routed-deformation-directional-mvp-v3-2-top-no-down",
+            "material-routed-deformation-directional-mvp-v4-multibounce",
+            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
         },
         causal_directional_v3=args.stage in {
             "material-routed-deformation-directional-mvp-v3",
@@ -102,7 +114,18 @@ def _material_options(args) -> TrainOptions:
             }
         ),
         top_no_down=(
-            args.stage == "material-routed-deformation-directional-mvp-v3-2-top-no-down"
+            args.stage in {
+                "material-routed-deformation-directional-mvp-v3-2-top-no-down",
+                "material-routed-deformation-directional-mvp-v4-multibounce",
+                "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
+            }
+        ),
+        causal_multi_bounce=args.stage in {
+            "material-routed-deformation-directional-mvp-v4-multibounce",
+            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
+        },
+        multi_bounce_gt_incremental=(
+            args.stage == "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental"
         ),
     )
 
@@ -138,6 +161,8 @@ def main(argv=None):
             "material-routed-deformation-directional-mvp-v3-gt-guided",
             "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
             "material-routed-deformation-directional-mvp-v3-2-top-no-down",
+            "material-routed-deformation-directional-mvp-v4-multibounce",
+            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
         ),
     )
     train.add_argument("--dataset", required=True)

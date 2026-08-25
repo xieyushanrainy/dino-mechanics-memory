@@ -31,6 +31,75 @@ class PhaseAlignedGTScalarLoss:
     recovery_magnitude_velocity: Tensor
 
 
+def _rms_deformation(
+    values: Tensor, valid: Tensor, radius: Tensor,
+) -> Tensor:
+    magnitude = torch.linalg.vector_norm(
+        values / radius[:, None, None, None].clamp_min(1e-8), dim=-1,
+    )
+    return torch.sqrt(
+        (magnitude.square() * valid).sum(-1)
+        / valid.sum(-1).clamp_min(1) + 1e-12
+    )
+
+
+def _active_lobes(envelope: Tensor, threshold: float = 1e-6):
+    """Yield inclusive non-zero lobe bounds for one envelope."""
+    active = envelope > threshold
+    padded = torch.cat((active.new_zeros(1), active, active.new_zeros(1)))
+    transitions = padded[1:].to(torch.int8) - padded[:-1].to(torch.int8)
+    starts = torch.where(transitions == 1)[0]
+    ends = torch.where(transitions == -1)[0] - 1
+    return zip(starts.tolist(), ends.tolist())
+
+
+def multi_bounce_gt_incremental_guidance_loss(
+    predicted: Tensor, target: Tensor, target_mask: Tensor,
+    valid_rotation: Tensor, radius: Tensor, causal_envelope: Tensor,
+) -> PhaseAlignedGTScalarLoss:
+    """Guide event-relative GT magnitude on each causal bounce lobe."""
+    valid = target_mask & valid_rotation[:, :, None]
+    predicted_rms = _rms_deformation(predicted, valid, radius)
+    target_rms = _rms_deformation(target.detach(), valid, radius).detach()
+    aligned = torch.zeros_like(target_rms)
+    active = torch.zeros_like(causal_envelope, dtype=torch.bool)
+    for batch_index in range(target.shape[0]):
+        for active_start, active_end in _active_lobes(causal_envelope[batch_index]):
+            start = max(active_start - 1, 0)
+            end = min(active_end + 1, target.shape[1] - 1)
+            peak = int(causal_envelope[batch_index, start:end + 1].argmax()) + start
+            source = target_rms[batch_index, start:end + 1]
+            incremental = (source - source[0]).clamp_min(0)
+            source_peak = int(incremental.argmax())
+            left = F.interpolate(
+                incremental[:source_peak + 1][None, None],
+                size=peak - start + 1, mode="linear", align_corners=True,
+            )[0, 0]
+            aligned[batch_index, start:peak + 1] = left
+            if end > peak:
+                right = F.interpolate(
+                    incremental[source_peak:][None, None],
+                    size=end - peak + 1, mode="linear", align_corners=True,
+                )[0, 0]
+                aligned[batch_index, peak:end + 1] = right
+            active[batch_index, start:end + 1] = True
+    active &= valid.any(-1)
+    zero = predicted.new_zeros(())
+    magnitude = F.smooth_l1_loss(
+        predicted_rms[active], aligned[active], beta=0.01,
+    ) if active.any() else zero
+    falling = causal_envelope[:, 1:] < causal_envelope[:, :-1] - 1e-4
+    recovery_pairs = falling & valid[:, 1:].any(-1) & valid[:, :-1].any(-1)
+    predicted_velocity = predicted_rms[:, 1:] - predicted_rms[:, :-1]
+    target_velocity = aligned[:, 1:] - aligned[:, :-1]
+    recovery_velocity = F.smooth_l1_loss(
+        predicted_velocity[recovery_pairs], target_velocity[recovery_pairs],
+        beta=0.01,
+    ) if recovery_pairs.any() else zero
+    total = magnitude + 0.5 * recovery_velocity
+    return PhaseAlignedGTScalarLoss(total, magnitude, recovery_velocity)
+
+
 def phase_aligned_gt_scalar_guidance_loss(
     predicted: Tensor, target: Tensor, target_mask: Tensor,
     valid_rotation: Tensor, radius: Tensor,
@@ -209,6 +278,8 @@ class CausalEnvelopeLoss:
     top_lift: Tensor
     top_stability: Tensor
     top_no_down: Tensor
+    bounce_count: Tensor
+    secondary_bounce_scale: Tensor
 
 
 def causal_com_floor_envelope(
@@ -231,6 +302,71 @@ def causal_com_floor_envelope(
     return envelope, causal_peak
 
 
+def causal_com_floor_multibounce_envelope(
+    routed_com: Tensor, radius: Tensor, floor_z: Tensor,
+    minimum_drop_fraction: float = 0.01,
+) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    """Build separate, severity-scaled lobes from routed COM bounces."""
+    if minimum_drop_fraction < 0:
+        raise ValueError("minimum bounce drop must be non-negative")
+    height = (routed_com[..., 2] - floor_z[:, None]) / radius[:, None]
+    envelope = torch.zeros_like(height)
+    primary_peak = torch.zeros(height.shape[0], dtype=torch.long, device=height.device)
+    event_count = torch.zeros(height.shape[0], dtype=height.dtype, device=height.device)
+    secondary_scale = torch.zeros_like(event_count)
+    for batch_index in range(height.shape[0]):
+        values = height[batch_index]
+        candidates = [
+            frame for frame in range(1, len(values) - 1)
+            if values[frame] <= values[frame - 1]
+            and values[frame] < values[frame + 1]
+        ]
+        accepted: list[tuple[int, int, int, Tensor]] = []
+        previous_minimum = 0
+        for candidate_index, peak in enumerate(candidates):
+            preceding = int(values[previous_minimum:peak + 1].argmax()) + previous_minimum
+            next_minimum = (
+                candidates[candidate_index + 1]
+                if candidate_index + 1 < len(candidates) else len(values) - 1
+            )
+            following = int(values[peak:next_minimum + 1].argmax()) + peak
+            drop = values[preceding] - values[peak]
+            previous_minimum = peak
+            if preceding < peak and following > peak and drop >= minimum_drop_fraction:
+                accepted.append((preceding, peak, following, drop))
+        if not accepted:
+            fallback = int(values.argmin())
+            envelope[batch_index, fallback] = 1
+            primary_peak[batch_index] = fallback
+            continue
+        first_drop = accepted[0][3].clamp_min(1e-6)
+        primary_peak[batch_index] = accepted[0][1]
+        event_count[batch_index] = len(accepted)
+        scales = []
+        for preceding, peak, following, drop in accepted:
+            scale = (drop / first_drop).clamp(0, 1)
+            scales.append(scale)
+            compression_drop = (values[preceding] - values[peak]).clamp_min(1e-6)
+            compression = scale * (
+                values[preceding] - values[preceding:peak + 1]
+            ) / compression_drop
+            recovery_height = (values[following] - values[peak]).clamp_min(1e-6)
+            recovery = scale * (
+                values[following] - values[peak:following + 1]
+            ) / recovery_height
+            envelope[batch_index, preceding:peak + 1] = torch.maximum(
+                envelope[batch_index, preceding:peak + 1],
+                torch.minimum(compression.clamp_min(0), scale),
+            )
+            envelope[batch_index, peak:following + 1] = torch.maximum(
+                envelope[batch_index, peak:following + 1],
+                torch.minimum(recovery.clamp_min(0), scale),
+            )
+        if len(scales) > 1:
+            secondary_scale[batch_index] = torch.stack(scales[1:]).mean()
+    return envelope, primary_peak, event_count, secondary_scale
+
+
 def causal_envelope_phase_clock(envelope: Tensor, causal_peak: Tensor) -> Tensor:
     """Map causal compression/restoration to memory phases [-1, 0, +1]."""
     phase = torch.empty_like(envelope)
@@ -238,6 +374,21 @@ def causal_envelope_phase_clock(envelope: Tensor, causal_peak: Tensor) -> Tensor
         peak = int(peak_value)
         phase[batch_index, :peak + 1] = envelope[batch_index, :peak + 1] - 1
         phase[batch_index, peak + 1:] = 1 - envelope[batch_index, peak + 1:]
+    return phase.clamp(-1, 1)
+
+
+def multi_bounce_envelope_phase_clock(envelope: Tensor) -> Tensor:
+    """Reset compression/restoration phase for every causal bounce lobe."""
+    phase = torch.ones_like(envelope)
+    for batch_index in range(envelope.shape[0]):
+        for start, end in _active_lobes(envelope[batch_index]):
+            peak = int(envelope[batch_index, start:end + 1].argmax()) + start
+            phase[batch_index, start:peak + 1] = (
+                envelope[batch_index, start:peak + 1] - 1
+            )
+            phase[batch_index, peak + 1:end + 1] = (
+                1 - envelope[batch_index, peak + 1:end + 1]
+            )
     return phase.clamp(-1, 1)
 
 
@@ -254,6 +405,7 @@ def causal_visual_deformation_loss(
     top_lift_fraction: float | None = None,
     top_stability_margin: float | None = None,
     top_no_down_tolerance: float | None = None,
+    multi_bounce: bool = False,
     object_extent_cap: bool = False,
     edge_expansion_tolerance: float | None = None,
 ) -> CausalEnvelopeLoss:
@@ -266,9 +418,18 @@ def causal_visual_deformation_loss(
         (predicted.square().sum(-1) * mask).sum(-1) / count + 1e-12
     ) / radius[:, None]
     with torch.no_grad():
-        envelope, causal_peak = causal_com_floor_envelope(
-            routed_com, radius, floor_z,
-        )
+        if multi_bounce:
+            envelope, causal_peak, bounce_count, secondary_bounce_scale = (
+                causal_com_floor_multibounce_envelope(
+                    routed_com, radius, floor_z,
+                )
+            )
+        else:
+            envelope, causal_peak = causal_com_floor_envelope(
+                routed_com, radius, floor_z,
+            )
+            bounce_count = predicted.new_ones(predicted.shape[0])
+            secondary_bounce_scale = predicted.new_zeros(predicted.shape[0])
     normalized_magnitude = magnitude / peak_fraction
     envelope_loss = F.mse_loss(normalized_magnitude, envelope)
 
@@ -410,6 +571,8 @@ def causal_visual_deformation_loss(
                 envelope.shape[1], device=envelope.device,
             )[None]
             compression_phase = (
+                rising & (envelope >= 0.05)
+                if multi_bounce else
                 (frame <= causal_peak[:, None]) & (envelope >= 0.05)
             )
             target_top_up = top_lift_fraction * envelope
@@ -430,6 +593,8 @@ def causal_visual_deformation_loss(
             ).sum(-1) / contact_band.sum(-1).clamp_min(1)
             frame = torch.arange(envelope.shape[1], device=envelope.device)[None]
             compression_phase = (
+                rising & (envelope >= 0.05)
+                if multi_bounce else
                 (frame <= causal_peak[:, None]) & (envelope >= 0.05)
             )
             allowed_gap = top_stability_margin * envelope
@@ -448,6 +613,8 @@ def causal_visual_deformation_loss(
             top_up = (normalized_up * top_band).sum(-1) / top_band.sum(-1).clamp_min(1)
             frame = torch.arange(envelope.shape[1], device=envelope.device)[None]
             compression_phase = (
+                rising & (envelope >= 0.05)
+                if multi_bounce else
                 (frame <= causal_peak[:, None]) & (envelope >= 0.05)
             )
             tolerated_downward = top_no_down_tolerance * envelope
@@ -534,6 +701,7 @@ def causal_visual_deformation_loss(
         peak_timing, correlation, precontact_magnitude, peak_band, compression,
         restoration, preimpact_loss, terminal, strain_cap, contact_energy_share,
         contact_energy_fraction, top_lift, top_stability, top_no_down,
+        bounce_count.mean(), secondary_bounce_scale.mean(),
     )
 
 

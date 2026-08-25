@@ -1,7 +1,9 @@
 import torch
 
 from dino_mechanics_memory.losses import (
-    causal_envelope_phase_clock, causal_visual_deformation_loss,
+    causal_com_floor_multibounce_envelope, causal_envelope_phase_clock,
+    causal_visual_deformation_loss, multi_bounce_envelope_phase_clock,
+    multi_bounce_gt_incremental_guidance_loss,
     phase_aligned_gt_scalar_guidance_loss,
     phase_aware_gt_deformation_guidance_loss,
 )
@@ -212,3 +214,45 @@ def test_top_no_down_penalizes_only_significant_downward_top_motion():
     good = causal_visual_deformation_loss(predicted=still_top, **common)
     bad = causal_visual_deformation_loss(predicted=downward_top, **common)
     assert good.top_no_down.item() < bad.top_no_down.item()
+
+
+def test_multibounce_envelope_scales_later_impacts_by_apex_drop():
+    heights = torch.tensor([[1.0, 0.5, 0.0, 0.5, 0.2, 0.4, 0.3, 0.35, 0.34]])
+    com = torch.zeros(1, heights.shape[1], 3)
+    com[..., 2] = heights
+    envelope, peak, count, secondary = causal_com_floor_multibounce_envelope(
+        com, torch.ones(1), torch.zeros(1),
+    )
+    assert peak.item() == 2
+    assert count.item() == 3
+    assert torch.allclose(envelope[0, [2, 4, 6]], torch.tensor([1.0, 0.3, 0.1]))
+    assert abs(secondary.item() - 0.2) < 1e-6
+    phase = multi_bounce_envelope_phase_clock(envelope)
+    assert torch.allclose(
+        phase[0, [2, 4, 6]], torch.tensor([0.0, -0.7, -0.9]),
+    )
+
+
+def test_multibounce_incremental_guidance_prefers_event_relative_gt():
+    envelope = torch.tensor([[0.0, 0.5, 1.0, 0.0, 0.15, 0.3, 0.0]])
+    target = torch.zeros(1, 7, 3, 3)
+    target[:, 1, :, 2] = 0.025
+    target[:, 2, :, 2] = 0.05
+    target[:, 3:, :, 2] = 0.02  # residual deformation before bounce two
+    target[:, 4, :, 2] = 0.0275
+    target[:, 5, :, 2] = 0.035
+    good = torch.zeros_like(target)
+    good[:, 1, :, 2] = 0.025
+    good[:, 2, :, 2] = 0.05
+    good[:, 4, :, 2] = 0.0075
+    good[:, 5, :, 2] = 0.015
+    common = dict(
+        target=target, target_mask=torch.ones(1, 7, 3, dtype=torch.bool),
+        valid_rotation=torch.ones(1, 7, dtype=torch.bool), radius=torch.ones(1),
+        causal_envelope=envelope,
+    )
+    matched = multi_bounce_gt_incremental_guidance_loss(predicted=good, **common)
+    zero = multi_bounce_gt_incremental_guidance_loss(
+        predicted=torch.zeros_like(target), **common,
+    )
+    assert matched.total.item() < zero.total.item()
