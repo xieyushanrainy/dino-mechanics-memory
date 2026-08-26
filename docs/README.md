@@ -21,6 +21,15 @@
 - `../scripts/train_soft_post_deformation_contact_mvp.csh`: lab launcher; the
   selected V4 stack is frozen and remains unchanged.
 
+## Open rotation investigation
+
+- `ROTATION_FAILURE_DIAGNOSIS_V1.md`: audit of why rotation is under-predicted
+  and why objects settle at implausible angles. Covers the frozen global trunk,
+  its objective, and the contact path. Includes dataset measurements that
+  invalidate several rotation conclusions carried over from earlier work, and a
+  ranked list of hypotheses ruled out by measurement. No training run was
+  executed for it.
+
 `STAGE1_DEFORMATION_WORKING_CHECKPOINT.md` is retained as earlier anti-collapse
 research evidence rather than the current selected design.
 
