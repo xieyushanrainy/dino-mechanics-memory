@@ -1,9 +1,9 @@
 # DINO Mechanics Memory
 
 Standalone implementation of the selected material-routed causal motion path
-and successful directional Memory-first deformation v2.
+and successful causal multi-bounce Memory-first deformation v4.
 
-## Final architecture v2
+## Final architecture v4
 
 The supported pre-deformation path is:
 
@@ -14,17 +14,18 @@ The supported pre-deformation path is:
 
 There is no deployed angular corrector and no learned soft expert. The causal
 interaction and deformation layers are trained from random initialization on
-the routed soft path. The selected deformation checkpoint uses a deterministic
-routed-COM phase clock, 5%-radius causal envelope, inward compression, outward
-restoration velocity, conditional terminal restoration, and a tolerant
-no-expansion constraint. See
-[`docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V2.md`](docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V2.md).
+the routed soft path. The selected checkpoint detects successive routed-COM
+bounces, scales each deformation lobe by its relative apex-to-contact drop and
+resets the deterministic phase clock for every contact. It retains inward
+compression, outward restoration velocity, conditional terminal restoration,
+a no-expansion cap and a one-sided no-down top constraint. See
+[`docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`](docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md).
 
 Selected deformation artifact and launcher:
 
 ```text
-runs/material_routed_deformation_directional_mvp_v2/seed42/best.pt
-scripts/train_material_routed_deformation_directional_mvp_v2.csh
+runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42/best.pt
+scripts/train_material_routed_deformation_multibounce_v4_ablation.csh
 ```
 
 ## Dataset

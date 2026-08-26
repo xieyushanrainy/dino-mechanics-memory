@@ -27,7 +27,8 @@ DEFAULT_MANIFEST = ROOT / "data/manifests/rigid_multiboundary_v2.json"
 DEFAULT_BANK_MANIFEST = ROOT / "data/manifests/deformation_pure_cohorts_v1_candidate.json"
 DEFAULT_RENDERER = Path("/Users/yushanxie/workspace/cgvi/term3/coderepos/DINO_VLM_sim_dataset_gen/render_trajectory_video.py")
 DEFAULT_GLB_ROOT = ROOT / "new_datasets/backupsoft/v4_resimulation_bundle_150/objects"
-DEFAULT_VIDEO_ROOT = ROOT / "video/material_routed_directional_mvp_v2"
+DEFAULT_CHECKPOINT = ROOT / "runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42/best.pt"
+DEFAULT_VIDEO_ROOT = ROOT / "video/material_routed_directional_mvp_v4_multibounce"
 DEFAULT_BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 DEFAULT_CACHE_ROOT = DEFAULT_VIDEO_ROOT / ".render_cache"
 
@@ -42,6 +43,7 @@ def parser() -> argparse.ArgumentParser:
     )
     value.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     value.add_argument("--bank-manifest", type=Path, default=DEFAULT_BANK_MANIFEST)
+    value.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     value.add_argument("--glb-root", type=Path, default=DEFAULT_GLB_ROOT)
     value.add_argument("--renderer", type=Path, default=DEFAULT_RENDERER)
     value.add_argument("--blender", type=Path, default=DEFAULT_BLENDER)
@@ -113,6 +115,7 @@ def main() -> int:
     blender = require(args.blender, "Blender executable")
     manifest_path = require(args.manifest, "multiboundary manifest")
     bank_manifest = require(args.bank_manifest, "bank manifest")
+    checkpoint = require(args.checkpoint, "deformation checkpoint")
     manifest = json.loads(manifest_path.read_text())
     output_root = args.video_root.resolve()
     output_root.mkdir(parents=True, exist_ok=True)
@@ -148,7 +151,8 @@ def main() -> int:
         export = [
             sys.executable, str(exporter), "--dataset", str(dataset), "--manifest", str(manifest_path),
             "--bank-manifest", str(bank_manifest), "--split", split, "--allow-sealed-test",
-            "--uid", uid, "--environment", boundary, "--rollout", str(rollout), "--device", args.device, "--output", str(prediction),
+            "--checkpoint", str(checkpoint), "--uid", uid, "--environment", boundary,
+            "--rollout", str(rollout), "--device", args.device, "--output", str(prediction),
         ]
         render = [
             sys.executable, str(renderer), "--trajectory-file", str(prediction),
@@ -168,7 +172,8 @@ def main() -> int:
         except subprocess.CalledProcessError as error:
             failures.append({"uid": uid, "split": split, "environment": boundary, "rollout": rollout, "error": f"command failed ({error.returncode})"})
     report = {
-        "model": "material_routed_deformation_directional_mvp_v2",
+        "model": "material_routed_deformation_directional_mvp_v4_multibounce",
+        "checkpoint": str(checkpoint),
         "manifest": str(manifest_path),
         "bank_manifest": str(bank_manifest),
         "requested_splits": list(args.splits),

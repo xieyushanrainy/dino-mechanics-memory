@@ -1,4 +1,9 @@
-# Material-routed deformation: methodology and selected architecture
+# Material-routed deformation development record
+
+> Historical note: this document records the earlier directional-v2 selection
+> and its experimental lineage. It is not the current architecture. The
+> standalone authoritative design is
+> `MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`.
 
 ## 1. Status and scope
 

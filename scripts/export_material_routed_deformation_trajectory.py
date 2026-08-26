@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the selected material-routed v2 model as renderer-ready point positions.
+"""Export the selected material-routed directional GT-scalar v3.1 model as renderer-ready points.
 
 The output NPZ intentionally uses the contract accepted by
 ``render_trajectory_video.py``: ``point_positions`` is float32 with shape
@@ -24,14 +24,17 @@ from dino_mechanics_memory.config import V5Config
 from dino_mechanics_memory.data import dataset, load_manifest, model_inputs
 from dino_mechanics_memory.losses import (
     causal_com_floor_envelope,
+    causal_com_floor_multibounce_envelope,
     causal_envelope_phase_clock,
+    multi_bounce_envelope_phase_clock,
 )
 from dino_mechanics_memory.material_routed_contact import load_final_material_routed_path
 from dino_mechanics_memory.memory import V5MemoryBank, V5MemoryFirstModule
 from dino_mechanics_memory.model import reconstruct_positions
 from dino_mechanics_memory.staging import module_sha256
 from dino_mechanics_memory.training import (
-    CausalDirectionalMemoryFirstStageV2,
+    CausalDirectionalGTScalarMemoryFirstStageV31,
+    CausalDirectionalMultiBounceMemoryFirstStageV4,
     build_interaction_module,
 )
 
@@ -39,7 +42,7 @@ from dino_mechanics_memory.training import (
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "data/manifests/deformation_pure_cohorts_v1_candidate.json"
 DEFAULT_CONFIG = ROOT / "config/deformation_stage1_v1.json"
-DEFAULT_CHECKPOINT = ROOT / "runs/material_routed_deformation_directional_mvp_v2/seed42/best.pt"
+DEFAULT_CHECKPOINT = ROOT / "runs/material_routed_deformation_directional_mvp_v3_1_gt_scalar/seed42/best.pt"
 DEFAULT_GLOBAL = ROOT / "runs/official_rigid_multiboundary_v2/global/seed42/best.pt"
 DEFAULT_RIGID = ROOT / "runs/official_rigid_multiboundary_v2_unified_se3_contact_v3_staged/linear/seed42/best.pt"
 DEFAULT_GATE = ROOT / "runs/material_routed_contact_dino_gate_v3/material_gate/seed42/best.pt"
@@ -113,23 +116,33 @@ def load_model(args, config: V5Config, bank_source):
         hidden_dim=config.model.hidden_dim,
         heads=config.model.heads,
     ).to(args.device)
-    stage = CausalDirectionalMemoryFirstStageV2(routed_path, interaction, memory).to(args.device)
     checkpoint = torch.load(require_file(args.checkpoint, "deformation checkpoint"), map_location=args.device, weights_only=False)
-    if checkpoint.get("stage") != "material_routed_causal_directional_v2":
-        raise ValueError("--checkpoint is not the selected material-routed directional v2 stage")
+    stage_type = checkpoint.get("stage")
+    stage_class = (
+        CausalDirectionalMultiBounceMemoryFirstStageV4
+        if stage_type == "material_routed_causal_directional_multibounce_v4"
+        else CausalDirectionalGTScalarMemoryFirstStageV31
+        if stage_type == "material_routed_causal_directional_gt_scalar_v3_1"
+        else None
+    )
+    if stage_class is None:
+        raise ValueError(f"unsupported deformation checkpoint stage: {stage_type!r}")
+    stage = stage_class(
+        routed_path, interaction, memory,
+    ).to(args.device)
     if checkpoint.get("architecture_contract") != stage.contract_version:
-        raise ValueError("deformation checkpoint architecture contract does not match the v2 exporter")
+        raise ValueError("deformation checkpoint architecture contract does not match its exporter stage")
     if checkpoint.get("protected", {}).get("material_routed_rigid_path") != module_sha256(routed_path):
         raise ValueError("deformation checkpoint does not protect the selected routed rigid path")
     if checkpoint.get("metadata", {}).get("bank_content_sha256") != bank.content_sha256:
         raise ValueError("deformation checkpoint does not protect this memory bank")
     stage.load_state_dict(checkpoint["model"], strict=True)
     stage.eval()
-    return stage, bank, routing
+    return stage, bank, routing, stage_type == "material_routed_causal_directional_multibounce_v4"
 
 
 @torch.no_grad()
-def predict(stage, bank: V5MemoryBank, batch: dict, split: str) -> tuple[torch.Tensor, dict]:
+def predict(stage, bank: V5MemoryBank, batch: dict, split: str, multi_bounce: bool) -> tuple[torch.Tensor, dict]:
     routed = stage.routed_path(**model_inputs(batch))
     selected = [bank.retrieve_uids(
         batch["uid"][0], batch["dino"][0],
@@ -140,8 +153,14 @@ def predict(stage, bank: V5MemoryBank, batch: dict, split: str) -> tuple[torch.T
         routed.physical_hidden, batch.get("boundary_point"), batch.get("boundary_normal"),
         batch.get("boundary_mask"),
     )
-    envelope, peak = causal_com_floor_envelope(routed.com, routed.radius, batch["floor_z"])
-    phase_clock = causal_envelope_phase_clock(envelope, peak)
+    if multi_bounce:
+        envelope, peak, _, _ = causal_com_floor_multibounce_envelope(
+            routed.com, routed.radius, batch["floor_z"],
+        )
+        phase_clock = multi_bounce_envelope_phase_clock(envelope)
+    else:
+        envelope, peak = causal_com_floor_envelope(routed.com, routed.radius, batch["floor_z"])
+        phase_clock = causal_envelope_phase_clock(envelope, peak)
     normalized_reference = routed.reference_shape / routed.radius[:, None, None]
     query = normalized_reference[:, None].expand(-1, routed.position.shape[1], -1, -1)
     deformation = stage.memory(
@@ -180,8 +199,8 @@ def main() -> int:
     batch = selected_batch(source, args.uid, args.rollout, args.environment)
     device = torch.device(args.device)
     batch = {key: value.to(device) if isinstance(value, torch.Tensor) else value for key, value in batch.items()}
-    stage, bank, routing = load_model(args, config, bank_source)
-    trajectory, audit = predict(stage, bank, batch, args.split)
+    stage, bank, routing, multi_bounce = load_model(args, config, bank_source)
+    trajectory, audit = predict(stage, bank, batch, args.split, multi_bounce)
     positions = trajectory.cpu().numpy().astype(np.float32, copy=False)
     dt = float(batch["dt"][0].cpu())
     output = args.output.resolve()
@@ -203,6 +222,7 @@ def main() -> int:
         "time_step_s": dt,
         "checkpoint": str(args.checkpoint.resolve()),
         "routing_thresholds": routing,
+        "multi_bounce_phase_clock": multi_bounce,
         **audit,
     }
     output.with_suffix(output.suffix + ".json").write_text(json.dumps(provenance, indent=2) + "\n")

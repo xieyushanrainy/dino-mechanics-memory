@@ -17,7 +17,7 @@ decision is still an oracle cohort label.
 This checkpoint belongs to the historical deformation experiment stack whose
 upstream rigid path is frozen `global -> linear -> angular`. That must not be
 confused with the repository's newer authoritative pre-deformation architecture
-in `MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V2.md`, which has a different
+in `MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`, which has a different
 material-routing and rigid-path contract.
 
 ## Checkpoint identity and integrity
