@@ -264,7 +264,7 @@ The highest 25% is the top band. During every compression lobe,
 contraction.
 
 No ground-truth deformation, future ground-truth COM or future ground-truth
-rotation is used. The incremental-GT arm is not part of the selected design.
+rotation is used.
 
 ## 10. Training pipeline
 
@@ -286,11 +286,13 @@ stopping after 20 non-improving selections. Training stopped at epoch 97 and
 selected epoch 77.
 
 ```csh
-csh -f scripts/train_material_routed_deformation_multibounce_v4_ablation.csh \
-  /path/to/new_datasets runs
+csh -f scripts/train_material_routed_deformation_multibounce_v4.csh \
+  /path/to/new_datasets \
+  runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42
 ```
 
-The launcher also runs an incremental-GT contrast; that arm is experimental.
+The active launcher trains only the selected causal v4 design. Historical
+contrast launchers are retained under `archive/experimental_code/scripts/`.
 
 ## 11. Inference pipeline
 
@@ -327,10 +329,6 @@ content hash.
 | median UID envelope loss | `0.002612` |
 | worst UID envelope loss | `0.015735` |
 
-The incremental-GT contrast reached `0.00736547`. Subtracting its weighted GT
-term gives a base objective near `0.00671047`, effectively identical to the
-causal-only solution, so it is not selected.
-
 ## 13. Scope and limitations
 
 - This architecture targets deformation plausibility, not floor penetration or
@@ -352,5 +350,5 @@ causal-only solution, so it is not selected.
 - use the multi-bounce clock identically in every execution surface;
 - log route, material probability, retrieval and protected hashes;
 - reserve sealed test for explicitly authorized final evaluation;
-- treat GT-guided, angular and learned-soft checkpoints as experiments rather
-  than deployment fallbacks.
+- treat angular and learned-soft checkpoints as experiments rather than
+  deployment fallbacks.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export and render four predicted rollouts for every validation/test object.
+"""Export and render selected v4 rollouts for validation/test objects.
 
 The job matrix is ``split / family / UID / {floor,box} / rollout_00..03``.
 Each predicted NPZ and its renderer files live beside the final MP4 so runs

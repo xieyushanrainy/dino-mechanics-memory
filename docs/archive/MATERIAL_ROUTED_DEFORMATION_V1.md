@@ -105,7 +105,7 @@ python -m dino_mechanics_memory.cli train material-routed-deformation-directiona
 The supported launcher is:
 
 ```text
-scripts/train_material_routed_deformation_directional_mvp_v2.csh
+archive/experimental_code/scripts/train_material_routed_deformation_directional_mvp_v2.csh
 ```
 
 This document describes the code as implemented. Training and resumable
@@ -1002,7 +1002,7 @@ runs/deformation_single0_oracle_gate_v1/banks/soft_only_single_0.pt
 From the repository root:
 
 ```bash
-nohup csh -f scripts/train_material_routed_deformation_directional_mvp_v2.csh \
+nohup csh -f archive/experimental_code/scripts/train_material_routed_deformation_directional_mvp_v2.csh \
   /cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets \
   runs/material_routed_deformation_directional_mvp_v2/seed42 \
   >& runs/material_routed_deformation_directional_mvp_v2/console.log &

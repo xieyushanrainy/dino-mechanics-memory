@@ -25,7 +25,7 @@ Selected deformation artifact and launcher:
 
 ```text
 runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42/best.pt
-scripts/train_material_routed_deformation_multibounce_v4_ablation.csh
+scripts/train_material_routed_deformation_multibounce_v4.csh
 ```
 
 ## Dataset

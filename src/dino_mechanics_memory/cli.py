@@ -21,13 +21,7 @@ def _read_config(path: str | None) -> V5Config:
 
 
 def _options(
-    args, deformation_stage1: bool = False, causal_envelope: bool = False,
-    causal_directional: bool = False, causal_directional_v2: bool = False,
-    causal_directional_v3: bool = False, phase_aware_gt_guidance: bool = False,
-    phase_aligned_gt_scalar: bool = False,
-    top_no_down: bool = False,
-    causal_multi_bounce: bool = False,
-    multi_bounce_gt_incremental: bool = False,
+    args, deformation_stage1: bool = False,
 ) -> TrainOptions:
     return TrainOptions(
         epochs=args.epochs, draws_per_epoch=args.draws,
@@ -46,88 +40,13 @@ def _options(
         checkpoint_min_soft_direction_cosine=(
             0.35 if deformation_stage1 else None
         ),
-        causal_envelope_peak_fraction=(0.05 if causal_envelope else None),
-        causal_envelope_temporal_weight=(0.1 if causal_directional else 0.05),
-        causal_envelope_spatial_weight=(
-            0.01 if causal_directional_v3
-            else 0.03 if causal_directional_v2
-            else 0.1 if causal_directional else 0.01
-        ),
-        causal_directional_mvp=causal_directional,
-        causal_directional_mvp_v2=causal_directional_v2,
-        causal_directional_mvp_v3=causal_directional_v3,
-        phase_aware_gt_guidance_weight=(0.1 if phase_aware_gt_guidance else 0.0),
-        phase_aligned_gt_scalar_weight=(0.1 if phase_aligned_gt_scalar else 0.0),
-        top_no_down_tolerance=(0.03 if top_no_down else None),
-        causal_multi_bounce=causal_multi_bounce,
-        multi_bounce_gt_incremental_weight=(
-            0.1 if multi_bounce_gt_incremental else 0.0
-        ),
     )
 
 
 def _material_options(args) -> TrainOptions:
-    return _options(
-        args,
-        deformation_stage1=args.stage == "material-routed-deformation",
-        causal_envelope=args.stage in {
-            "material-routed-deformation-mvp",
-            "material-routed-deformation-directional-mvp",
-            "material-routed-deformation-directional-mvp-v2",
-            "material-routed-deformation-directional-mvp-v3",
-            "material-routed-deformation-directional-mvp-v3-gt-guided",
-            "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
-            "material-routed-deformation-directional-mvp-v3-2-top-no-down",
-            "material-routed-deformation-directional-mvp-v4-multibounce",
-            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
-        },
-        causal_directional=args.stage in {
-            "material-routed-deformation-directional-mvp",
-            "material-routed-deformation-directional-mvp-v2",
-            "material-routed-deformation-directional-mvp-v3",
-            "material-routed-deformation-directional-mvp-v3-gt-guided",
-            "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
-            "material-routed-deformation-directional-mvp-v3-2-top-no-down",
-            "material-routed-deformation-directional-mvp-v4-multibounce",
-            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
-        },
-        causal_directional_v2=args.stage in {
-            "material-routed-deformation-directional-mvp-v2",
-            "material-routed-deformation-directional-mvp-v3",
-            "material-routed-deformation-directional-mvp-v3-gt-guided",
-            "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
-            "material-routed-deformation-directional-mvp-v3-2-top-no-down",
-            "material-routed-deformation-directional-mvp-v4-multibounce",
-            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
-        },
-        causal_directional_v3=args.stage in {
-            "material-routed-deformation-directional-mvp-v3",
-            "material-routed-deformation-directional-mvp-v3-gt-guided",
-        },
-        phase_aware_gt_guidance=(
-            args.stage == "material-routed-deformation-directional-mvp-v3-gt-guided"
-        ),
-        phase_aligned_gt_scalar=(
-            args.stage in {
-                "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
-                "material-routed-deformation-directional-mvp-v3-2-top-no-down",
-            }
-        ),
-        top_no_down=(
-            args.stage in {
-                "material-routed-deformation-directional-mvp-v3-2-top-no-down",
-                "material-routed-deformation-directional-mvp-v4-multibounce",
-                "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
-            }
-        ),
-        causal_multi_bounce=args.stage in {
-            "material-routed-deformation-directional-mvp-v4-multibounce",
-            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
-        },
-        multi_bounce_gt_incremental=(
-            args.stage == "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental"
-        ),
-    )
+    if args.stage != "material-routed-deformation-directional-mvp-v4-multibounce":
+        raise ValueError("only the authoritative causal multi-bounce v4 material stage is active")
+    return _options(args)
 
 
 def main(argv=None):
@@ -153,16 +72,8 @@ def main(argv=None):
     train = sub.add_parser("train")
     train.add_argument(
         "stage", choices=(
-            "shared-global", "deformation-stage1", "material-routed-deformation",
-            "material-routed-deformation-mvp",
-            "material-routed-deformation-directional-mvp",
-            "material-routed-deformation-directional-mvp-v2",
-            "material-routed-deformation-directional-mvp-v3",
-            "material-routed-deformation-directional-mvp-v3-gt-guided",
-            "material-routed-deformation-directional-mvp-v3-1-gt-scalar",
-            "material-routed-deformation-directional-mvp-v3-2-top-no-down",
+            "shared-global", "deformation-stage1",
             "material-routed-deformation-directional-mvp-v4-multibounce",
-            "material-routed-deformation-directional-mvp-v4-multibounce-gt-incremental",
         ),
     )
     train.add_argument("--dataset", required=True)

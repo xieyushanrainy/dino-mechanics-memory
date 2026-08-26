@@ -1,13 +1,13 @@
 #!/bin/csh -f
 
-# MVP: train pure visual deformation from the frozen routed COM/floor envelope.
+# Authoritative causal-only v4 multi-bounce deformation training.
 if ($#argv > 2) then
-  echo "Usage: csh -f scripts/train_material_routed_deformation_mvp_v1.csh [dataset_root] [output]"
+  echo "Usage: csh -f scripts/train_material_routed_deformation_multibounce_v4.csh [dataset_root] [output]"
   exit 2
 endif
 set DATASET = "/cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets"
 if ($#argv >= 1) set DATASET = "$1"
-set OUTPUT = "runs/material_routed_deformation_mvp_v1/seed42"
+set OUTPUT = "runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42"
 if ($#argv == 2) set OUTPUT = "$2"
 set MANIFEST = "data/manifests/deformation_pure_cohorts_v1_candidate.json"
 set CONFIG = "config/deformation_stage1_v1.json"
@@ -27,11 +27,12 @@ foreach INPUT ($MANIFEST $CONFIG $GLOBAL $RIGID $GATE $GATE_METRICS $BANK)
 end
 setenv PYTHONPATH src
 setenv PYTORCH_CUDA_ALLOC_CONF "expandable_segments:True"
-$PYTHON -m dino_mechanics_memory.cli train material-routed-deformation-mvp \
+
+$PYTHON -m dino_mechanics_memory.cli train material-routed-deformation-directional-mvp-v4-multibounce \
   --dataset "$DATASET" --manifest "$MANIFEST" --output "$OUTPUT" \
   --seed 42 --config "$CONFIG" --device cuda \
   --epochs 120 --draws 320 --lr 0.0003 --patience 20 --accumulation 4 \
   --lr-plateau-patience 3 --lr-plateau-factor 0.5 --min-lr 0.000001 \
   --global-checkpoint "$GLOBAL" --rigid-checkpoint "$RIGID" \
   --gate-checkpoint "$GATE" --gate-metrics "$GATE_METRICS" --bank "$BANK"
-
+exit $status
