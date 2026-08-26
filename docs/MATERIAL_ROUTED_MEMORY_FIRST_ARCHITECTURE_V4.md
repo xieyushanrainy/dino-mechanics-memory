@@ -362,7 +362,9 @@ headless interaction trunk.
 ## 13. Scope and limitations
 
 - This architecture targets deformation plausibility, not floor penetration or
-  floating correction.
+  floating correction. The isolated downstream MVP for that responsibility is
+  documented in `SOFT_POST_DEFORMATION_CONTACT_MVP.md`; it is not yet part of
+  selected V4.
 - Deformation timing inherits missed or invented impacts in frozen routed COM.
 - `causal_secondary_bounce_scale` is the COM-derived target, not a direct
   predicted secondary/primary peak measurement.

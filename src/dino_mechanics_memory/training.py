@@ -31,7 +31,12 @@ from .losses import (
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .material_routed_contact import load_final_material_routed_path
 from .model import V4InteractionEncoder, V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
+from .model import reconstruct_positions
 from .rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
+from .floor_boundary_graph import floor_as_boundary
+from .soft_contact_corrector import (
+    SoftPostDeformationContactCorrector, soft_contact_correction_loss,
+)
 from .staging import assert_unchanged, freeze, module_sha256, snapshot
 from .unified_contact_corrector import (
     UnifiedSE3ContactCorrector, UnifiedSE3ContactCorrectorV2,
@@ -578,6 +583,22 @@ class CausalDirectionalMultiBounceMemoryFirstStageV4(MaterialRoutedSoftMemoryFir
         return super().load_state_dict(state_dict, strict=strict)
 
 
+class SoftPostDeformationContactStageMVP(nn.Module):
+    """Frozen selected V4 deformation followed by a trainable support layer."""
+
+    contract_version = "soft_post_deformation_contact_stage_mvp_v1"
+
+    def __init__(self, deformation_stage, corrector):
+        super().__init__()
+        self.deformation_stage = deformation_stage
+        self.corrector = corrector
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        self.deformation_stage.eval()
+        return self
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -1117,4 +1138,150 @@ def train_material_routed_deformation(
             "retrieval_policy": "dino_top3_leave_one_uid_out",
             "test_data_used": False,
         },
+    )
+
+
+def train_soft_post_deformation_contact_mvp(
+    root, manifest, output, seed, global_checkpoint, rigid_checkpoint,
+    gate_checkpoint, rigid_threshold, soft_threshold, bank_path,
+    deformation_checkpoint, config=V5Config(), options=TrainOptions(),
+    device="cpu",
+):
+    """Freeze selected V4 and train only a post-deformation support corrector."""
+    if manifest.get("name") != "dmm_deformation_pure_cohorts_v1_candidate":
+        raise ValueError("soft contact MVP requires the pure-cohort manifest")
+    seed_all(seed)
+    device = torch.device(device)
+    train_source = dataset(root, manifest, "train", families=("soft_body",), seed=seed)
+    validation_source = dataset(
+        root, manifest, "validation", families=("soft_body",), seed=seed,
+    )
+    train_loader = DataLoader(
+        train_source, batch_size=1,
+        sampler=UIDBalancedSampler(
+            train_source, options.draws_per_epoch, seed, family_balanced=False,
+        ), num_workers=0,
+    )
+    validation_loader = DataLoader(
+        validation_source, batch_size=1, shuffle=False, num_workers=0,
+    )
+    routed_path, _ = load_final_material_routed_path(
+        config, global_checkpoint, rigid_checkpoint, gate_checkpoint,
+        rigid_threshold, soft_threshold, device,
+    )
+    interaction = V4InteractionEncoder(
+        config.model.interaction_dim, config.model.blocks,
+        config.model.dropout, physical_dim=config.model.hidden_dim,
+    ).to(device)
+    bank = V5MemoryBank.load(bank_path, train_source.uids)
+    if bank.variant != "single_0":
+        raise ValueError("soft contact MVP requires the pure-soft Single-0 bank")
+    memory = V5MemoryFirstModule(
+        query_dim=config.model.interaction_dim + 3,
+        hidden_dim=config.model.hidden_dim, heads=config.model.heads,
+        normalized_bound=1.0,
+    ).to(device)
+    deformation_stage = CausalDirectionalMultiBounceMemoryFirstStageV4(
+        routed_path, interaction, memory,
+    ).to(device)
+    deformation_state = torch.load(
+        deformation_checkpoint, map_location=device, weights_only=False,
+    )
+    if (
+        deformation_state.get("stage")
+        != "material_routed_causal_directional_multibounce_v4"
+        or deformation_state.get("architecture_contract")
+        != deformation_stage.contract_version
+    ):
+        raise ValueError("soft contact MVP requires the selected causal V4 checkpoint")
+    if (
+        deformation_state.get("protected", {}).get("material_routed_rigid_path")
+        != module_sha256(routed_path)
+    ):
+        raise ValueError("selected V4 checkpoint does not protect this routed path")
+    if deformation_state.get("metadata", {}).get("bank_content_sha256") != bank.content_sha256:
+        raise ValueError("selected V4 checkpoint does not protect this memory bank")
+    deformation_stage.load_state_dict(deformation_state["model"], strict=True)
+    freeze(deformation_stage)
+    deformation_stage.eval()
+    corrector = SoftPostDeformationContactCorrector(
+        physical_dim=config.model.hidden_dim,
+    ).to(device)
+    stage = SoftPostDeformationContactStageMVP(
+        deformation_stage, corrector,
+    ).to(device)
+
+    def step(batch):
+        with torch.no_grad():
+            routed = deformation_stage.routed_path(**model_inputs(batch))
+            if torch.any(routed.route == 0):
+                raise RuntimeError("soft contact MVP received a confident-rigid route")
+            selected = [bank.retrieve_uids(
+                uid, batch["dino"][index],
+                batch["dino_valid"][index] & batch["input_mask"][index],
+                "train" if uid in bank.permitted_uids else "validation",
+            ) for index, uid in enumerate(batch["uid"])]
+            interaction_latent = deformation_stage.interaction(
+                routed.reference_shape, routed.position, batch["input_mask"],
+                batch["floor_z"], routed.physical_hidden,
+                batch.get("boundary_point"), batch.get("boundary_normal"),
+                batch.get("boundary_mask"),
+            )
+            q = (routed.reference_shape / routed.radius[:, None, None])[:, None]
+            q = q.expand(-1, config.model.frames, -1, -1)
+            envelope, _, _, _ = causal_com_floor_multibounce_envelope(
+                routed.com, routed.radius, batch["floor_z"],
+            )
+            phase = multi_bounce_envelope_phase_clock(envelope)
+            deformation = deformation_stage.memory(
+                torch.cat((q, interaction_latent), -1), phase,
+                batch["input_mask"], routed.radius, bank, selected,
+            )
+            proposal = reconstruct_positions(
+                routed.com, routed.rotation, routed.reference_shape, deformation,
+            )
+        boundaries = (
+            {
+                "boundary_point": batch["boundary_point"],
+                "boundary_normal": batch["boundary_normal"],
+                "boundary_mask": batch["boundary_mask"],
+            }
+            if all(key in batch for key in (
+                "boundary_point", "boundary_normal", "boundary_mask",
+            )) else floor_as_boundary(batch["floor_z"])
+        )
+        corrected = corrector(
+            proposal, routed.physical_hidden, batch["input_mask"],
+            routed.radius, envelope, **boundaries,
+        )
+        loss = soft_contact_correction_loss(corrected, envelope, routed.radius)
+        metrics = {
+            **loss.metrics(),
+            "minimum_signed_distance_fraction": corrected.minimum_distance.mean(),
+            "contact_activation": corrected.contact_activation.mean(),
+            "projection_fraction": (
+                torch.linalg.vector_norm(corrected.projection, dim=-1)
+                / routed.radius[:, None]
+            ).mean(),
+            f"uid_{batch['uid'][0]}_deformation": loss.total,
+        }
+        return loss.total, metrics
+
+    return _fit(
+        "soft_post_deformation_contact_mvp_v1", stage,
+        train_loader, validation_loader, device, step, Path(output), seed,
+        config, options,
+        (("selected_v4_deformation", deformation_stage),),
+        {
+            "proposal_policy": "frozen_selected_v4_deformation",
+            "corrector_policy": "causal_gaussian_support_shift_plus_hard_projection_mvp_v1",
+            "training_cohort": "pure_soft_only",
+            "gt_position_supervision": False,
+            "support_deadzone_fraction": 0.005,
+            "penetration_policy": "two_pass_multi_plane_projection",
+            "bank_content_sha256": bank.content_sha256,
+            "deformation_checkpoint_validation": float(deformation_state["validation"]),
+            "test_data_used": False,
+        },
+        include_initial_checkpoint=True,
     )

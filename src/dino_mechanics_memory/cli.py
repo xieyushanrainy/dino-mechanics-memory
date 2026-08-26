@@ -12,6 +12,7 @@ from .training import (
     TrainOptions,
     train_deformation_stage1,
     train_material_routed_deformation,
+    train_soft_post_deformation_contact_mvp,
     train_shared_global,
 )
 
@@ -74,6 +75,7 @@ def main(argv=None):
         "stage", choices=(
             "shared-global", "deformation-stage1",
             "material-routed-deformation-directional-mvp-v4-multibounce",
+            "soft-post-deformation-contact-mvp",
         ),
     )
     train.add_argument("--dataset", required=True)
@@ -97,6 +99,7 @@ def main(argv=None):
     train.add_argument("--linear-checkpoint")
     train.add_argument("--angular-checkpoint")
     train.add_argument("--interaction-checkpoint")
+    train.add_argument("--deformation-checkpoint")
     train.add_argument("--bank")
     train.add_argument("--rigid-checkpoint")
     train.add_argument("--gate-checkpoint")
@@ -178,7 +181,7 @@ def main(argv=None):
             options=_options(args, deformation_stage1=True),
             device=args.device,
         )
-    else:
+    elif args.stage == "material-routed-deformation-directional-mvp-v4-multibounce":
         required = {
             "--global-checkpoint": args.global_checkpoint,
             "--rigid-checkpoint": args.rigid_checkpoint,
@@ -199,6 +202,28 @@ def main(argv=None):
             config=config,
             options=_material_options(args),
             device=args.device,
+        )
+    else:
+        required = {
+            "--global-checkpoint": args.global_checkpoint,
+            "--rigid-checkpoint": args.rigid_checkpoint,
+            "--gate-checkpoint": args.gate_checkpoint,
+            "--gate-metrics": args.gate_metrics,
+            "--bank": args.bank,
+            "--deformation-checkpoint": args.deformation_checkpoint,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            parser.error(
+                "soft-post-deformation-contact-mvp requires " + ", ".join(missing)
+            )
+        routing = json.loads(Path(args.gate_metrics).read_text())["routing"]
+        score = train_soft_post_deformation_contact_mvp(
+            *common, args.global_checkpoint, args.rigid_checkpoint,
+            args.gate_checkpoint, routing["rigid_threshold"],
+            routing["soft_threshold"], args.bank,
+            args.deformation_checkpoint,
+            config=config, options=_options(args), device=args.device,
         )
     print(json.dumps({"stage": args.stage, "seed": args.seed, "best_validation": score}, indent=2))
     return 0

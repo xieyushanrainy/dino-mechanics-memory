@@ -14,6 +14,13 @@
 - `../scripts/train_material_routed_deformation_multibounce_v4.csh`: selected
   causal-v4-only training launcher.
 
+## Active contact experiment
+
+- `SOFT_POST_DEFORMATION_CONTACT_MVP.md`: isolated post-V4 support-gap and
+  non-penetration experiment.
+- `../scripts/train_soft_post_deformation_contact_mvp.csh`: lab launcher; the
+  selected V4 stack is frozen and remains unchanged.
+
 `STAGE1_DEFORMATION_WORKING_CHECKPOINT.md` is retained as earlier anti-collapse
 research evidence rather than the current selected design.
 
