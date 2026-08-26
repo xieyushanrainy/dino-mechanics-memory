@@ -3,6 +3,8 @@ import torch
 from dino_mechanics_memory.floor_boundary_graph import floor_as_boundary
 
 from dino_mechanics_memory.model import (
+    V4DirectInteractionContext,
+    V4HeadlessInteractionEncoder,
     V5InteractionEncoder,
     V5SharedPhysicalModel,
     ballistic_com,
@@ -73,3 +75,38 @@ def test_interaction_encoder_outputs_causal_pointwise_latent_and_auxiliaries():
     assert output.latent.shape == (1, 7, 16, 8)
     assert output.contact_logits.shape == (1, 7, 16)
     assert output.event_time.shape == (1, 7)
+
+
+def test_headless_interaction_matches_headed_trunk_exactly():
+    values = inputs(batch=1)
+    shape, _, _ = centered_reference(values["x1"], values["input_mask"])
+    rigid = shape[:, None].expand(-1, 7, -1, -1)
+    hidden = torch.randn(1, 7, 16, 6)
+    headed = V5InteractionEncoder(8, 1, 0, physical_dim=6).eval()
+    headless = V4HeadlessInteractionEncoder(8, 1, 0, physical_dim=6).eval()
+    headless.load_state_dict({
+        name: value for name, value in headed.state_dict().items()
+        if name.startswith(("input.", "blocks."))
+    })
+    with torch.inference_mode():
+        expected = headed(
+            shape, rigid, values["input_mask"], values["floor_z"], hidden,
+        ).latent
+        actual = headless(
+            shape, rigid, values["input_mask"], values["floor_z"], hidden,
+        )
+    assert torch.equal(expected, actual)
+
+
+def test_direct_interaction_context_is_parameter_free_and_masked():
+    values = inputs(batch=1)
+    shape, _, _ = centered_reference(values["x1"], values["input_mask"])
+    rigid = shape[:, None].expand(-1, 7, -1, -1)
+    hidden = torch.randn(1, 7, 16, 6)
+    direct = V4DirectInteractionContext(physical_dim=6)
+    output = direct(
+        shape, rigid, values["input_mask"], values["floor_z"], hidden,
+    )
+    assert output.shape == (1, 7, 16, 16)
+    assert not list(direct.parameters())
+    assert torch.count_nonzero(output[:, :, -2:]) == 0

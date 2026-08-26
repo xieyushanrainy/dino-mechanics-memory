@@ -30,7 +30,10 @@ from .losses import (
 )
 from .memory import V5MemoryBank, V5MemoryFirstModule
 from .material_routed_contact import load_final_material_routed_path
-from .model import V5InteractionEncoder, V5SharedPhysicalModel, centered_reference
+from .model import (
+    V4DirectInteractionContext, V4HeadlessInteractionEncoder,
+    V5InteractionEncoder, V5SharedPhysicalModel, centered_reference,
+)
 from .rigid_path import SelectedRigidPath, UnifiedSelectedRigidPath
 from .staging import assert_unchanged, freeze, module_sha256, snapshot
 from .unified_contact_corrector import (
@@ -89,6 +92,7 @@ class TrainOptions:
     # vector loss; before feasibility, normalized constraint shortfall wins.
     checkpoint_min_soft_amplitude_fraction: float | None = None
     checkpoint_min_soft_direction_cosine: float | None = None
+    v4_interaction_mode: str = "headed"
 
 
 class CohortUIDBalancedSampler(Sampler[int]):
@@ -570,6 +574,14 @@ class CausalDirectionalMultiBounceMemoryFirstStageV4(MaterialRoutedSoftMemoryFir
     contract_version = "v5_material_routed_causal_directional_multibounce_memory_first_v4"
 
 
+class CausalDirectionalMultiBounceHeadlessInteractionV4(MaterialRoutedSoftMemoryFirstStage):
+    contract_version = "v5_material_routed_causal_directional_multibounce_headless_interaction_v4_ablation"
+
+
+class CausalDirectionalMultiBounceDirectContextV4(MaterialRoutedSoftMemoryFirstStage):
+    contract_version = "v5_material_routed_causal_directional_multibounce_direct_context_v4_ablation"
+
+
 def load_v5_stage(module: nn.Module, path: str | Path, expected_stage: str, device="cpu") -> dict:
     state = torch.load(path, map_location=device, weights_only=False)
     if state.get("contract") != "v5_random_initialization_stage_v1" or state.get("stage") != expected_stage:
@@ -962,6 +974,8 @@ def train_material_routed_deformation(
         raise ValueError("material-routed deformation requires the pure-cohort manifest")
     if options.soft_amplitude_weight < 0 or options.soft_direction_weight < 0:
         raise ValueError("soft amplitude and direction weights must be non-negative")
+    if options.v4_interaction_mode not in {"headed", "headless", "direct_context"}:
+        raise ValueError("v4_interaction_mode must be headed, headless, or direct_context")
     seed_all(seed)
     device = torch.device(device)
     train_source = dataset(root, manifest, "train", families=("soft_body",), seed=seed)
@@ -982,18 +996,40 @@ def train_material_routed_deformation(
         config, global_checkpoint, rigid_checkpoint, gate_checkpoint,
         rigid_threshold, soft_threshold, device,
     )
-    interaction = build_interaction_module(config, device)
+    if options.v4_interaction_mode == "headed":
+        interaction = build_interaction_module(config, device)
+        interaction_dim = config.model.interaction_dim
+        stage_type = CausalDirectionalMultiBounceMemoryFirstStageV4
+        stage_name = "material_routed_causal_directional_multibounce_v4"
+        interaction_policy = "headed_residual_interaction_v1"
+    elif options.v4_interaction_mode == "headless":
+        interaction = V4HeadlessInteractionEncoder(
+            config.model.interaction_dim, config.model.blocks,
+            config.model.dropout, physical_dim=config.model.hidden_dim,
+        ).to(device)
+        interaction_dim = config.model.interaction_dim
+        stage_type = CausalDirectionalMultiBounceHeadlessInteractionV4
+        stage_name = "material_routed_causal_directional_multibounce_headless_interaction_v4_ablation"
+        interaction_policy = "headless_residual_interaction_v4_ablation"
+    else:
+        interaction = V4DirectInteractionContext(
+            physical_dim=config.model.hidden_dim,
+        ).to(device)
+        interaction_dim = interaction.output_dim
+        stage_type = CausalDirectionalMultiBounceDirectContextV4
+        stage_name = "material_routed_causal_directional_multibounce_direct_context_v4_ablation"
+        interaction_policy = "deterministic_direct_context_no_learned_interaction_v4_ablation"
     bank = V5MemoryBank.load(bank_path, train_source.uids)
     if bank.variant != "single_0":
         raise ValueError("material-routed deformation requires a pure-soft Single-0 bank")
     if len(bank.permitted_uids) != config.memory.permitted_uids:
         raise ValueError("memory bank UID count does not match config.memory.permitted_uids")
     memory = V5MemoryFirstModule(
-        query_dim=config.model.interaction_dim + 3,
+        query_dim=interaction_dim + 3,
         hidden_dim=config.model.hidden_dim, heads=config.model.heads,
         normalized_bound=1.0,
     ).to(device)
-    stage = CausalDirectionalMultiBounceMemoryFirstStageV4(
+    stage = stage_type(
         routed_path, interaction, memory,
     ).to(device)
 
@@ -1028,8 +1064,12 @@ def train_material_routed_deformation(
             memory_event_time = multi_bounce_envelope_phase_clock(
                 causal_envelope_value,
             )
+        interaction_latent = (
+            interaction_output.latent
+            if hasattr(interaction_output, "latent") else interaction_output
+        )
         predicted = memory(
-            torch.cat((q, interaction_output.latent), -1),
+            torch.cat((q, interaction_latent), -1),
             memory_event_time, batch["input_mask"], routed.radius,
             bank, selected,
         )
@@ -1071,7 +1111,7 @@ def train_material_routed_deformation(
         return plausible.total, metrics
 
     return _fit(
-        "material_routed_causal_directional_multibounce_v4",
+        stage_name,
         stage, train_loader, validation_loader,
         device, step, Path(output), seed, config, options,
         (("material_routed_rigid_path", routed_path),),
@@ -1080,7 +1120,12 @@ def train_material_routed_deformation(
             "soft_path_policy": "frozen_global_pass_through",
             "confident_rigid_policy": "frozen_v3_linear_bypass_deformation",
             "training_cohort": "pure_soft_only",
-            "interaction_initialization": "fresh_random",
+            "interaction_initialization": (
+                "parameter_free" if options.v4_interaction_mode == "direct_context"
+                else "fresh_random"
+            ),
+            "interaction_policy": interaction_policy,
+            "interaction_output_dim": interaction_dim,
             "deformation_initialization": "fresh_random",
             "deformation_loss": "causal_multibounce_directional_top_no_down_v4",
             "causal_envelope_peak_fraction": 0.05,
