@@ -183,13 +183,18 @@ def build_interaction_context(
     return torch.cat(features, -1)
 
 
-class V4HeadlessInteractionEncoder(nn.Module):
-    """The V4 interaction trunk without unused contact and event-time heads."""
+class V4InteractionEncoder(nn.Module):
+    """The deployed V4 pointwise interaction trunk.
+
+    Contact and event-time heads are intentionally absent: causal V4 consumes
+    only this latent, while its phase is supplied by the deterministic COM
+    multi-bounce clock.
+    """
 
     def __init__(self, hidden_dim: int = 128, blocks: int = 4, dropout: float = 0.1, physical_dim: int = 0):
         super().__init__()
         self.physical_dim = int(physical_dim)
-        self.contract_version = "v4_headless_interaction_ablation_v1"
+        self.contract_version = "v4_interaction_encoder_v1"
         self.input = nn.Linear(10 + self.physical_dim, hidden_dim)
         self.blocks = nn.ModuleList(
             ResidualBlock(hidden_dim, dropout) for _ in range(blocks)
@@ -209,27 +214,6 @@ class V4HeadlessInteractionEncoder(nn.Module):
         for block in self.blocks:
             value = block(value) * mask
         return value
-
-
-class V4DirectInteractionContext(nn.Module):
-    """Parameter-free control: feed causal physical context directly to memory."""
-
-    def __init__(self, physical_dim: int = 0):
-        super().__init__()
-        self.physical_dim = int(physical_dim)
-        self.output_dim = 10 + self.physical_dim
-        self.contract_version = "v4_direct_interaction_context_ablation_v1"
-
-    def forward(self, reference_shape: Tensor, rigid_position: Tensor, point_mask: Tensor, floor_z: Tensor, physical_hidden: Tensor | None = None, boundary_point: Tensor | None = None, boundary_normal: Tensor | None = None, boundary_mask: Tensor | None = None) -> Tensor:
-        if self.physical_dim and (
-            physical_hidden is None or physical_hidden.shape[-1] != self.physical_dim
-        ):
-            raise ValueError("shared physical_hidden is required by direct context")
-        value = build_interaction_context(
-            reference_shape, rigid_position, point_mask, floor_z,
-            physical_hidden, boundary_point, boundary_normal, boundary_mask,
-        )
-        return value * point_mask[:, None, :, None].to(value.dtype)
 
 
 class V5InteractionEncoder(nn.Module):

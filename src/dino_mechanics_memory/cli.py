@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import replace
 from pathlib import Path
 
 from .bank_builder import build_training_bank, export_deployed_tokens
@@ -45,14 +44,9 @@ def _options(
 
 
 def _material_options(args) -> TrainOptions:
-    modes = {
-        "material-routed-deformation-directional-mvp-v4-multibounce": "headed",
-        "material-routed-deformation-directional-mvp-v4-headless-interaction": "headless",
-        "material-routed-deformation-directional-mvp-v4-direct-context": "direct_context",
-    }
-    if args.stage not in modes:
+    if args.stage != "material-routed-deformation-directional-mvp-v4-multibounce":
         raise ValueError("only the authoritative causal multi-bounce v4 material stage is active")
-    return replace(_options(args), v4_interaction_mode=modes[args.stage])
+    return _options(args)
 
 
 def main(argv=None):
@@ -80,8 +74,6 @@ def main(argv=None):
         "stage", choices=(
             "shared-global", "deformation-stage1",
             "material-routed-deformation-directional-mvp-v4-multibounce",
-            "material-routed-deformation-directional-mvp-v4-headless-interaction",
-            "material-routed-deformation-directional-mvp-v4-direct-context",
         ),
     )
     train.add_argument("--dataset", required=True)

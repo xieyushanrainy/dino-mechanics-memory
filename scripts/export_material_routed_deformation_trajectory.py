@@ -32,8 +32,8 @@ from dino_mechanics_memory.model import reconstruct_positions
 from dino_mechanics_memory.staging import module_sha256
 from dino_mechanics_memory.training import (
     CausalDirectionalMultiBounceMemoryFirstStageV4,
-    build_interaction_module,
 )
+from dino_mechanics_memory.model import V4InteractionEncoder
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,7 +104,10 @@ def load_model(args, config: V5Config, bank_source):
         require_file(args.gate_checkpoint, "gate checkpoint"),
         routing["rigid_threshold"], routing["soft_threshold"], args.device,
     )
-    interaction = build_interaction_module(config, args.device)
+    interaction = V4InteractionEncoder(
+        config.model.interaction_dim, config.model.blocks,
+        config.model.dropout, physical_dim=config.model.hidden_dim,
+    ).to(args.device)
     # The bank contains only training UIDs, even when this export query is a
     # validation example.
     bank = V5MemoryBank.load(require_file(args.bank, "memory bank"), bank_source.uids)
@@ -149,7 +152,7 @@ def predict(stage, bank: V5MemoryBank, batch: dict, split: str) -> tuple[torch.T
     normalized_reference = routed.reference_shape / routed.radius[:, None, None]
     query = normalized_reference[:, None].expand(-1, routed.position.shape[1], -1, -1)
     deformation = stage.memory(
-        torch.cat((query, interaction.latent), -1), phase_clock,
+        torch.cat((query, interaction), -1), phase_clock,
         batch["input_mask"], routed.radius, bank, selected,
     )
     # The final contract bypasses deformation on confident rigid routes.

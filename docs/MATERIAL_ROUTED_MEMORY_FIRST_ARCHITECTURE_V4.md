@@ -47,7 +47,7 @@ observed DINO point descriptors -> frozen material gate
                          |                                              |
                          +------------ routed causal pose --------------+
                                                      |
-                              trainable interaction encoder
+                       trainable headless interaction encoder
                                                      |
 routed COM + floor -> causal multi-bounce envelope -> multi-bounce phase clock
                                                      |
@@ -139,15 +139,34 @@ and avoids applying a rigid settling policy to an uncertain soft object.
 
 ## 5. Interaction encoder
 
-The interaction encoder starts from random initialization. It consumes
-normalized reference geometry, routed point motion, frozen physical features,
-and active planar boundaries. It produces per-frame, per-point interaction
-latents.
+The trainable V4 interaction encoder starts from random initialization. It is a
+pointwise residual feature transform with four residual blocks. For every
+future frame and sampled point it receives the concatenation of:
 
-Its contact and event-time heads are diagnostic outputs. V4 does not use the
-learned event time as the memory clock; a deterministic routed-COM clock is used
-in both training and inference. The encoder is optimized jointly with the
-deformation reader on pure-soft examples only.
+```text
+normalized canonical reference coordinate                 (3)
+normalized routed rigid point position                    (3)
+nearest signed planar-boundary distance, normalized        (1)
+elementwise product of the two position coordinates        (3)
+frozen physical-trunk hidden feature                     (128)
+```
+
+It produces a 128-dimensional per-frame, per-point interaction latent. The
+active implementation has no contact-classification head and no learned
+event-time head. Neither output was consumed by causal V4 or supervised by its
+loss: timing instead comes solely from the deterministic routed-COM
+multi-bounce clock described in Section 7.
+
+The encoder is optimized jointly with the deformation reader on pure-soft
+examples only. Its role is to transform raw geometry, boundary proximity and
+frozen dynamics into a deformation-specific query before DINO memory attention;
+it does not alter routed COM or rotation.
+
+The direct-context removal control, which supplied the same raw inputs to
+memory without this learned transform, was substantially worse (`0.01127`
+validation objective versus selected V4 `0.00671`). V4 therefore retains this
+learned trunk while omitting the unused heads. The full record is in
+`archive/INTERACTION_ABLATION_V4.md`.
 
 ## 6. Frozen DINO retrieval bank
 
@@ -273,7 +292,7 @@ rotation is used.
 3. Construct the routed pose for each batch.
 4. Reject a labelled-soft training sample if the gate routes it confident rigid.
 5. Retrieve top-three bank neighbours with leave-one-UID-out protection.
-6. Randomly initialize interaction and Memory-first reader weights.
+6. Randomly initialize the headless interaction trunk and Memory-first reader.
 7. Build the multi-bounce envelope and clock from frozen routed COM.
 8. Jointly optimize only interaction and memory-reader parameters with `L_v4`.
 9. Select checkpoints using pure-soft validation loss only.
@@ -306,9 +325,11 @@ contrast launchers are retained under `archive/experimental_code/scripts/`.
 7. Retrieve top-three training-bank neighbours.
 8. Predict canonical deformation and reconstruct world points.
 
-Inference must not substitute the learned event-time head or a single-bounce
-clock. Loading verifies the architecture contract, routed-path hash and bank
-content hash.
+Inference must use the deterministic multi-bounce clock, not a single-bounce
+approximation. Loading verifies the architecture contract, routed-path hash and
+bank content hash. For backward compatibility, selected V4 checkpoints saved
+before the head cleanup may include unused head tensors; these are ignored on
+load and do not affect inference.
 
 ## 12. Validation evidence
 
@@ -329,6 +350,15 @@ content hash.
 | median UID envelope loss | `0.002612` |
 | worst UID envelope loss | `0.015735` |
 
+### Interaction-removal check
+
+The direct-context control removed the learned interaction transform while
+keeping its raw inputs, the routed path, bank, clock and loss. It reached
+`0.0112735` validation objective, versus `0.0067119` for selected V4, with less
+contact-localised energy (`0.3096` versus `0.3610`) and a larger top-downward
+penalty (`0.01064` versus `0.00378`). This supports retaining the learned
+headless interaction trunk.
+
 ## 13. Scope and limitations
 
 - This architecture targets deformation plausibility, not floor penetration or
@@ -348,6 +378,8 @@ content hash.
 - preserve thresholds and uncertain global pass-through;
 - preserve the six-plane boundary contract and `boundary_top_k=3`;
 - use the multi-bounce clock identically in every execution surface;
+- use only the 128-dimensional headless interaction latent; do not reintroduce
+  contact or learned event-time heads without a consumed objective;
 - log route, material probability, retrieval and protected hashes;
 - reserve sealed test for explicitly authorized final evaluation;
 - treat angular and learned-soft checkpoints as experiments rather than
