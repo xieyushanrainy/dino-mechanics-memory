@@ -127,6 +127,24 @@ class SoftPostDeformationContactCorrector(nn.Module):
         )
 
 
+def project_soft_nonpenetration(
+    position: Tensor, point_mask: Tensor, boundary_point: Tensor,
+    boundary_normal: Tensor, boundary_mask: Tensor,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Deterministically project a final soft point cloud out of active planes.
+
+    Returns corrected points, global per-frame translation, and the final
+    minimum signed distance. This contains no learned parameters.
+    """
+    corrected, projection = SoftPostDeformationContactCorrector._project(
+        position, point_mask, boundary_point, boundary_normal, boundary_mask,
+    )
+    minimum = SoftPostDeformationContactCorrector._minimum_by_plane(
+        corrected, point_mask, boundary_point, boundary_normal, boundary_mask,
+    ).amin(-1)
+    return corrected, projection, minimum
+
+
 @dataclass
 class SoftContactCorrectionLoss:
     total: Tensor

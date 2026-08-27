@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export and render selected v4 rollouts for validation/test objects.
+"""Export and render selected v4 rollouts with deterministic soft projection.
 
 The job matrix is ``split / family / UID / {floor,box} / rollout_00..03``.
 Each predicted NPZ and its renderer files live beside the final MP4 so runs
@@ -28,7 +28,7 @@ DEFAULT_BANK_MANIFEST = ROOT / "data/manifests/deformation_pure_cohorts_v1_candi
 DEFAULT_RENDERER = Path("/Users/yushanxie/workspace/cgvi/term3/coderepos/DINO_VLM_sim_dataset_gen/render_trajectory_video.py")
 DEFAULT_GLB_ROOT = ROOT / "new_datasets/backupsoft/v4_resimulation_bundle_150/objects"
 DEFAULT_CHECKPOINT = ROOT / "runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42/best.pt"
-DEFAULT_VIDEO_ROOT = ROOT / "video/material_routed_directional_mvp_v4_multibounce"
+DEFAULT_VIDEO_ROOT = ROOT / "video/material_routed_directional_mvp_v4_multibounce_projected"
 DEFAULT_BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 DEFAULT_CACHE_ROOT = DEFAULT_VIDEO_ROOT / ".render_cache"
 
@@ -173,6 +173,7 @@ def main() -> int:
             failures.append({"uid": uid, "split": split, "environment": boundary, "rollout": rollout, "error": f"command failed ({error.returncode})"})
     report = {
         "model": "material_routed_deformation_directional_mvp_v4_multibounce",
+        "post_deformation_policy": "deterministic_soft_nonpenetration_projection_v1",
         "checkpoint": str(checkpoint),
         "manifest": str(manifest_path),
         "bank_manifest": str(bank_manifest),

@@ -324,6 +324,10 @@ contrast launchers are retained under `archive/experimental_code/scripts/`.
 6. Detect routed-COM bounces and construct the amplitude-aware phase clock.
 7. Retrieve top-three training-bank neighbours.
 8. Predict canonical deformation and reconstruct world points.
+9. For soft/uncertain routes only, deterministically project a penetrated final
+   point cloud out of each active plane along its outward normal. This is a
+   parameter-free feasibility safeguard, not a learned deformation model; it
+   preserves relative point positions by applying a per-frame global shift.
 
 Inference must use the deterministic multi-bounce clock, not a single-bounce
 approximation. Loading verifies the architecture contract, routed-path hash and

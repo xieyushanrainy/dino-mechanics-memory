@@ -30,6 +30,8 @@ from dino_mechanics_memory.material_routed_contact import load_final_material_ro
 from dino_mechanics_memory.memory import V5MemoryBank, V5MemoryFirstModule
 from dino_mechanics_memory.model import reconstruct_positions
 from dino_mechanics_memory.staging import module_sha256
+from dino_mechanics_memory.floor_boundary_graph import floor_as_boundary
+from dino_mechanics_memory.soft_contact_corrector import project_soft_nonpenetration
 from dino_mechanics_memory.training import (
     CausalDirectionalMultiBounceMemoryFirstStageV4,
 )
@@ -158,6 +160,22 @@ def predict(stage, bank: V5MemoryBank, batch: dict, split: str) -> tuple[torch.T
     # The final contract bypasses deformation on confident rigid routes.
     deformation = torch.where(routed.route[:, None, None, None].eq(0), torch.zeros_like(deformation), deformation)
     future = reconstruct_positions(routed.com, routed.rotation, routed.reference_shape, deformation)
+    boundaries = (
+        {
+            "boundary_point": batch["boundary_point"],
+            "boundary_normal": batch["boundary_normal"],
+            "boundary_mask": batch["boundary_mask"],
+        }
+        if all(key in batch for key in (
+            "boundary_point", "boundary_normal", "boundary_mask",
+        )) else floor_as_boundary(batch["floor_z"])
+    )
+    projected, projection, minimum = project_soft_nonpenetration(
+        future, batch["input_mask"], **boundaries,
+    )
+    future = torch.where(
+        routed.route[:, None, None, None].eq(0), future, projected,
+    )
     trajectory = torch.cat((batch["x0"][:, None], batch["x1"][:, None], future), dim=1)
     return trajectory, {
         "p_soft": float(routed.p_soft[0]),
@@ -165,6 +183,11 @@ def predict(stage, bank: V5MemoryBank, batch: dict, split: str) -> tuple[torch.T
         "route_name": ("rigid" if routed.route[0] == 0 else "soft" if routed.route[0] == 1 else "uncertain"),
         "retrieved_uids": selected[0],
         "causal_peak_future_frame": int(peak[0]),
+        "nonpenetration_projection": True,
+        "mean_projection_fraction": float(
+            (torch.linalg.vector_norm(projection, dim=-1) / routed.radius[:, None]).mean()
+        ),
+        "minimum_signed_distance": float(minimum.amin()),
     }
 
 
