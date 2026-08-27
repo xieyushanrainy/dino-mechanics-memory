@@ -8,6 +8,7 @@ from dino_mechanics_memory.unified_contact_corrector import (
 from experiments.rigid_interaction_contact_pilot_v1.model import (
     RigidInteractionLinearCorrector,
 )
+from experiments.rigid_interaction_contact_pilot_v1.pilot import _batch
 
 
 def _fixture(points=12, frames=5):
@@ -26,6 +27,14 @@ def _fixture(points=12, frames=5):
         proposal_com, rotation, shape, hidden, mask, radius, observed,
         floor_z, boundaries,
     )
+
+
+def test_pilot_batch_moves_tensors_to_requested_device():
+    sample = {"tensor": torch.ones(3), "uid": "example"}
+    batch = _batch(sample, torch.device("cpu"))
+    assert batch["tensor"].shape == (1, 3)
+    assert batch["tensor"].device.type == "cpu"
+    assert batch["uid"] == ["example"]
 
 
 def test_zero_initialized_interaction_matches_zero_initialized_v3_projection():

@@ -55,9 +55,9 @@ def _selected_indices(source, uid_limit: int | None, per_environment: int):
     return selected
 
 
-def _batch(sample: dict) -> dict:
+def _batch(sample: dict, device: torch.device) -> dict:
     return {
-        key: (value[None] if torch.is_tensor(value) else [value])
+        key: (value[None].to(device) if torch.is_tensor(value) else [value])
         for key, value in sample.items()
     }
 
@@ -93,10 +93,11 @@ def _prepare_entries(
 ):
     entries = []
     started = time.monotonic()
+    device = next(physical.parameters()).device
     with torch.inference_mode():
         for position, index in enumerate(indices, 1):
             sample = source[index]
-            batch = _batch(sample)
+            batch = _batch(sample, device)
             baseline = physical(**model_inputs(batch))
             shape, observed_com, radius = centered_reference(
                 batch["x1"], batch["input_mask"],
