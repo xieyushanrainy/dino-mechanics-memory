@@ -37,6 +37,15 @@ def test_pilot_batch_moves_tensors_to_requested_device():
     assert batch["uid"] == ["example"]
 
 
+def test_no_grad_cached_input_can_be_saved_for_candidate_backward():
+    with torch.no_grad():
+        cached = torch.randn(4, 3) * 2
+    assert not torch.is_inference(cached)
+    candidate = torch.nn.Linear(3, 1)
+    candidate(cached).square().mean().backward()
+    assert candidate.weight.grad is not None
+
+
 def test_zero_initialized_interaction_matches_zero_initialized_v3_projection():
     values = _fixture()
     proposal_com, rotation, shape, hidden, mask, radius, observed, floor_z, b = values

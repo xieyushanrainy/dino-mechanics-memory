@@ -94,7 +94,10 @@ def _prepare_entries(
     entries = []
     started = time.monotonic()
     device = next(physical.parameters()).device
-    with torch.inference_mode():
+    # These tensors become fixed inputs to a trainable candidate.  no_grad
+    # avoids building the frozen-trunk graph while keeping ordinary tensors
+    # that autograd may save when differentiating candidate parameters.
+    with torch.no_grad():
         for position, index in enumerate(indices, 1):
             sample = source[index]
             batch = _batch(sample, device)
