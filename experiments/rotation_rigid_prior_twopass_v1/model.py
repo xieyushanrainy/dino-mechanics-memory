@@ -105,7 +105,7 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
         self.frames = int(frames)
         self.gradient_checkpointing = bool(gradient_checkpointing)
         self.initial_node = nn.Sequential(
-            nn.Linear(22, hidden_dim), nn.SiLU(),
+            nn.Linear(20, hidden_dim), nn.SiLU(),
             nn.Linear(hidden_dim, hidden_dim),
         )
         self.initial_graph = nn.ModuleList(
@@ -186,7 +186,7 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
         ), -1)
         nodes = torch.cat((
             x1, observed_velocity, x1 - observed_com[:, None], x0,
-            x1 - x0, point_mask[..., None], point_mask[..., None], conditions,
+            x1 - x0, conditions,
         ), -1)
         initial = self.initial_node(nodes) * point_mask[..., None]
         neighbours = gather_neighbours(x1, neighbour_indices)

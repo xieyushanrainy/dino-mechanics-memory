@@ -1,6 +1,8 @@
 import torch
 
 from dino_mechanics_memory.floor_boundary_graph import floor_as_boundary
+from dino_mechanics_memory.physical_backbone import V41TrajectorySurrogate
+from dino_mechanics_memory.trajectory_model import FullTrajectorySurrogate
 
 from dino_mechanics_memory.model import (
     V4InteractionEncoder,
@@ -40,6 +42,11 @@ def test_ballistic_com_uses_two_observations_and_gravity():
     predicted = ballistic_com(values["x0"], values["x1"], values["input_mask"], values["dt"], values["gravity"], frames=3)
     assert predicted.shape == (1, 3, 3)
     assert predicted[0, 1, 2] < predicted[0, 0, 2]
+
+
+def test_physical_node_encoders_do_not_consume_point_mask_as_a_feature():
+    assert V41TrajectorySurrogate(hidden_dim=16).initial_node[0].in_features == 20
+    assert FullTrajectorySurrogate(hidden_dim=16).initial_node[0].in_features == 20
 
 
 def test_shared_trunk_receives_com_and_rotation_gradients():

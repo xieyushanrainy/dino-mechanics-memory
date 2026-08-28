@@ -227,7 +227,7 @@ class V41TrajectorySurrogate(nn.Module):
         self.mechanism, self.frames = mechanism, frames
         self.gradient_checkpointing = gradient_checkpointing
         self.dino_projection = PointDINOProjection(dino_dim, visual_dim)
-        self.initial_node = nn.Sequential(nn.Linear(22, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim))
+        self.initial_node = nn.Sequential(nn.Linear(20, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim))
         self.initial_graph = nn.ModuleList(GraphLayer(hidden_dim, 11) for _ in range(2))
         self.time_projection = nn.Sequential(nn.Linear(32, 32), nn.SiLU(), nn.Linear(32, 32))
         self.token = nn.Sequential(nn.Linear(hidden_dim + 39, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim))
@@ -264,7 +264,7 @@ class V41TrajectorySurrogate(nn.Module):
         velocity = (x1-x0)/dt[:,None,None]
         centre = masked_mean(x1, input_mask)
         conditions = torch.cat((dt[:,None,None].expand(-1,x1.shape[1],1), gravity[:,None].expand(-1,x1.shape[1],-1), x1[...,2:3]-floor_z[:,None,None]), -1)
-        nodes = torch.cat((x1,velocity,x1-centre[:,None],x0,x1-x0,input_mask[...,None],input_mask[...,None],conditions),-1)
+        nodes = torch.cat((x1,velocity,x1-centre[:,None],x0,x1-x0,conditions),-1)
         initial = self.initial_node(nodes)*input_mask[...,None]
         neighbours = gather_neighbours(x1,neighbour_indices)
         neighbour_v = gather_neighbours(velocity,neighbour_indices)
