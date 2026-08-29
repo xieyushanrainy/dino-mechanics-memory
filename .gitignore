@@ -12,3 +12,6 @@ runs/
 *.log
 *.pid
 .DS_Store
+
+# scratch experiment package -- exploratory scripts/outputs, not meant to be tracked
+/experiments/generalisation_stress_test_v1/
