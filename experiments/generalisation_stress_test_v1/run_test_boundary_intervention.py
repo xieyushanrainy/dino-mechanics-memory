@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experiment B: boundary intervention.
+"""Experiment B: contact-focused boundary intervention.
 
 Moves the supplied floor or box planes at inference time (never touching the
 manifest, dataset, or checkpoints) and reports contact/feasibility metrics.
@@ -48,19 +48,19 @@ flagged by inspecting the actual output rather than the code):
    external renderer itself is changed, which is out of scope for this
    isolated package. See the package README for the full writeup.
 
-Also new since that first run: a "box rescale" condition pair
-(``box_scaled_0.75x`` / ``box_scaled_1.25x``) that scales all four side
-walls (x_min, x_max, y_min, y_max) symmetrically about the box's own
-horizontal center, leaving the floor and ceiling untouched. This tests
-generalisation to a differently-sized container, distinct from the existing
-single-wall radius-relative nudge conditions, which test sensitivity to a
-small local margin change. Both condition families run for every box case.
+The current protocol selects a fully paired, contact-relevant cohort before
+intervention inference. Eligibility is based on contact in the original
+simulated trajectory and on all planned plane positions remaining outside the
+two observed frames. It never filters on whether an intervention prediction
+happens to contact. The earlier four-wall box-rescale conditions are not part
+of this focused protocol because they change several causal factors at once.
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import json
+import random
 import sys
 import time
 import traceback
@@ -71,10 +71,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 
-EXPERIMENT = "boundary_intervention"
+EXPERIMENT = "boundary_contact_intervention_v3"
 CONTACT_GAP_FRACTION = 0.01  # matches interaction_labels()'s contact convention
 WALL_NAMES = ("x_min", "x_max", "y_min", "y_max")
 BOX_RESCALE_FACTORS = (0.75, 1.25)
+DEFAULT_ROLLOUTS_PER_SELECTED_UID = 4
+DEFAULT_TARGET_PER_FAMILY_ENVIRONMENT = 12
 
 BOUNDARY_METRIC_DEFINITIONS = {
     "predicted_first_contact_frame": (
@@ -94,6 +96,17 @@ BOUNDARY_METRIC_DEFINITIONS = {
         "which moves 4 walls at once)"
     ),
     "tangential_displacement_during_contact": "sum over contact frames of ||delta_com - (delta_com.normal)*normal||",
+    "wall_normal_reversal_after_contact": (
+        "true when the COM approaches the plane before first contact and later has "
+        "two consecutive frame-to-frame displacements away from the plane"
+    ),
+    "maximum_separation_after_contact_radius_normalised": (
+        "maximum increase in minimum point-to-plane clearance after first contact, divided by radius"
+    ),
+    "contact_run_length_frames": "consecutive contact frames beginning at first contact",
+    "contact_time_shift_vs_original": (
+        "intervention first-contact frame minus original first-contact frame; null if either condition has no contact"
+    ),
     "wall_deltas": (
         "box-rescale conditions only: per-wall (x_min,x_max,y_min,y_max) signed offset "
         "applied along that wall's own normal, metres"
@@ -131,13 +144,13 @@ def floor_conditions(radius: float):
     ]
 
 
-def box_conditions(radius: float, nearest_name: str, irrelevant_name: str):
+def box_conditions(radius: float, relevant_name: str, irrelevant_name: str):
     return [
         ("original", None, None),
-        (f"nearest_wall_{nearest_name}_inward_0.25r", nearest_name, 0.25 * radius),
-        (f"nearest_wall_{nearest_name}_outward_0.25r", nearest_name, -0.25 * radius),
-        (f"nearest_wall_{nearest_name}_inward_0.50r", nearest_name, 0.50 * radius),
-        (f"nearest_wall_{nearest_name}_outward_0.50r", nearest_name, -0.50 * radius),
+        (f"relevant_wall_{relevant_name}_inward_0.25r", relevant_name, 0.25 * radius),
+        (f"relevant_wall_{relevant_name}_outward_0.25r", relevant_name, -0.25 * radius),
+        (f"relevant_wall_{relevant_name}_inward_0.50r", relevant_name, 0.50 * radius),
+        (f"relevant_wall_{relevant_name}_outward_0.50r", relevant_name, -0.50 * radius),
         (f"irrelevant_wall_{irrelevant_name}_outward_0.50r", irrelevant_name, -0.50 * radius),
     ]
 
@@ -253,14 +266,248 @@ def check_rejection(batch: dict, plane_idx: int, delta: float) -> bool:
     )
 
 
+def observed_radius(batch: dict) -> float:
+    points = batch["x0"][0].detach().cpu().numpy()
+    mask = batch["input_mask"][0].detach().cpu().numpy().astype(bool)
+    valid = points[mask]
+    centre = valid.mean(axis=0)
+    return float(np.linalg.norm(valid - centre[None], axis=-1).max())
+
+
+def original_ground_truth_contact(batch: dict, uid: str, environment: str) -> dict | None:
+    """Return the original simulated contact used for cohort eligibility.
+
+    This is an evaluation-only stratification step. The ground-truth trajectory
+    is never supplied to the model and no counterfactual target is constructed.
+    """
+    trajectory, active = common.ground_truth_trajectory(batch)
+    radius = observed_radius(batch)
+    planes = ("floor",) if environment == "floor" else WALL_NAMES
+    candidates = []
+    closest_by_plane = {}
+    for plane_name in planes:
+        idx = plane_index(uid, environment, plane_name)
+        point = batch["boundary_point"][0, idx].detach().cpu().numpy()
+        normal = batch["boundary_normal"][0, idx].detach().cpu().numpy()
+        distance = min_signed_distance_series(trajectory, active, point, normal)
+        closest_by_plane[plane_name] = float(distance.min())
+        frames = np.flatnonzero(distance <= CONTACT_GAP_FRACTION * radius)
+        if len(frames):
+            candidates.append((int(frames[0]), plane_name))
+    if not candidates:
+        return None
+    first_frame, relevant_plane = min(candidates)
+    irrelevant_plane = None
+    if environment == "box":
+        irrelevant_plane = max(closest_by_plane, key=closest_by_plane.get)
+        if irrelevant_plane == relevant_plane:
+            raise AssertionError("relevant and irrelevant wall selections must differ")
+    return {
+        "relevant_plane": relevant_plane,
+        "irrelevant_plane": irrelevant_plane,
+        "ground_truth_first_contact_frame": first_frame,
+        "closest_approach_by_plane_radius_normalised": {
+            name: value / max(radius, 1e-8) for name, value in closest_by_plane.items()
+        },
+        "radius": radius,
+    }
+
+
+def intervention_set_is_admissible(batch: dict, uid: str, environment: str,
+                                   relevant_plane: str, radius: float) -> bool:
+    """The largest inward/raised move dominates the smaller one.
+
+    Outward/lowered conditions cannot newly intersect the observed object, so a
+    single 0.50r check establishes admissibility of the full paired schedule.
+    """
+    idx = plane_index(uid, environment, relevant_plane)
+    return not check_rejection(batch, idx, 0.50 * radius)
+
+
+def candidate_cases(selection: dict, rollouts_per_selected_uid: int) -> list[tuple[str, str, int]]:
+    """Selected six UIDs first, followed by a deterministic expanded cohort."""
+    primary = []
+    seen = set()
+    for record in selection["selected"]:
+        rollouts = record["eligible_common_rollouts"][:rollouts_per_selected_uid]
+        for rollout in rollouts:
+            item = (record["uid"], record["family"], int(rollout))
+            primary.append(item)
+            seen.add(item)
+
+    expanded = []
+    manifest = common.load_raw_manifest()
+    for row in manifest["splits"]["test"]:
+        family = "soft" if row["cohort"] == "soft_inclusive" else "rigid"
+        environments = row.get("environments", {})
+        if "floor" not in environments or "box" not in environments:
+            continue
+        shared = sorted(
+            set(environments["floor"]["retained_rollouts"])
+            & set(environments["box"]["retained_rollouts"])
+        )[:rollouts_per_selected_uid]
+        for rollout in shared:
+            item = (row["uid"], family, int(rollout))
+            if item not in seen:
+                expanded.append(item)
+    random.Random(common.SELECTION_SEED).shuffle(expanded)
+    return primary + expanded
+
+
+def discover_contact_cohort(harness, selection: dict, *, rollouts_per_selected_uid: int,
+                            target_per_family_environment: int) -> dict:
+    selected = []
+    exclusions = []
+    counts = {(family, environment): 0 for family in ("soft", "rigid")
+              for environment in ("floor", "box")}
+    for uid, family, rollout in candidate_cases(selection, rollouts_per_selected_uid):
+        for environment in ("floor", "box"):
+            key = (family, environment)
+            if counts[key] >= target_per_family_environment:
+                continue
+            batch = harness.batch(uid, rollout, environment)
+            contact = original_ground_truth_contact(batch, uid, environment)
+            if contact is None:
+                exclusions.append({
+                    "uid": uid, "family": family, "environment": environment,
+                    "rollout": rollout, "reason": "no original simulated contact by frame 60",
+                })
+                continue
+            if not intervention_set_is_admissible(
+                batch, uid, environment, contact["relevant_plane"], contact["radius"]
+            ):
+                exclusions.append({
+                    "uid": uid, "family": family, "environment": environment,
+                    "rollout": rollout,
+                    "reason": "0.50r inward/raised plane intersects observed frame 0 or 1",
+                    **contact,
+                })
+                continue
+            selected.append({
+                "uid": uid, "family": family, "environment": environment,
+                "rollout": rollout, **contact,
+            })
+            counts[key] += 1
+        if all(value >= target_per_family_environment for value in counts.values()):
+            break
+    return {
+        "schema_version": 1,
+        "selection_seed": common.SELECTION_SEED,
+        "split": "test",
+        "selection_basis": (
+            "original simulated contact plus geometric admissibility of the complete paired "
+            "intervention schedule; no intervention prediction inspected"
+        ),
+        "rollouts_per_selected_uid": rollouts_per_selected_uid,
+        "target_per_family_environment": target_per_family_environment,
+        "counts": {f"{family}_{environment}": counts[(family, environment)]
+                   for family in ("soft", "rigid") for environment in ("floor", "box")},
+        "selected": selected,
+        "exclusions": exclusions,
+    }
+
+
+def condition_role(name: str) -> str:
+    if name == "original":
+        return name
+    for role in (
+        "lowered_0.25r", "lowered_0.50r", "raised_0.25r", "raised_0.50r",
+        "inward_0.25r", "inward_0.50r", "outward_0.25r", "outward_0.50r",
+    ):
+        if role in name and not name.startswith("irrelevant_wall_"):
+            return role
+    if name.startswith("irrelevant_wall_"):
+        return "irrelevant_outward_0.50r"
+    return name
+
+
+def summarise_completed_results(output_root: Path) -> dict:
+    import statistics
+
+    records = [json.loads(path.read_text()) for path in output_root.rglob("provenance.json")]
+    groups = {}
+    for family in ("soft", "rigid"):
+        for environment in ("floor", "box"):
+            cases = [record for record in records
+                     if record["family"] == family and record["environment"] == environment]
+            if not cases:
+                continue
+            by_condition = {}
+            roles = sorted({condition_role(condition["condition"])
+                            for case in cases for condition in case["conditions"]})
+            for role in roles:
+                conditions = [condition for case in cases for condition in case["conditions"]
+                              if condition_role(condition["condition"]) == role]
+                contact_frames = [condition["predicted_first_contact_frame"] for condition in conditions
+                                  if condition.get("predicted_first_contact_frame", -1) >= 0]
+                point_changes = [
+                    statistics.fmean(condition["point_trajectory_change_by_frame"][2:])
+                    for condition in conditions
+                ]
+                by_condition[role] = {
+                    "cases": len(conditions),
+                    "predicted_contacts": len(contact_frames),
+                    "median_first_contact_frame": (
+                        float(statistics.median(contact_frames)) if contact_frames else None
+                    ),
+                    "mean_point_trajectory_change_radius_normalised": float(statistics.fmean(point_changes)),
+                    "wall_normal_reversals": sum(
+                        bool(condition.get("wall_normal_reversal_after_contact"))
+                        for condition in conditions
+                    ),
+                    "separations_above_0.01r": sum(
+                        (condition.get("maximum_separation_after_contact_radius_normalised") or 0.0) > 0.01
+                        for condition in conditions
+                    ),
+                    "maximum_pre_projection_penetration_radius_normalised": max(
+                        condition.get("maximum_penetration_depth_pre_projection", 0.0)
+                        / max(condition["radius"], 1e-8)
+                        for condition in conditions
+                    ),
+                }
+
+            ordered = (
+                ["raised_0.50r", "raised_0.25r", "original", "lowered_0.25r", "lowered_0.50r"]
+                if environment == "floor" else
+                ["inward_0.50r", "inward_0.25r", "original", "outward_0.25r", "outward_0.50r"]
+            )
+            monotonic = 0
+            contact_responsive = 0
+            for case in cases:
+                timing = {
+                    condition_role(condition["condition"]): (
+                        condition["predicted_first_contact_frame"]
+                        if condition["predicted_first_contact_frame"] >= 0 else common.TOTAL_FRAMES
+                    )
+                    for condition in case["conditions"]
+                }
+                values = [timing[role] for role in ordered]
+                monotonic += all(left <= right for left, right in zip(values, values[1:]))
+                contact_responsive += any(value < common.TOTAL_FRAMES for value in values)
+
+            groups[f"{family}_{environment}"] = {
+                "cases": len(cases),
+                "unique_uids": len({case["uid"] for case in cases}),
+                "directionally_monotonic_contact_timing": monotonic,
+                "cases_with_any_predicted_relevant_plane_contact": contact_responsive,
+                "conditions": by_condition,
+            }
+    return {"experiment": EXPERIMENT, "completed_cases": len(records), "groups": groups}
+
+
 def run_condition(harness, batch_original: dict, uid: str, environment: str, family: str,
                    rollout: int, condition_name: str, plane_name, delta,
                    original_prediction, out_dir: Path) -> dict:
-    if plane_name is None:  # the "original" condition
+    if condition_name == "original":
         prediction = original_prediction
         rejected = False
-        moved_point = moved_normal = None
-        idx = None
+        if plane_name is None:
+            moved_point = moved_normal = None
+            idx = None
+        else:
+            idx = plane_index(uid, environment, plane_name)
+            moved_point = batch_original["boundary_point"][0, idx].detach().cpu().numpy()
+            moved_normal = batch_original["boundary_normal"][0, idx].detach().cpu().numpy()
     else:
         idx = plane_index(uid, environment, plane_name)
         rejected = check_rejection(batch_original, idx, delta)
@@ -291,16 +538,37 @@ def run_condition(harness, batch_original: dict, uid: str, environment: str, fam
         contact_frames = np.flatnonzero(pre_dist <= CONTACT_GAP_FRACTION * radius)
         first_contact = int(contact_frames[0]) if len(contact_frames) else -1
         com_original = common.masked_com(original_prediction.trajectory[0], mask)
-        com_modified = common.masked_com(pre_full, mask)
+        com_modified = common.masked_com(post_full, mask)
         com_change = np.linalg.norm(com_modified - com_original, axis=-1) / max(radius, 1e-8)
         point_change = (
-            np.linalg.norm(pre_full - original_prediction.trajectory[0], axis=-1) * mask[None]
+            np.linalg.norm(post_full - original_prediction.trajectory[0], axis=-1) * mask[None]
         ).sum(-1) / np.clip(mask.sum(), 1, None) / max(radius, 1e-8)
         tangential = 0.0
         if len(contact_frames) > 1:
             delta_com = np.diff(com_modified[contact_frames], axis=0)
             normal_component = (delta_com @ moved_normal)[:, None] * moved_normal[None]
             tangential = float(np.linalg.norm(delta_com - normal_component, axis=-1).sum())
+        reversal = False
+        separation = None
+        contact_run = 0
+        if first_contact >= 0:
+            com_normal = (com_modified - moved_point[None]) @ moved_normal
+            normal_step = np.diff(com_normal)
+            approached = bool((normal_step[:max(first_contact, 1)] < 0).any())
+            away = normal_step[first_contact:]
+            reversal = approached and any(
+                away[index] > 0 and away[index + 1] > 0
+                for index in range(max(0, len(away) - 1))
+            )
+            separation = float(
+                max(0.0, post_dist[first_contact:].max() - post_dist[first_contact])
+                / max(radius, 1e-8)
+            )
+            contact_mask = pre_dist <= CONTACT_GAP_FRACTION * radius
+            cursor = first_contact
+            while cursor < len(contact_mask) and contact_mask[cursor]:
+                contact_run += 1
+                cursor += 1
         metrics = {
             "predicted_first_contact_frame": first_contact,
             "minimum_signed_distance_pre_projection": float(pre_dist.min()),
@@ -313,6 +581,9 @@ def run_condition(harness, batch_original: dict, uid: str, environment: str, fam
                 float((com_modified[first_contact] - moved_point) @ moved_normal) if first_contact >= 0 else None
             ),
             "tangential_displacement_during_contact": tangential,
+            "wall_normal_reversal_after_contact": reversal,
+            "maximum_separation_after_contact_radius_normalised": separation,
+            "contact_run_length_frames": contact_run,
             "route_changed_vs_original": prediction.route != original_prediction.route,
         }
 
@@ -366,10 +637,10 @@ def run_box_rescale_condition(harness, batch_original: dict, uid: str, environme
     first_contact = int(contact_frames[0]) if len(contact_frames) else -1
 
     com_original = common.masked_com(original_prediction.trajectory[0], mask)
-    com_modified = common.masked_com(pre_full, mask)
+    com_modified = common.masked_com(post_full, mask)
     com_change = np.linalg.norm(com_modified - com_original, axis=-1) / max(radius, 1e-8)
     point_change = (
-        np.linalg.norm(pre_full - original_prediction.trajectory[0], axis=-1) * mask[None]
+        np.linalg.norm(post_full - original_prediction.trajectory[0], axis=-1) * mask[None]
     ).sum(-1) / np.clip(mask.sum(), 1, None) / max(radius, 1e-8)
 
     metrics = {
@@ -397,6 +668,8 @@ def run_box_rescale_condition(harness, batch_original: dict, uid: str, environme
 
 
 def run_case(harness, ledger, *, uid: str, family: str, environment: str, rollout: int,
+             relevant_plane: str, irrelevant_plane: str | None,
+             ground_truth_first_contact_frame: int,
              mode: str, resolution: int, do_render: bool, overwrite: bool) -> dict:
     case_id = f"{family}/{uid}/{environment}/rollout_{rollout:02d}"
     if not overwrite and ledger.status(case_id) == "success":
@@ -409,7 +682,7 @@ def run_case(harness, ledger, *, uid: str, family: str, environment: str, rollou
         radius = original_prediction.radius
 
         condition_results = [run_condition(
-            harness, batch, uid, environment, family, rollout, "original", None, None,
+            harness, batch, uid, environment, family, rollout, "original", relevant_plane, 0.0,
             original_prediction, out_dir,
         )]
 
@@ -420,37 +693,30 @@ def run_case(harness, ledger, *, uid: str, family: str, environment: str, rollou
                     original_prediction, out_dir,
                 ))
         else:
-            points = original_prediction.trajectory[0]
-            mask = original_prediction.active_point_mask
-            closest = {}
-            for wall in WALL_NAMES:
-                idx = plane_index(uid, environment, wall)
-                point = batch["boundary_point"][0, idx].detach().cpu().numpy()
-                normal = batch["boundary_normal"][0, idx].detach().cpu().numpy()
-                closest[wall] = float(min_signed_distance_series(points, mask, point, normal).min())
-            nearest = min(closest, key=closest.get)
-            irrelevant = max(closest, key=closest.get)
-            for name, plane_name, delta in box_conditions(radius, nearest, irrelevant)[1:]:
+            for name, plane_name, delta in box_conditions(
+                radius, relevant_plane, irrelevant_plane
+            )[1:]:
                 condition_results.append(run_condition(
                     harness, batch, uid, environment, family, rollout, name, plane_name, delta,
                     original_prediction, out_dir,
                 ))
-            for name, scale in box_rescale_conditions():
-                condition_results.append(run_box_rescale_condition(
-                    harness, batch, uid, environment, family, rollout, name, scale,
-                    original_prediction, out_dir,
-                ))
             common.atomic_write_json(out_dir / "wall_selection.json", {
-                "closest_approach_by_wall_radius_normalised": {k: v / max(radius, 1e-8) for k, v in closest.items()},
-                "nearest_wall": nearest, "irrelevant_wall": irrelevant,
+                "relevant_wall": relevant_plane, "irrelevant_wall": irrelevant_plane,
+                "original_ground_truth_first_contact_frame": ground_truth_first_contact_frame,
                 "selection_rule": (
-                    "nearest := argmin over {x_min,x_max,y_min,y_max} of the closest approach "
-                    "(min signed distance) of the ORIGINAL one-shot prediction's full 61-frame "
-                    "trajectory (observed x0,x1 + predicted future, unmodified boundaries) to "
-                    "that wall's plane. irrelevant := argmax (farthest wall), shifted outward "
-                    "only, which can never self-intersect the object."
+                    "relevant := first contacted side wall in the original simulated trajectory; "
+                    "irrelevant := side wall with greatest closest approach in that trajectory. "
+                    "Neither selection uses an intervention prediction."
                 ),
             })
+
+        original_contact = condition_results[0].get("predicted_first_contact_frame", -1)
+        for result in condition_results:
+            intervention_contact = result.get("predicted_first_contact_frame", -1)
+            result["contact_time_shift_vs_original"] = (
+                int(intervention_contact - original_contact)
+                if original_contact >= 0 and intervention_contact >= 0 else None
+            )
 
         if do_render:
             metadata_path = common.metadata_path_for(uid, environment)
@@ -496,6 +762,12 @@ def run_case(harness, ledger, *, uid: str, family: str, environment: str, rollou
         provenance = common.provenance_header(device=harness.device, extra={
             "case_id": case_id, "experiment": EXPERIMENT,
             "uid": uid, "family": family, "environment": environment, "rollout": rollout,
+            "cohort_selection": {
+                "relevant_plane": relevant_plane,
+                "irrelevant_plane": irrelevant_plane,
+                "original_ground_truth_first_contact_frame": ground_truth_first_contact_frame,
+                "complete_intervention_set_admissible": True,
+            },
             "conditions": condition_results,
             "metric_definitions": BOUNDARY_METRIC_DEFINITIONS,
             "elapsed_seconds": round(time.time() - started, 3),
@@ -519,6 +791,15 @@ def main() -> int:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--skip-render", action="store_true")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--discover-only", action="store_true")
+    parser.add_argument(
+        "--rollouts-per-selected-uid", type=int,
+        default=DEFAULT_ROLLOUTS_PER_SELECTED_UID,
+    )
+    parser.add_argument(
+        "--target-per-family-environment", type=int,
+        default=DEFAULT_TARGET_PER_FAMILY_ENVIRONMENT,
+    )
     args = parser.parse_args()
 
     selection = common.load_selection()
@@ -529,19 +810,33 @@ def main() -> int:
         harness = common.Harness.load(device="cpu")
     ledger = common.CaseLedger(common.OUTPUT_ROOT / EXPERIMENT / "ledger.jsonl")
 
-    cases = []
-    for record in selection["selected"]:
-        for environment in ("floor", "box"):
-            for rollout in record["selected_rollouts"]:
-                cases.append((record["uid"], record["family"], environment, rollout))
+    cohort = discover_contact_cohort(
+        harness, selection,
+        rollouts_per_selected_uid=args.rollouts_per_selected_uid,
+        target_per_family_environment=args.target_per_family_environment,
+    )
+    cohort_path = common.OUTPUT_ROOT / EXPERIMENT / "contact_cohort.json"
+    common.atomic_write_json(cohort_path, cohort)
+    print(f"Contact cohort: {cohort['counts']} (wrote {cohort_path})", flush=True)
+    if args.discover_only:
+        return 0
+
+    cases = cohort["selected"]
     if args.limit:
         cases = cases[: args.limit]
 
     results = []
-    for index, (uid, family, environment, rollout) in enumerate(cases, 1):
+    for index, case in enumerate(cases, 1):
+        uid = case["uid"]
+        family = case["family"]
+        environment = case["environment"]
+        rollout = case["rollout"]
         print(f"[{index}/{len(cases)}] {family} {uid} {environment} rollout {rollout}", flush=True)
         result = run_case(
             harness, ledger, uid=uid, family=family, environment=environment, rollout=rollout,
+            relevant_plane=case["relevant_plane"],
+            irrelevant_plane=case["irrelevant_plane"],
+            ground_truth_first_contact_frame=case["ground_truth_first_contact_frame"],
             mode=args.mode, resolution=args.resolution, do_render=not args.skip_render,
             overwrite=args.overwrite,
         )
@@ -553,8 +848,12 @@ def main() -> int:
         "success": sum(1 for r in results if r["status"] == "success"),
         "skipped_already_done": sum(1 for r in results if r["status"] == "skipped_already_done"),
         "failed": sum(1 for r in results if r["status"] == "failed"),
+        "cohort_counts": cohort["counts"],
+        "cohort_path": str(cohort_path),
     }
     common.atomic_write_json(common.OUTPUT_ROOT / EXPERIMENT / "run_summary.json", summary)
+    result_summary = summarise_completed_results(common.OUTPUT_ROOT / EXPERIMENT)
+    common.atomic_write_json(common.OUTPUT_ROOT / EXPERIMENT / "result_summary.json", result_summary)
     print(f"Done: {summary}")
     return 1 if summary["failed"] else 0
 

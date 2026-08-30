@@ -37,16 +37,16 @@ def test_floor_conditions_names_and_deltas():
     assert deltas["floor_raised_0.50r"] == 0.50 * radius
 
 
-def test_box_conditions_uses_nearest_and_irrelevant_walls():
+def test_box_conditions_uses_relevant_and_irrelevant_walls():
     radius = 1.5
-    conditions = rtbi.box_conditions(radius, nearest_name="x_min", irrelevant_name="y_max")
+    conditions = rtbi.box_conditions(radius, relevant_name="x_min", irrelevant_name="y_max")
     names = [name for name, _, _ in conditions]
     assert names == [
         "original",
-        "nearest_wall_x_min_inward_0.25r",
-        "nearest_wall_x_min_outward_0.25r",
-        "nearest_wall_x_min_inward_0.50r",
-        "nearest_wall_x_min_outward_0.50r",
+        "relevant_wall_x_min_inward_0.25r",
+        "relevant_wall_x_min_outward_0.25r",
+        "relevant_wall_x_min_inward_0.50r",
+        "relevant_wall_x_min_outward_0.50r",
         "irrelevant_wall_y_max_outward_0.50r",
     ]
     by_name = {name: (wall, delta) for name, wall, delta in conditions}
@@ -60,12 +60,12 @@ def test_box_conditions_uses_nearest_and_irrelevant_walls():
     assert wall == "y_max"
     assert delta == -0.50 * radius
     # inward vs outward signs: inward is positive delta, outward is negative
-    assert by_name["nearest_wall_x_min_inward_0.25r"][1] == 0.25 * radius
-    assert by_name["nearest_wall_x_min_outward_0.25r"][1] == -0.25 * radius
+    assert by_name["relevant_wall_x_min_inward_0.25r"][1] == 0.25 * radius
+    assert by_name["relevant_wall_x_min_outward_0.25r"][1] == -0.25 * radius
 
 
 def test_box_conditions_all_six_have_distinct_names():
-    conditions = rtbi.box_conditions(1.0, nearest_name="x_max", irrelevant_name="y_min")
+    conditions = rtbi.box_conditions(1.0, relevant_name="x_max", irrelevant_name="y_min")
     names = [name for name, _, _ in conditions]
     assert len(names) == len(set(names)) == 6
 
