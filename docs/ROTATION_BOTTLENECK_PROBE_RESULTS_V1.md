@@ -899,3 +899,90 @@ on the order of 170 epochs with a decaying slope.
 The general caution — that a short horizon can under-rank an arm that starts
 worse and converges better — is right, and is why section 8 limitation 2 exists.
 It just does not apply here.
+
+---
+
+## 10. E5 — the integrated angular-velocity arm (implemented, not yet run)
+
+Section 7.2's recommendation, built. Code:
+`probes/omega_integrated_model.py`, `probes/e5_omega_integrated.py`,
+launcher `probes/lab/train_rotation_omega_integrated.csh`.
+
+```text
+omega_t = gate_t * omega_observed + delta_t
+R_t     = R_{t-1} @ Exp(omega_t)              (row-vector, sequential)
+```
+
+`gate_t` is a per-frame scalar in (0,1) from a small head that sees the pooled
+physical features **and the signed boundary distance**, so damping can be
+contact-conditioned. `delta_t` is a zero-initialised correction that can change
+the axis. Both heads are zero-initialised, so the model *starts* at the observed
+free-flight prior and learns where to damp it.
+
+The two-pass structure is retained and made pose-consistent: the boundary graph
+is built at the integrated provisional pose rather than at a rotation that is
+later discarded, which also closes P0.2 for this arm.
+
+### 10.1 Why this is not E4's `omega_residual`
+
+Both start from the observed omega. The difference is what the network is asked
+to do afterwards:
+
+| | `omega_residual` (failed) | `omega_integrated` |
+|---|---|---|
+| prior | fixed, `Exp(t·log R_obs)` | the *starting value* of a controlled variable |
+| network's job | cancel ~470 deg of accumulated rotation by H59 | set the spin rate each step |
+| can it decelerate at contact? | no — the prior is outside its control | yes, that is exactly what `gate_t` does |
+
+### 10.2 Single-episode evidence that the mechanism works
+
+400 steps on the same 163.7 deg rigid episode E3 used (local, MPS):
+
+```text
+step    1  rot= 76.45  H1= 2.72  H30= 47.05  H59= 76.17  gate[first10]=0.982  gate[last10]=0.982
+step  200  rot= 78.80  H1= 0.89  H30= 58.92  H59=  8.36  gate[first10]=0.984  gate[last10]=0.978
+step  300  rot= 65.37  H1= 1.13  H30=  6.43  H59= 19.11  gate[first10]=0.984  gate[last10]=0.781
+step  400  rot= 46.09  H1= 1.41  H30= 11.98  H59=  8.33  gate[first10]=0.978  gate[last10]=0.709
+```
+
+**The gate separates by horizon**: it keeps spinning early (0.978) and damps
+late (0.709). That is "tumble, then settle" being learned, and it is the
+behaviour the entire hypothesis rests on. H1 stays at 1-3 deg throughout, i.e.
+the free-flight prior is preserved rather than destroyed.
+
+Two honest caveats:
+
+1. **It micro-overfits *worse* than the baseline** (46.09 at step 400 versus
+   the baseline's 4.14 in E3). That is expected and is the point: a scalar gate
+   plus a small delta has far less freedom to memorise an arbitrary 59-frame
+   orientation sequence than 59 free absolute rotations. Whether the constraint
+   is a useful inductive bias or merely a capacity ceiling is precisely what the
+   lab run decides. Do not read the micro-overfit gap as a failure.
+2. **`gate_bias` is untuned.** `sigmoid(2.0)=0.88` is the default because
+   `sigmoid(4.0)=0.982` sits on the flat tail (local gradient 0.018 versus
+   0.105). A single-episode comparison did not cleanly separate them — the
+   bias-4.0 run reached a larger gate swing by step 400, but at an unmatched
+   step count. Exposed as `--gate-bias`; revisit if the arm underperforms.
+
+### 10.3 What to look at, and what would falsify it
+
+Rotation error alone cannot answer this experiment's question — a lower number
+could just be a better constant. The diagnostics logged every epoch are:
+
+- `predicted_step_speed` vs `target_step_speed` — does the predicted angular
+  speed acquire the target's decaying profile (`8.0 -> 0.6` deg/frame)?
+- `omega_gate_last10` — does the gate learn to damp late frames?
+
+**Supports the hypothesis:** predicted step speed develops a decaying profile,
+`gate_last10` falls well below its starting value, and rotation error drops
+below the control.
+
+**Falsifies it:** rotation error improves while step speed stays flat and the
+gate stays near its initial value — that would mean the arm found a better
+constant, not angular dynamics, and the "no angular state" diagnosis would need
+revisiting.
+
+**Also falsifies it:** the arm converges above the identity hedge, as
+`omega_residual` did. Being unable to beat "predict no rotation" after
+convergence would mean the integrated parameterisation is a capacity ceiling
+rather than a useful bias.

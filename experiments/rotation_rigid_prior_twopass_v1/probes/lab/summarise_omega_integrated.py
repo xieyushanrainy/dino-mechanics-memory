@@ -38,10 +38,37 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", required=True)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--json", default=None,
+                        help="also write a machine-readable report here")
     args = parser.parse_args()
     run = Path(args.run)
 
     rows = {arm: load(run, arm, args.seed) for arm in ARMS}
+    if args.json:
+        report = {
+            "run": str(run),
+            "seed": args.seed,
+            "arms": {
+                arm: (
+                    None if row is None else {
+                        "epochs": row["epochs"],
+                        "best_epoch": row["best_epoch"],
+                        "best": row["best"],
+                        "final": row["final"],
+                    }
+                )
+                for arm, row in rows.items()
+            },
+        }
+        control = rows.get("control")
+        if control:
+            report["deltas_vs_control_degrees"] = {
+                arm: (control["best"]["rotation_geodesic_degrees"]
+                      - row["best"]["rotation_geodesic_degrees"])
+                for arm, row in rows.items() if row and arm != "control"
+            }
+        Path(args.json).write_text(json.dumps(report, indent=2) + "\n")
+        print(f"wrote {args.json}")
     if not any(rows.values()):
         print(f"No arm histories found under {run}")
         return

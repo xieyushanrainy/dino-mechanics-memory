@@ -54,13 +54,30 @@ set DRAWS = 120
 # unbiased full validation, at ~3.5x the per-epoch validation cost.
 set MAXB = 120
 set SEED = 42
+# Lab default. Override for a local dry run: setenv DMM_DEVICE mps
+set DEVICE = cuda
+if ($?DMM_DEVICE) then
+  set DEVICE = "$DMM_DEVICE"
+endif
 
-if ($#argv >= 1) set DATASET = "$argv[1]"
-if ($#argv >= 2) set REQUESTED = "$argv[2]"
-if ($#argv >= 3) set EPOCHS = "$argv[3]"
-if ($#argv >= 4) set PATIENCE = "$argv[4]"
-if ($#argv >= 5) set DRAWS = "$argv[5]"
-if ($#argv >= 6) set MAXB = "$argv[6]"
+if ($#argv >= 1) then
+  set DATASET = "$argv[1]"
+endif
+if ($#argv >= 2) then
+  set REQUESTED = "$argv[2]"
+endif
+if ($#argv >= 3) then
+  set EPOCHS = "$argv[3]"
+endif
+if ($#argv >= 4) then
+  set PATIENCE = "$argv[4]"
+endif
+if ($#argv >= 5) then
+  set DRAWS = "$argv[5]"
+endif
+if ($#argv >= 6) then
+  set MAXB = "$argv[6]"
+endif
 
 set REPO = `pwd`
 set MANIFEST = "$REPO/data/manifests/rigid_multiboundary_v2.json"
@@ -134,13 +151,35 @@ foreach ARM ($ARMS)
   echo "=== $ARM (model=$MODEL variant=$VARIANT) start `date` ==="
   $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e5_omega_integrated \
     --dataset "$DATASET" --manifest "$MANIFEST" --config "$CONFIG" \
-    --model "$MODEL" --arm "$VARIANT" --device cuda --seed $SEED \
+    --model "$MODEL" --arm "$VARIANT" --device "$DEVICE" --seed $SEED \
     --epochs $EPOCHS --patience $PATIENCE --draws $DRAWS --max-batches $MAXB \
-    --output "$OUT"
-  echo "=== $ARM done `date` status=$status ==="
+    --output "$OUT" |& tee "$OUT/train.log"
+  # $status after a pipe is tee's, not python's, so completion is judged by the
+  # complete.json that _fit writes. A failed arm leaves its train.log behind for
+  # diagnosis and the sweep continues to the next arm.
+  if (-f "$OUT/complete.json") then
+    echo "=== $ARM done `date` (completed) ==="
+  else
+    echo "=== $ARM done `date` (DID NOT COMPLETE - see $OUT/train.log) ==="
+  endif
 end
 
 echo
 echo "summary:"
+set SUMMARY = "$OUTROOT/summary.txt"
 $PY "$REPO/experiments/rotation_rigid_prior_twopass_v1/probes/lab/summarise_omega_integrated.py" \
-  --run "$OUTROOT" --seed $SEED
+  --run "$OUTROOT" --seed $SEED --json "$OUTROOT/summary.json" |& tee "$SUMMARY"
+
+# Compact bundle for download and offline analysis. Checkpoints are excluded:
+# best.pt/latest.pt are ~5/16 MB per arm and the analysis lives entirely in the
+# per-epoch histories. Keep the checkpoints on the lab box; ship this.
+set BUNDLE = "$REPO/runs/rotation_omega_integrated_v1_results.tgz"
+tar czf "$BUNDLE" --exclude='*.pt' -C "$REPO/runs" rotation_omega_integrated_v1
+echo
+echo "=========================================================="
+echo "download this for analysis:"
+echo "  $BUNDLE"
+ls -lh "$BUNDLE"
+echo "contains: per-epoch history.json and complete.json for every arm,"
+echo "          summary.txt, summary.json, and per-arm train.log"
+echo "=========================================================="
