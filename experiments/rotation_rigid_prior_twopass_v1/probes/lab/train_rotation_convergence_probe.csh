@@ -25,7 +25,7 @@
 # stalls, with --epochs only a ceiling. All four arms share seed, data order,
 # model size, optimiser and LR schedule.
 if ($#argv > 6) then
-  echo "Usage: csh -f scripts/train_rotation_convergence_probe.csh [dataset_root] [arms] [epochs] [patience] [draws] [max_batches]"
+  echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/train_rotation_convergence_probe.csh [dataset_root] [arms] [epochs] [patience] [draws] [max_batches]"
   echo "  arms: all | baseline | chordal | omega_residual | chordal_residual (comma-separated)"
   exit 2
 endif

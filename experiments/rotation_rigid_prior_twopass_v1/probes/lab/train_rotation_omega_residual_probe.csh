@@ -17,7 +17,7 @@
 # the wrong parameterisation. Run the baseline arm too -- the comparison is
 # only meaningful at matched epochs.
 if ($#argv > 4) then
-  echo "Usage: csh -f scripts/train_rotation_omega_residual_probe.csh [dataset_root] [omega_residual|baseline|both] [epochs] [max_batches]"
+  echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/train_rotation_omega_residual_probe.csh [dataset_root] [omega_residual|baseline|both] [epochs] [max_batches]"
   exit 2
 endif
 
