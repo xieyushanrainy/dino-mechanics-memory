@@ -986,3 +986,114 @@ revisiting.
 `omega_residual` did. Being unable to beat "predict no rotation" after
 convergence would mean the integrated parameterisation is a capacity ceiling
 rather than a useful bias.
+
+---
+
+## 11. E5 result — the integrated arm was run, and the goal was not achieved
+
+Lab run, CUDA, seed 42, 200-epoch ceiling with patience 20, `max_batches=120`.
+Artifacts: `runs/rotation_omega_integrated_v1/`.
+
+| arm | epochs | best ep | rotation | predicted magnitude | predicted step speed | target step speed | gate last10 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `control` | 200 | 183 | **48.40** | 18.39 | 0.51 | 4.14 | — |
+| `omega_angular` | 151 | 131 | **48.07** | 27.62 | 0.49 | 4.14 | 0.002 |
+
+`+0.33` deg, inside the declared no-separation band. Identity hedge on this
+prefix is `54.93`.
+
+### 11.1 The optimiser switched the mechanism off
+
+```text
+epoch   gate_mean  gate_last10  step_speed    rot
+    1      0.879      0.878        4.16     68.31
+    5      0.828      0.834        3.91     67.86
+   10      0.202      0.100        0.96     51.03    <- collapse
+   20      0.164      0.010        0.75     49.42
+  131      0.116      0.002        0.49     48.07
+```
+
+Between epochs 5 and 10 the damping gate collapsed and rotation error fell
+`67.9 -> 51.0`. Training found that the fastest loss reduction is to **switch
+off the observed angular velocity** and revert to the near-static hedge. At
+convergence `gate_last10 = 0.002`: fully closed at late frames.
+
+Predicted step speed ends at `0.49` against a target of `4.14` — statistically
+identical to the control's `0.51`. **No angular dynamics were learned.** Per
+section 10.3 this is the falsifying outcome, in its stronger form: the model was
+handed angular dynamics and rejected them, rather than failing to find them.
+
+### 11.2 The one real win is confined to the airborne phase
+
+| H | control | omega | delta |
+|---|---:|---:|---:|
+| 1 | 10.97 | **0.87** | +10.09 |
+| 8 | 20.25 | 14.97 | +5.28 |
+| 16 | 50.76 | 51.84 | −1.07 |
+| 30 | 54.21 | 55.64 | −1.43 |
+| 59 | 56.41 | 56.11 | +0.30 |
+
+A 12x improvement at H1 that survives the gate collapse, gone by H16, mildly
+negative from H16-H40. The usable window matches E1b's prediction exactly.
+
+## 12. E6 — contact timing is not the missing information either
+
+`probes/e6_contact_timing_oracle.py`, all 416 validation rollouts, no training.
+Parameter-free predictors handed the **ground-truth** contact frame. Mean GT
+contact frame `14.6 / 59`; `84%` of episodes contact at all.
+
+### rigid (n=208), degrees
+
+```text
+      predictor    mean     pre    post     H1     H8    H16    H30    H59
+       identity    55.4    22.3    57.8    8.3   44.5   53.1   61.9   62.2
+     omega_full    84.6     4.2    90.9    1.1   28.8   77.6  104.4  106.9
+     omega_hold    45.6     4.2    48.7    1.3   24.3   44.1   54.2   55.0
+omega_decay_0.5    45.1     4.2    48.2    1.2   22.4   43.5   53.9   54.9
+          model    44.6    16.8    46.8   18.8   27.6   42.5   51.0   53.1
+  hybrid_oracle    43.7     4.2    46.8    1.8   25.2   42.5   51.0   53.1
+```
+
+`hybrid_oracle` uses the free observed-omega prior while airborne and hands over
+to the trained model at the GT contact frame — i.e. a **perfect contact-timing
+predictor**, which is the best any contact-aware method could do.
+
+### 12.1 The three conclusions
+
+**Contact timing is not the gap.** `omega_hold`, given the exact contact frame,
+scores `45.6` — *worse* than the trained model's `44.6`. My section 7.2
+hypothesis, that the model fails because it cannot time contact, is wrong.
+
+**The ceiling on this entire direction is 0.9 deg.** A perfect contact oracle
+combined with the free pre-contact prior reaches `43.7` against the model's
+`44.6` — a 2% gain, and that is an *upper bound* requiring information no model
+has. There is nothing material left to win from the observed angular velocity.
+
+**All the error is post-contact, and it is not reducible by these means.**
+Contact occurs at frame 14.6 of 59, so ~75% of the horizon is post-contact.
+There: identity `57.8`, model `46.8`, oracle-contact `48.7`. The model already
+extracts real post-contact signal (a 19% gain over identity) and no predictor in
+this family beats it.
+
+The airborne phase tells the opposite story — `4.2` deg for the free prior
+versus `16.8` for the trained model, a 4x gap the model genuinely leaves on the
+table. But airborne frames are too small a share of the horizon for that to
+matter: capturing all of it is worth `0.9` deg.
+
+### 12.2 What this means for the project
+
+The trained trunk is within **2% of the achievable ceiling** for deterministic
+rotation prediction from two observed frames, across every method tested here.
+That reframes the whole investigation: `44.6` vs an identity floor of `55.4` is
+not a symptom of a broken trunk, it is close to what this problem formulation
+permits.
+
+Four independent interventions now agree — the loss metric (E4), the family
+weight (E4), a fixed omega prior (E4), and a controlled integrated omega (E5) —
+and E6 bounds the remaining headroom at 0.9 deg. **Further architecture work on
+rotation in this formulation is not where gains are.**
+
+Honest scope on that claim: it bounds *deterministic* prediction under the
+current geodesic objective. It does not bound a formulation that predicts a
+distribution over post-contact outcomes, which is the one direction these
+measurements do not close off.
