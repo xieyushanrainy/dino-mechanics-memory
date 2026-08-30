@@ -37,16 +37,9 @@ flagged by inspecting the actual output rather than the code):
    metadata override (adjusted normalization_cube_bounds_m) next to each
    condition's output and rendering against that instead of the original.
 
-   KNOWN REMAINING LIMITATION: the external renderer draws the floor plane
-   at a hardcoded location (0, 0, 0) regardless of any metadata field
-   (``add_floor_and_container`` in render_trajectory_video.py never reads
-   coordinate_system.floor_z_m for the floor mesh's position). So floor_z_m
-   is still patched in the per-condition metadata override for data hygiene,
-   but floor_lowered_*/floor_raised_* condition videos will still show a
-   floor at the ORIGINAL height -- only the corrected numeric metrics (fixed
-   by bug-fix 1 above) are trustworthy for floor conditions until the
-   external renderer itself is changed, which is out of scope for this
-   isolated package. See the package README for the full writeup.
+   The external renderer now reads ``coordinate_system.floor_z_m`` from the
+   per-condition metadata override, so floor interventions are drawn at the
+   same height supplied to inference.
 
 The current protocol selects a fully paired, contact-relevant cohort before
 intervention inference. Eligibility is based on contact in the original
@@ -189,10 +182,8 @@ def rescaled_wall_points(uid: str, environment: str, scale: float) -> dict:
 
 def patched_metadata_for_single_wall(base_metadata: dict, wall_name: str, moved_point: np.ndarray) -> dict:
     """Deep-copied metadata with normalization_cube_bounds_m updated so the
-    renderer draws the box wall at its actually-shifted position. For
-    wall_name == "floor" this patches floor_z_m and the cube's lower z-bound
-    for data hygiene, but the external renderer's floor visual is hardcoded
-    at z=0 and will not move -- see the module docstring."""
+    renderer draws the boundary at its actually-shifted position. For
+    wall_name == "floor" this patches floor_z_m and the cube's lower z-bound."""
     meta = copy.deepcopy(base_metadata)
     coordinate_system = meta.setdefault("coordinate_system", {})
     bounds = coordinate_system.get("normalization_cube_bounds_m")

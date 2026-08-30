@@ -79,6 +79,7 @@ exploratory, not part of the sealed test set.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -215,6 +216,52 @@ def _render_subset(positions: np.ndarray, active: np.ndarray, *, metadata_path: 
     )
 
 
+def render_metadata_path(uid: str, environment: str, metadata_path: Path,
+                         scratch_dir: Path) -> Path:
+    """Return metadata that makes manifest-defined box colliders visible.
+
+    Some soft-object packages record the six box planes only in the frozen
+    manifest.  The external renderer expects an equivalent physical-container
+    flag in metadata.  Build that renderer-only metadata in scratch space
+    without modifying the packaged dataset.
+    """
+    if environment != "box":
+        return metadata_path
+
+    source = common.environment_source(uid, environment)
+    planes = {plane["name"]: plane for plane in source.get("boundary_planes", [])}
+    required = {"floor", "x_min", "x_max", "y_min", "y_max", "z_max"}
+    missing = sorted(required - set(planes))
+    if missing:
+        raise ValueError(f"box manifest entry for {uid} is missing planes: {missing}")
+
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    boundary = dict(metadata.get("boundary_conditions") or {})
+    boundary.update({
+        "floor_z_m": float(planes["floor"]["point"][2]),
+        "normalization_cube_is_physical_container": True,
+        "normalization_cube_bounds_m": {
+            "lower": [
+                float(planes["x_min"]["point"][0]),
+                float(planes["y_min"]["point"][1]),
+                float(planes["floor"]["point"][2]),
+            ],
+            "upper": [
+                float(planes["x_max"]["point"][0]),
+                float(planes["y_max"]["point"][1]),
+                float(planes["z_max"]["point"][2]),
+            ],
+        },
+        "physical_colliders": [
+            "floor", "x_lower", "x_upper", "y_lower", "y_upper", "z_upper",
+        ],
+    })
+    metadata["boundary_conditions"] = boundary
+    output = scratch_dir / "renderer_metadata.json"
+    common.atomic_write_json(output, metadata)
+    return output
+
+
 def render_one(uid: str, family: str, environment: str, rollout: int, *, in_selection: bool, mode: str,
                resolution: int, scratch_root: Path, output_dir: Path, keep_scratch: bool, overwrite: bool,
                timeout: int) -> dict:
@@ -224,9 +271,11 @@ def render_one(uid: str, family: str, environment: str, rollout: int, *, in_sele
     if out_path.is_file() and not overwrite:
         return {"case": safe_name, "status": "skipped_already_done", "output": str(out_path)}
 
-    metadata_path = common.metadata_path_for(uid, environment)
     mesh_path = common.glb_path_for_uid(uid) if mode != "points" else None
     scratch_dir = scratch_root / safe_name
+    metadata_path = render_metadata_path(
+        uid, environment, common.metadata_path_for(uid, environment), scratch_dir,
+    )
 
     gt_positions, gt_active = load_ground_truth_keyframes(uid, environment, rollout)
     gt_record = _render_subset(
@@ -285,6 +334,8 @@ def main() -> int:
                               "sealed test set.")
     parser.add_argument("--mode", default="overlay", choices=("mesh", "points", "overlay"))
     parser.add_argument("--resolution", type=int, default=512)
+    parser.add_argument("--output-dir", type=Path,
+                        help="Write strips to this folder instead of the default run output folder")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--keep-scratch", action="store_true",
                          help="Keep each case's intermediate Blender frames/video instead of deleting them after the strip is built")
@@ -307,7 +358,7 @@ def main() -> int:
                 print(f"uid {args.uid!r} is not an eligible test-split UID.", file=sys.stderr)
             return 1
 
-    output_dir = common.OUTPUT_ROOT / OUTPUT_DIR_NAME
+    output_dir = args.output_dir.resolve() if args.output_dir else common.OUTPUT_ROOT / OUTPUT_DIR_NAME
     scratch_root = output_dir / "_render_scratch"
 
     if not common.BLENDER_EXECUTABLE.is_file():
