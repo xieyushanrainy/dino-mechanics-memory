@@ -63,6 +63,13 @@ def main() -> None:
     for name in ("dataset", "manifest", "config", "checkpoint", "output"):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--device", default="cpu")
+    # Pointing this at "train" measures fitting error in EVAL mode (dropout off,
+    # whole split), which the training-loop metric cannot: that one runs with
+    # dropout active on 120 sampled draws, so it is both noisy and inflated.
+    parser.add_argument("--split", default="validation",
+                        choices=("validation", "train"))
+    parser.add_argument("--family", default="all",
+                        choices=("rigid", "soft_body", "all"))
     args = parser.parse_args()
 
     device = torch.device(args.device)
@@ -71,8 +78,10 @@ def main() -> None:
     model = build_model(config, device)
     state = load_experiment_checkpoint(model, args.checkpoint, device)
     model.eval()
+    families = None if args.family == "all" else (args.family,)
     validation = dataset(
-        args.dataset, manifest, "validation", seed=state["seed"],
+        args.dataset, manifest, args.split,
+        families=families, seed=state["seed"],
     )
 
     records = []
@@ -87,10 +96,10 @@ def main() -> None:
             records.append({
                 "family": sample["family"],
                 "uid": sample.get("uid", f"sample{index}"),
-                "predicted": output.rotation[0].double().cpu(),
-                "provisional": output.provisional_rotation[0].double().cpu(),
-                "target": targets.rotation[0].double().cpu(),
-                "prior": output.rigid_prior_rotation[0].double().cpu(),
+                "predicted": output.rotation[0].cpu().double(),
+                "provisional": output.provisional_rotation[0].cpu().double(),
+                "target": targets.rotation[0].cpu().double(),
+                "prior": output.rigid_prior_rotation[0].cpu().double(),
                 "valid": targets.valid_rotation[0].cpu(),
             })
             print(f"  forward {index + 1}/{len(validation)}", flush=True)
@@ -164,7 +173,7 @@ def main() -> None:
         "checkpoint": str(args.checkpoint),
         "stage": state["stage"],
         "seed": state["seed"],
-        "split": "validation",
+        "split": args.split,
         "sealed_test_used": False,
         "episodes": len(records),
         "cohorts": {

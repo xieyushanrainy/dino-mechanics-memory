@@ -21,8 +21,19 @@
 - `../scripts/train_soft_post_deformation_contact_mvp.csh`: lab launcher; the
   selected V4 stack is frozen and remains unchanged.
 
-## Open rotation investigation
+## Rotation investigation (concluded)
 
+- `ROTATION_CONCLUSIONS_V1.md`: **start here.** The argument and the evidence for
+  why rotation is not solvable in either the physical trunk or the rigid
+  correction head, with the full experiment ledger.
+- `ROTATION_BOTTLENECK_PROBE_RESULTS_V1.md`: the measurement record behind it —
+  nine probes and three trained runs, chronological, with every caveat.
+- `ROTATION_ESSENTIAL_PROBLEMS_AND_TEST_PLAN.md`: the hypothesis test plan the
+  investigation followed. Several of its priority-zero hypotheses were
+  subsequently falsified; see the conclusions document.
+- `ROTATION_NEXT_DIRECTIONS_V1.md`: the five candidate directions considered
+  after the ceiling result, ranked, with two gating probes implemented but
+  **not yet run**.
 - `ROTATION_FAILURE_DIAGNOSIS_V1.md`: audit of why rotation is under-predicted
   and why objects settle at implausible angles. Covers the frozen global trunk,
   its objective, and the contact path. Includes dataset measurements that

@@ -1097,3 +1097,249 @@ Honest scope on that claim: it bounds *deterministic* prediction under the
 current geodesic objective. It does not bound a formulation that predicts a
 distribution over post-contact outcomes, which is the one direction these
 measurements do not close off.
+
+---
+
+## 13. E7 — the angular contact expert was run, and failed its primary gate
+
+Lab run, CUDA, seed 42, 92 epochs (early stopped, best 72), stability weight
+2.0. Artifacts: `runs/angular_contact_expert_v1/`. Implementation and gates:
+`experiments/angular_contact_expert_v1/README.md`.
+
+| gate | linear-only | angular | verdict |
+|---|---:|---:|---|
+| **unstable_rest_fraction** | 0.4667 | **0.4791** | **regressed — this was the target** |
+| support_margin | 1.7546 | 1.7354 | ~1% |
+| false_floating_rate | 0.0336 | 0.0345 | marginally worse |
+| penetration_fraction | 0.0000 | 0.0000 | held |
+| rotation_degrees | 48.2145 | 48.0983 | +0.12, trivial |
+| rest_angular_speed | 0.5029 | 0.5597 | 11% worse |
+| panels (floor/single/edge/corner) | 41.97/43.57/58.79/90.03 | 41.80/43.59/58.65/89.91 | within noise |
+
+### 13.1 Two of the three causes are defects in this experiment
+
+**The objective was mis-weighted.** `stability_weight=2.0` assumed the term was
+O(0.1-1); it is O(7). The stability term ended up **85% of the total objective**
+(14.67 of 17.30), squeezing the rotation, floating and support terms into the
+remaining 15%.
+
+**The stability surrogate optimises the wrong statistic.** `stability_loss` fell
+`7.72 -> 7.34` while `unstable_rest_fraction` *rose* `0.467 -> 0.479`. A mean of
+squared hinges is dominated by frames already far past the threshold; it pulls
+those down while letting near-boundary frames drift across. The training signal
+and the gate metric genuinely diverge. Both are correctable.
+
+### 13.2 The third cause is structural, and is the finding
+
+```text
+epoch  1   correction_size 0.02227
+epoch 92   correction_size 0.02371     (+6.5% in 92 epochs)
+           support_gap     unchanged at 0.00146
+           penetration     0.0 throughout
+```
+
+**The expert barely acted.** Even with 85% of the gradient budget aimed at
+stability, its angular correction grew 6.5% over 92 epochs and the stability
+term moved 5%. Capacity is not the constraint: `max_angle` is `1.5708`, i.e.
+90 degrees.
+
+The constraint is authority.
+`angle_delta = angular_gate * max_angle * tanh(axis_angle(hidden))` with
+`angular_gate = strength * sigmoid(...)`, and `strength` is contact proximity —
+near zero outside a narrow window around impact. A momentary nudge inside that
+window cannot relocate a resting body's centre of mass over its support polygon,
+and the non-penetration safeguard remains a pure translation, so nothing else
+can either.
+
+Rescaling the weight and fixing the surrogate is roughly an hour's work and one
+more run. It is not obviously worth it: the mechanism that would have to
+produce the improvement moved 6.5% while dominating the objective.
+
+---
+
+## 14. E8 — outcome divergence, and a correction to section 12
+
+`probes/e8_outcome_divergence.py`, train + validation pooled, rigid family,
+**1792 episodes / 6272 within-UID pairs**, ground truth only, no model loaded.
+Pairs share a UID, environment and split, so object, material and scene geometry
+are identical and only the launch condition differs.
+
+```text
+  obs distance bin   pairs  mean obs      all      pre     post   (divergence, deg)
+          0.0-0.25     126      0.10     16.9      2.0     18.6
+          0.25-0.5      65      0.37     20.9      5.3     22.4
+           0.5-1.0     315      0.81     40.7     12.8     43.1
+           1.0-2.0    1618      1.57     60.4     20.0     63.8
+           2.0-4.0    3069      2.83     91.7     34.1     96.8
+           4.0-inf    1079      5.92    117.0     66.0    121.0
+
+unrelated-pair reference (different UIDs): 89.6
+```
+
+### 14.1 The control validates the probe
+
+Pre-contact divergence in the smallest bin is **2.0 deg** — near zero, as
+ballistic flight requires — and rises monotonically with observation distance
+(`2.0 -> 5.3 -> 12.8 -> 20.0 -> 34.1 -> 66.0`). The descriptor is meaningful and
+the pairing is sound, so the post-contact column can be trusted.
+
+### 14.2 Contact amplifies divergence 9x, but the spread is modest
+
+For near-identical starts, divergence goes from `2.0` deg before contact to
+**`18.6` deg after** — a 9.2x amplification. That is the chaos, quantified.
+
+But `18.6` is **not** near the unrelated-pair reference of `89.6`. And
+divergence rises steeply with observation distance rather than staying flat.
+Both say the observation is highly informative: similar launches really do
+produce similar outcomes, far more than unrelated episodes do.
+
+### 14.3 This corrects an overclaim in section 12
+
+Section 12.2 stated the trunk is "within 2% of the achievable ceiling". **That
+is too strong and should be read as superseded.**
+
+What E6 actually established is narrower: the model is within `0.9` deg of the
+best predictor **in the observed-omega family, given oracle contact timing**.
+That family — identity, constant omega, omega-until-contact, and a hybrid — is
+built entirely from the observed angular velocity. It is not the space of all
+functions of the observation.
+
+E8 bounds the information itself rather than a predictor family:
+
+```text
+irreducible post-contact pairwise spread     18.6 deg
+implied best single-prediction error         ~13   deg   (pairwise / sqrt(2))
+model post-contact error (E6)                46.8  deg
+unexplained by intrinsic unpredictability    ~34   deg
+```
+
+So roughly **three quarters of the model's post-contact error is not explained
+by the target being unpredictable.** The observation carries substantially more
+rotation information than the trunk extracts.
+
+### 14.4 The caveat that keeps this honest
+
+E8's pairs share a UID, so its bound is: *given this exact object and a
+near-identical launch, outcomes differ by 18.6 deg.* The model must generalise
+from 198 training UIDs to unseen validation objects, which is strictly harder.
+
+The `~34` deg is therefore an upper bound on the recoverable headroom, and part
+of it may be a **sample-complexity / generalisation gap rather than a modelling
+failure**. E3 already showed capacity is not the constraint. What E8 removes is
+the explanation that the target is simply unknowable.
+
+## 15. E9 — impact violence does not limit predictability
+
+`probes/e9_impact_violence.py`, rigid validation (208 episodes), frozen
+baseline. Overall: model `44.6`, identity `55.4`, gap `10.8`.
+
+```text
+stratified by peak post-contact angular speed (Q1 = gentlest)
+        n   measure    model  identity     gap    gain
+ Q1    52     3.276     29.6      33.7     4.1   12.2%
+ Q2    52     6.537     33.1      41.3     8.2   19.8%
+ Q3    52     9.179     48.1      63.1    15.1   23.9%
+ Q4    52    15.076     67.5      83.3    15.8   19.0%
+
+stratified by approach speed        gap: 8.6  9.7  9.1  15.7
+stratified by contact episodes      gap: 9.2  5.7 13.0  15.3
+```
+
+**The friction hypothesis predicts the opposite of what was measured.** If
+impact chaos were the limiting factor, the gap and relative gain would be
+*widest* on the gentlest impacts. They are narrowest there (`4.1` deg, `12.2%`)
+and widest on the most violent (`15.8` deg, `19.0%`). All three violence
+measures agree.
+
+The reason is visible in the identity column: gentle impacts simply contain
+less rotation (identity error `33.7` vs `83.3`). There is less to predict, so
+less to gain.
+
+### 15.1 The practical implication
+
+Raising floor friction would make impacts gentler, which would **lower the
+reported rotation error by shrinking the rotations themselves, not by making
+them more predictable.** That is a cosmetic improvement to the metric, and on
+this evidence it would if anything reduce the relative gain the model achieves.
+
+**Direction 5 is not supported.** A full dataset regeneration and retrain is
+avoided.
+
+---
+
+## 16. E10 — train-split fitting error, and a correction to the overfitting reading
+
+`probes/e1_predictability_floor.py --split train --family rigid`, whole split
+(1584 rigid episodes), **eval mode**, frozen baseline.
+
+```text
+                        train (1584 rigid)    validation (208 rigid)
+model                          47.9                  44.6
+identity baseline              60.3                  55.4
+gain over identity        12.4 (20.6%)          10.8 (19.5%)
+```
+
+### 16.1 There is no generalisation gap
+
+Train error is `3.3` deg **worse** than validation, and the relative gain is
+essentially identical. The train split simply contains harder episodes — its
+identity baseline is `60.3` against validation's `55.4`.
+
+### 16.2 The apparent gap was a measurement artifact
+
+An earlier reading of the training-loop metric showed an 8-12 deg train/val gap
+that appeared to grow with training. That metric is computed **with dropout
+active**, on **120 sampled draws** per epoch, with a fresh draw each epoch.
+Both effects inflate it and the sampling makes it noisy, which is why it moved
+erratically (`1.7 -> 12.1 -> 6.4 -> 11.9 -> 6.7`).
+
+Measured properly — whole split, eval mode — the gap is absent. **Do not read
+the `train_metrics` block in `history.json` as a fitting estimate.** It is a
+running diagnostic under dropout, not an eval-mode measurement.
+
+### 16.3 The diagnosis this forces
+
+```text
+E8 floor (achievable)      ~13-19 deg
+train error (eval mode)      47.9 deg     <- ~30 deg above the floor
+validation error             44.6 deg
+generalisation gap           none
+```
+
+**The model cannot fit data it has already seen.** Pure underfitting, no
+variance component.
+
+Consequences, stated plainly because they reverse earlier advice in this
+document:
+
+- **More data does not address this.** There is no generalisation gap to close.
+  Additional objects, and rotation augmentation about the gravity axis, are both
+  removed from the recommended path as a primary fix.
+- **Capacity, optimisation or inductive bias is the lever**, which is the
+  standard response to high training error with no variance.
+- E3's single-episode fit to `1.86` deg shows the model can *memorise* one
+  trajectory. Fitting 1584 is a different demand, and the failure sits between
+  those two scales.
+
+### 16.4 The diagnostic that separates the remaining causes
+
+`probes/e11_capacity_scaling.py` trains on N = 1, 10, 50, 200 episodes and
+plots training error against N.
+
+- Error low through N=50 then climbing -> the mapping is learnable and the model
+  runs out of **capacity**. Widening is the fix and the curve sizes it.
+- Error degrading immediately from N=1 -> the model can memorise but cannot
+  **represent** the general function. More parameters will not fix that;
+  contact-aware structure would.
+
+### 16.5 Note on the sequence of corrections
+
+This is the third revision of the diagnosis, each forced by a measurement the
+previous conclusion had assumed rather than tested:
+
+1. "the target is unpredictable" (E6) -> corrected by E8;
+2. "predictable but unlearned, with a generalisation gap" -> corrected by E10;
+3. current: "not even fitted on data already seen".
+
+Each correction narrowed the problem. The current reading should be held with
+the same provisionality until the capacity-scaling curve is measured.
