@@ -31,11 +31,16 @@
 #   auto-enables above width 128, and an out-of-memory cell is recorded and
 #   skipped rather than killing the sweep.
 #
-#   2. CONVERGENCE. The MPS runs logged only the final error, so a high value
-#      was ambiguous between "out of capacity" and "not yet converged". This
-#      version records a fit-error curve during training and flags any run whose
-#      error is still falling at the last checkpoint -- those readings are not
-#      safe to interpret as capacity.
+#   2. CONVERGENCE. The first attempt gave every cell a fixed 100 epochs. Three
+#      of the four width-256 cells were still descending when that budget ran
+#      out (N=5 was improving 39% per checkpoint), so their final errors were
+#      undertrained, not capacity readings, and the width comparison was
+#      meaningless. Matching epochs does not match convergence: at 4x the
+#      parameters and the same learning rate, the wider model needs more steps.
+#      Each cell now trains until its fit error stops improving -- so the
+#      comparison is "best achievable fit at this capacity" -- with a hard step
+#      cap. A cell that hits the cap is flagged HIT STEP CAP - NOT CONVERGED and
+#      must not be read as a capacity result.
 #
 # READ: the gain% column, never raw fit error. The identity baseline climbs with
 # N (27.5 -> 60.3) because larger subsets pull in harder episodes, so absolute
@@ -45,8 +50,8 @@
 # a model trained from scratch on 1-5 episodes cannot generalise. This probe
 # measures FITTING; validation is context only.
 
-if ($#argv > 5) then
-  echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/run_capacity_scaling.csh [dataset_root] [sizes] [widths] [epochs] [max_steps]"
+if ($#argv > 4) then
+  echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/run_capacity_scaling.csh [dataset_root] [sizes] [widths] [max_steps]"
   echo "  sizes/widths are comma-separated, e.g. 1,5,20,50 and 128,256"
   exit 2
 endif
@@ -54,8 +59,7 @@ endif
 set DATASET = "/cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/new_datasets"
 set SIZES = 1,5,20,50
 set WIDTHS = 128,256
-set EPOCHS = 100
-set MAXSTEPS = 6000
+set MAXSTEPS = 12000
 set SEED = 42
 
 if ($#argv >= 1) then
@@ -68,10 +72,7 @@ if ($#argv >= 3) then
   set WIDTHS = "$argv[3]"
 endif
 if ($#argv >= 4) then
-  set EPOCHS = "$argv[4]"
-endif
-if ($#argv >= 5) then
-  set MAXSTEPS = "$argv[5]"
+  set MAXSTEPS = "$argv[4]"
 endif
 
 set REPO = `pwd`
@@ -116,13 +117,14 @@ if (-f "$OUT") then
 endif
 
 echo "=== capacity scaling start `date` ==="
-echo "    sizes=$SIZES widths=$WIDTHS epochs=$EPOCHS max_steps=$MAXSTEPS device=$DEVICE"
+echo "    sizes=$SIZES widths=$WIDTHS max_steps=$MAXSTEPS device=$DEVICE"
+echo "    stopping: converged when fit error gains <2% over 4 checks (every 250 steps)"
 $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e11_capacity_scaling \
   --dataset "$DATASET" --manifest "$MANIFEST" --config "$CONFIG" \
   --output "$OUT" --device "$DEVICE" --seed $SEED \
-  --sizes "$SIZES" --widths "$WIDTHS" \
-  --epochs $EPOCHS --max-steps $MAXSTEPS \
-  --validation-episodes 32 --curve-points 8 |& tee "$OUTROOT/console.log"
+  --sizes "$SIZES" --widths "$WIDTHS" --max-steps $MAXSTEPS \
+  --check-every 250 --converge-patience 4 --converge-tolerance 0.02 \
+  --min-steps 750 --validation-episodes 32 |& tee "$OUTROOT/console.log"
 echo "=== capacity scaling done `date` ==="
 
 set BUNDLE = "$REPO/runs/capacity_scaling_v1_results.tgz"

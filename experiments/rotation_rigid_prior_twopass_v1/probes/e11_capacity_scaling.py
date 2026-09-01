@@ -104,14 +104,9 @@ def main() -> None:
                         help="comma-separated hidden dims; add e.g. 256 for a "
                              "capacity sweep at fixed N")
     parser.add_argument("--blocks", type=int, default=4)
-    # Passes over the data, not raw steps. With a fixed step budget N=1 would
-    # get 1500 epochs and N=200 only 7.5, so larger N would look worse purely
-    # from undertraining -- which is exactly the effect being measured. Fixing
-    # epochs keeps the fitting opportunity equal per episode.
-    parser.add_argument("--epochs", type=int, default=100)
-    parser.add_argument("--max-steps", type=int, default=6000,
-                        help="compute cap; when it binds the comparison at that "
-                             "N is undertrained and is flagged in the output")
+    parser.add_argument("--max-steps", type=int, default=12000,
+                        help="hard cap; a cell that hits it did NOT converge "
+                             "and is flagged as such in the output")
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--arm", default="baseline", choices=sorted(VARIANTS))
     parser.add_argument("--validation-episodes", type=int, default=32,
@@ -120,18 +115,26 @@ def main() -> None:
     # high final error is ambiguous between "out of capacity" and "not yet
     # converged" -- if the curve is still descending at the last checkpoint the
     # run was undertrained and the capacity reading is not safe.
-    parser.add_argument("--curve-points", type=int, default=8,
-                        help="fit-error checkpoints during training; 0 to skip")
-    # The spatial graph message tensor is [b*t, n, k, 2d+8]: 1.02 GB at width
-    # 128 and 2.01 GB at 256, retained PER BLOCK without checkpointing. Four
-    # blocks at width 256 is ~8 GB of activations alone, which OOMs a 24 GB
-    # card. Checkpointing keeps one block at a time for the cost of a recompute.
+    # Train to CONVERGENCE, not to a fixed budget. Matching epochs across
+    # widths does not match convergence: at 4x the parameters and the same
+    # learning rate the wider model is still descending when a fixed budget
+    # ends, which makes a fixed-epoch width comparison meaningless. Each cell
+    # now runs until its fit error stops improving, so the comparison is the
+    # "best achievable fit at this capacity".
+    parser.add_argument("--check-every", type=int, default=250,
+                        help="steps between fit-error checkpoints")
+    parser.add_argument("--converge-patience", type=int, default=4,
+                        help="checkpoints without improvement before stopping")
+    parser.add_argument("--converge-tolerance", type=float, default=0.02,
+                        help="relative improvement that counts as progress")
+    parser.add_argument("--min-steps", type=int, default=750)
     parser.add_argument("--gradient-checkpointing", default="auto",
                         choices=("auto", "on", "off"),
                         help="auto enables it for width > 128")
-    parser.add_argument("--curve-episodes", type=int, default=16,
-                        help="episodes used for the intermediate curve (the "
-                             "final measurement always uses all N)")
+    # Default covers every N used here, so the convergence criterion and the
+    # reported fit are the SAME quantity. A smaller value would let a cell
+    # "converge" on a subset while still improving on the full set.
+    parser.add_argument("--curve-episodes", type=int, default=64)
     args = parser.parse_args()
 
     device = torch.device(args.device)
@@ -176,8 +179,7 @@ def main() -> None:
             targets_cache.append(targets)
             weights.append(stages.weights[:, 1:].to(device))
 
-        steps = min(args.epochs * size, args.max_steps)
-        capped = steps < args.epochs * size
+        steps = args.max_steps
         seed_all(args.seed)
         model = build(config, device, width, args.blocks)
         checkpointing = (
@@ -189,10 +191,9 @@ def main() -> None:
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
         model.train()
         curve = []
-        interval = (
-            max(steps // args.curve_points, 1) if args.curve_points else 0
-        )
+        interval = max(args.check_every, 1)
         probe_count = min(len(batches), max(args.curve_episodes, 1))
+        best_error, stale, stop_reason, executed = float("inf"), 0, "step_cap", 0
         start = time.time()
         for step in range(steps):
             index = step % len(batches)
@@ -205,11 +206,19 @@ def main() -> None:
             total.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
-            if interval and (step + 1) % interval == 0:
+            executed = step + 1
+            if (step + 1) % interval == 0:
                 error, _ = fitting_error(
                     model, batches[:probe_count], targets_cache[:probe_count],
                 )
                 curve.append({"step": step + 1, "fit_error_degrees": error})
+                if error < best_error * (1.0 - args.converge_tolerance):
+                    best_error, stale = error, 0
+                else:
+                    stale += 1
+                if stale >= args.converge_patience and step + 1 >= args.min_steps:
+                    stop_reason = "converged"
+                    break
 
         fit_error, fit_magnitude = fitting_error(model, batches, targets_cache)
         eye_error = 0.0
@@ -232,9 +241,10 @@ def main() -> None:
             "blocks": args.blocks,
             "parameters": parameters,
             "episodes": size,
-            "steps": steps,
-            "epochs_equivalent": steps / max(size, 1),
-            "undertrained": capped,
+            "steps": executed,
+            "epochs_equivalent": executed / max(size, 1),
+            "stop_reason": stop_reason,
+            "undertrained": stop_reason == "step_cap",
             "fit_error_degrees": fit_error,
             "fit_predicted_magnitude": fit_magnitude,
             "identity_error_degrees": eye_error,
@@ -252,11 +262,9 @@ def main() -> None:
                 if len(curve) >= 2 else None
             ),
         }
-        flag = "  UNDERTRAINED (step cap hit)" if capped else ""
-        trend = row.get("still_improving")
-        if trend is not None and trend > 0.05:
-            flag += f"  STILL IMPROVING ({trend:.0%} over last checkpoint)"
-        print(f"  width {width:>4} N {size:>4}  {steps:>5} steps "
+        flag = ("  HIT STEP CAP - NOT CONVERGED"
+                if stop_reason == "step_cap" else "  converged")
+        print(f"  width {width:>4} N {size:>4}  {executed:>5} steps "
               f"({row['epochs_equivalent']:.0f} ep)  fit {fit_error:>6.2f}  "
               f"identity {eye_error:>6.2f}  val {validation_error:>6.2f}  "
               f"({row['seconds']:.0f}s){flag}", flush=True)
