@@ -123,11 +123,23 @@ def main() -> None:
     # "best achievable fit at this capacity".
     parser.add_argument("--check-every", type=int, default=250,
                         help="steps between fit-error checkpoints")
-    parser.add_argument("--converge-patience", type=int, default=4,
-                        help="checkpoints without improvement before stopping")
+    parser.add_argument("--converge-patience", type=int, default=0,
+                        help="0 = run the full budget (recommended: equal steps "
+                             "across widths is what makes them comparable). A "
+                             "positive value early-stops, which gives the two "
+                             "widths unequal budgets -- only use it for a pilot.")
     parser.add_argument("--converge-tolerance", type=float, default=0.02,
                         help="relative improvement that counts as progress")
     parser.add_argument("--min-steps", type=int, default=750)
+    # Without LR decay, "converged" can mean "stuck at this learning rate"
+    # rather than "at its capacity limit" -- and the wider model is precisely
+    # the one likely to need a smaller step size. A cell now halves its LR on
+    # plateau and is only declared converged once the LR has bottomed out AND
+    # it still is not improving.
+    parser.add_argument("--lr-patience", type=int, default=2,
+                        help="checkpoints without improvement before halving LR")
+    parser.add_argument("--min-lr", type=float, default=3e-5)
+
     parser.add_argument("--gradient-checkpointing", default="auto",
                         choices=("auto", "on", "off"),
                         help="auto enables it for width > 128")
@@ -144,20 +156,24 @@ def main() -> None:
     sizes = [int(x) for x in args.sizes.split(",") if x]
     widths = [int(x) for x in args.widths.split(",") if x]
 
-    print("loading episodes ...", flush=True)
-    train_pool = list(dataset(args.dataset, manifest, "train",
-                              families=("rigid",), seed=args.seed))
-    validation_pool = list(dataset(args.dataset, manifest, "validation",
-                                   families=("rigid",), seed=args.seed))
-    print(f"  train pool {len(train_pool)}, validation pool {len(validation_pool)}",
-          flush=True)
+    # Index the pools without materialising them. Loading all 1584 training
+    # episodes eagerly costs ~8 GB of RAM and several minutes, when at most
+    # max(sizes) of them are ever used.
+    train_pool = dataset(args.dataset, manifest, "train",
+                         families=("rigid",), seed=args.seed)
+    validation_pool = dataset(args.dataset, manifest, "validation",
+                              families=("rigid",), seed=args.seed)
+    print(f"  train pool {len(train_pool)}, validation pool "
+          f"{len(validation_pool)} (loaded on demand)", flush=True)
 
-    # A fixed, evenly spread subset so larger N is a superset-like sample of the
-    # same distribution rather than a different corner of it.
+    # A fixed, evenly spread subset so larger N samples the same distribution
+    # rather than a different corner of it, and so the subset for a given N is
+    # identical across widths.
     def subset(pool, count):
-        if count >= len(pool):
-            return list(pool)
-        stride = len(pool) / count
+        total = len(pool)
+        if count >= total:
+            return [pool[i] for i in range(total)]
+        stride = total / count
         return [pool[int(i * stride)] for i in range(count)]
 
     validation_batches, validation_targets = [], []
@@ -194,6 +210,7 @@ def main() -> None:
         interval = max(args.check_every, 1)
         probe_count = min(len(batches), max(args.curve_episodes, 1))
         best_error, stale, stop_reason, executed = float("inf"), 0, "step_cap", 0
+        learning_rate, reductions = args.lr, 0
         start = time.time()
         for step in range(steps):
             index = step % len(batches)
@@ -216,9 +233,17 @@ def main() -> None:
                     best_error, stale = error, 0
                 else:
                     stale += 1
-                if stale >= args.converge_patience and step + 1 >= args.min_steps:
-                    stop_reason = "converged"
-                    break
+                    if stale >= args.lr_patience and learning_rate > args.min_lr:
+                        learning_rate = max(learning_rate * 0.5, args.min_lr)
+                        for group in optimizer.param_groups:
+                            group["lr"] = learning_rate
+                        reductions += 1
+                        stale = 0
+                    elif (args.converge_patience
+                          and stale >= args.converge_patience
+                          and step + 1 >= args.min_steps):
+                        stop_reason = "early_stopped"
+                        break
 
         fit_error, fit_magnitude = fitting_error(model, batches, targets_cache)
         eye_error = 0.0
@@ -244,8 +269,13 @@ def main() -> None:
             "steps": executed,
             "epochs_equivalent": executed / max(size, 1),
             "stop_reason": stop_reason,
+            "final_lr": learning_rate,
+            "lr_reductions": reductions,
             "undertrained": stop_reason == "step_cap",
             "fit_error_degrees": fit_error,
+            "best_fit_error_degrees": (
+                min((c["fit_error_degrees"] for c in curve), default=fit_error)
+            ),
             "fit_predicted_magnitude": fit_magnitude,
             "identity_error_degrees": eye_error,
             "validation_error_degrees": validation_error,
@@ -262,8 +292,9 @@ def main() -> None:
                 if len(curve) >= 2 else None
             ),
         }
-        flag = ("  HIT STEP CAP - NOT CONVERGED"
-                if stop_reason == "step_cap" else "  converged")
+        flag = f"  lr halved {reductions}x"
+        if stop_reason == "early_stopped":
+            flag += "  EARLY STOPPED - unequal budget"
         print(f"  width {width:>4} N {size:>4}  {executed:>5} steps "
               f"({row['epochs_equivalent']:.0f} ep)  fit {fit_error:>6.2f}  "
               f"identity {eye_error:>6.2f}  val {validation_error:>6.2f}  "

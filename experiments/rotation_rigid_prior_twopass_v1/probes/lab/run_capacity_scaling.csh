@@ -37,10 +37,13 @@
 #      undertrained, not capacity readings, and the width comparison was
 #      meaningless. Matching epochs does not match convergence: at 4x the
 #      parameters and the same learning rate, the wider model needs more steps.
-#      Each cell now trains until its fit error stops improving -- so the
-#      comparison is "best achievable fit at this capacity" -- with a hard step
-#      cap. A cell that hits the cap is flagged HIT STEP CAP - NOT CONVERGED and
-#      must not be read as a capacity result.
+#      The fix is EQUAL BUDGET, not equal convergence: every cell runs the same
+#      number of steps, so the width comparison at a given N is like-for-like.
+#      Early stopping is deliberately off -- it would give the two widths
+#      different budgets and reintroduce the confound. The models do not need to
+#      be fully converged, only comparably trained; LR halving on plateau lets
+#      each get as close to its own plateau as the shared budget allows, and the
+#      logged curve shows whether it flattened.
 #
 # READ: the gain% column, never raw fit error. The identity baseline climbs with
 # N (27.5 -> 60.3) because larger subsets pull in harder episodes, so absolute
@@ -118,13 +121,13 @@ endif
 
 echo "=== capacity scaling start `date` ==="
 echo "    sizes=$SIZES widths=$WIDTHS max_steps=$MAXSTEPS device=$DEVICE"
-echo "    stopping: converged when fit error gains <2% over 4 checks (every 250 steps)"
+echo "    equal budget: every cell runs $MAXSTEPS steps; LR halves on plateau"
 $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e11_capacity_scaling \
   --dataset "$DATASET" --manifest "$MANIFEST" --config "$CONFIG" \
   --output "$OUT" --device "$DEVICE" --seed $SEED \
   --sizes "$SIZES" --widths "$WIDTHS" --max-steps $MAXSTEPS \
-  --check-every 250 --converge-patience 4 --converge-tolerance 0.02 \
-  --min-steps 750 --validation-episodes 32 |& tee "$OUTROOT/console.log"
+  --check-every 250 --converge-patience 0 --lr-patience 2 --min-lr 3e-5 \
+  --validation-episodes 32 |& tee "$OUTROOT/console.log"
 echo "=== capacity scaling done `date` ==="
 
 set BUNDLE = "$REPO/runs/capacity_scaling_v1_results.tgz"
