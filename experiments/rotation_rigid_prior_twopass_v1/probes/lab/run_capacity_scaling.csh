@@ -53,8 +53,8 @@
 # a model trained from scratch on 1-5 episodes cannot generalise. This probe
 # measures FITTING; validation is context only.
 
-if ($#argv > 4) then
-  echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/run_capacity_scaling.csh [dataset_root] [sizes] [widths] [max_steps]"
+if ($#argv > 5) then
+  echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/run_capacity_scaling.csh [dataset_root] [sizes] [widths] [max_steps] [run_name]"
   echo "  sizes/widths are comma-separated, e.g. 1,5,20,50 and 128,256"
   exit 2
 endif
@@ -63,6 +63,9 @@ set DATASET = "/cs/student/project_msc/2025/cgvi/yushaxie/dino-mechanics-memory/
 set SIZES = 1,5,20,50
 set WIDTHS = 128,256
 set MAXSTEPS = 12000
+# Each attempt gets its own folder, so a crashed or partial earlier run cannot
+# be mistaken for this one's output or block it.
+set RUNNAME = capacity_scaling_v1
 set SEED = 42
 
 if ($#argv >= 1) then
@@ -77,11 +80,14 @@ endif
 if ($#argv >= 4) then
   set MAXSTEPS = "$argv[4]"
 endif
+if ($#argv >= 5) then
+  set RUNNAME = "$argv[5]"
+endif
 
 set REPO = `pwd`
 set MANIFEST = "$REPO/data/manifests/rigid_multiboundary_v2.json"
 set CONFIG = "$REPO/config/rigid_multiboundary_v2.json"
-set OUTROOT = "$REPO/runs/capacity_scaling_v1"
+set OUTROOT = "$REPO/runs/$RUNNAME"
 set OUT = "$OUTROOT/e11_capacity_scaling.json"
 
 set DEVICE = cuda
@@ -121,6 +127,7 @@ if ($status != 0) then
 endif
 
 echo "=== capacity scaling start `date` ==="
+echo "    output=runs/$RUNNAME"
 echo "    sizes=$SIZES widths=$WIDTHS max_steps=$MAXSTEPS device=$DEVICE"
 echo "    equal budget: every cell runs $MAXSTEPS steps; LR halves on plateau"
 $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e11_capacity_scaling \
@@ -131,8 +138,8 @@ $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e11_capacity_scaling \
   --validation-episodes 32 |& tee -a "$OUTROOT/console.log"
 echo "=== capacity scaling done `date` ==="
 
-set BUNDLE = "$REPO/runs/capacity_scaling_v1_results.tgz"
-tar czf "$BUNDLE" -C "$REPO/runs" capacity_scaling_v1
+set BUNDLE = "$REPO/runs/${RUNNAME}_results.tgz"
+tar czf "$BUNDLE" -C "$REPO/runs" "$RUNNAME"
 echo
 echo "=========================================================="
 echo "download this for analysis:"
