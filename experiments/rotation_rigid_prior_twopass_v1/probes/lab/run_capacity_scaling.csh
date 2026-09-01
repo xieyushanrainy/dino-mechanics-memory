@@ -106,16 +106,17 @@ if (-x "$REPO/.venv/bin/python") set PY = "$REPO/.venv/bin/python"
 setenv PYTHONPATH "$REPO/src"
 setenv PYTORCH_CUDA_ALLOC_CONF expandable_segments:True
 
-echo "auditing frozen dataset contract"
-$PY -m dino_mechanics_memory.cli audit "$MANIFEST"
-if ($status != 0) then
-  echo "dataset audit failed; refusing to run"
-  exit 1
-endif
-
 mkdir -p "$OUTROOT"
 if (-f "$OUT") then
   echo "$OUT already exists; move or remove it to re-run"
+  exit 1
+endif
+
+echo "capacity sweep starting `date`" >! "$OUTROOT/console.log"
+echo "auditing frozen dataset contract" |& tee -a "$OUTROOT/console.log"
+$PY -m dino_mechanics_memory.cli audit "$MANIFEST" |& tee -a "$OUTROOT/console.log"
+if ($status != 0) then
+  echo "dataset audit failed; refusing to run" |& tee -a "$OUTROOT/console.log"
   exit 1
 endif
 
@@ -127,7 +128,7 @@ $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e11_capacity_scaling \
   --output "$OUT" --device "$DEVICE" --seed $SEED \
   --sizes "$SIZES" --widths "$WIDTHS" --max-steps $MAXSTEPS \
   --check-every 250 --converge-patience 0 --lr-patience 2 --min-lr 3e-5 \
-  --validation-episodes 32 |& tee "$OUTROOT/sweep.log"
+  --validation-episodes 32 |& tee -a "$OUTROOT/console.log"
 echo "=== capacity scaling done `date` ==="
 
 set BUNDLE = "$REPO/runs/capacity_scaling_v1_results.tgz"
