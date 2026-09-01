@@ -24,6 +24,13 @@
 #   1. WIDTH. Comparing 128 against 256 at the same N is the direct test. If
 #      wider fits substantially better, capacity is the binding constraint and
 #      the curve sizes the fix. If not, more parameters will not help.
+#   NOTE: width 256 OOMed a 24 GB card on the first attempt because the probe
+#   had gradient checkpointing disabled. The spatial graph message tensor is
+#   1.02 GB per block at width 128 and 2.01 GB at 256, retained per block, so
+#   four blocks at 256 is ~8 GB of activations alone. Checkpointing now
+#   auto-enables above width 128, and an out-of-memory cell is recorded and
+#   skipped rather than killing the sweep.
+#
 #   2. CONVERGENCE. The MPS runs logged only the final error, so a high value
 #      was ambiguous between "out of capacity" and "not yet converged". This
 #      version records a fit-error curve during training and flags any run whose

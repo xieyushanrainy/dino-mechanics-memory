@@ -122,6 +122,13 @@ def main() -> None:
     # run was undertrained and the capacity reading is not safe.
     parser.add_argument("--curve-points", type=int, default=8,
                         help="fit-error checkpoints during training; 0 to skip")
+    # The spatial graph message tensor is [b*t, n, k, 2d+8]: 1.02 GB at width
+    # 128 and 2.01 GB at 256, retained PER BLOCK without checkpointing. Four
+    # blocks at width 256 is ~8 GB of activations alone, which OOMs a 24 GB
+    # card. Checkpointing keeps one block at a time for the cost of a recompute.
+    parser.add_argument("--gradient-checkpointing", default="auto",
+                        choices=("auto", "on", "off"),
+                        help="auto enables it for width > 128")
     parser.add_argument("--curve-episodes", type=int, default=16,
                         help="episodes used for the intermediate curve (the "
                              "final measurement always uses all N)")
@@ -158,106 +165,137 @@ def main() -> None:
             validation_targets.append(targets_and_stages(batch)[0])
 
     results = []
+
+    def run_cell(width: int, size: int) -> dict:
+        """One (width, N) configuration; returns its result row."""
+        batches, targets_cache, weights = [], [], []
+        for sample in subset(train_pool, size):
+            batch = to_device(sample, device)
+            targets, stages = targets_and_stages(batch)
+            batches.append(batch)
+            targets_cache.append(targets)
+            weights.append(stages.weights[:, 1:].to(device))
+
+        steps = min(args.epochs * size, args.max_steps)
+        capped = steps < args.epochs * size
+        seed_all(args.seed)
+        model = build(config, device, width, args.blocks)
+        checkpointing = (
+            width > 128 if args.gradient_checkpointing == "auto"
+            else args.gradient_checkpointing == "on"
+        )
+        model.gradient_checkpointing = checkpointing
+        parameters = sum(p.numel() for p in model.parameters())
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+        model.train()
+        curve = []
+        interval = (
+            max(steps // args.curve_points, 1) if args.curve_points else 0
+        )
+        probe_count = min(len(batches), max(args.curve_episodes, 1))
+        start = time.time()
+        for step in range(steps):
+            index = step % len(batches)
+            optimizer.zero_grad(set_to_none=True)
+            total, _ = variant_loss(
+                model(**model_inputs(batches[index])), batches[index],
+                variant, targets_cache[index],
+                rotation_frame_weights=weights[index],
+            )
+            total.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            if interval and (step + 1) % interval == 0:
+                error, _ = fitting_error(
+                    model, batches[:probe_count], targets_cache[:probe_count],
+                )
+                curve.append({"step": step + 1, "fit_error_degrees": error})
+
+        fit_error, fit_magnitude = fitting_error(model, batches, targets_cache)
+        eye_error = 0.0
+        for batch, targets in zip(batches, targets_cache):
+            valid = targets.valid_rotation & batch["target_mask"].any(2)
+            eye = torch.eye(
+                3, device=device, dtype=targets.rotation.dtype,
+            ).expand_as(targets.rotation)
+            eye_error += float(
+                (rotation_geodesic(eye, targets.rotation) * DEG * valid).sum()
+                / valid.sum().clamp_min(1)
+            )
+        eye_error /= len(batches)
+        validation_error = (
+            fitting_error(model, validation_batches, validation_targets)[0]
+            if validation_batches else float("nan")
+        )
+        row = {
+            "width": width,
+            "blocks": args.blocks,
+            "parameters": parameters,
+            "episodes": size,
+            "steps": steps,
+            "epochs_equivalent": steps / max(size, 1),
+            "undertrained": capped,
+            "fit_error_degrees": fit_error,
+            "fit_predicted_magnitude": fit_magnitude,
+            "identity_error_degrees": eye_error,
+            "validation_error_degrees": validation_error,
+            "gradient_checkpointing": checkpointing,
+            "seconds": time.time() - start,
+            "curve": curve,
+            "curve_episodes": probe_count,
+            # Fractional improvement over the last quarter of training. Near
+            # zero means converged, so the final error is a capacity
+            # reading; still falling means undertrained and it is not.
+            "still_improving": (
+                (curve[-2]["fit_error_degrees"] - curve[-1]["fit_error_degrees"])
+                / max(curve[-2]["fit_error_degrees"], 1e-6)
+                if len(curve) >= 2 else None
+            ),
+        }
+        flag = "  UNDERTRAINED (step cap hit)" if capped else ""
+        trend = row.get("still_improving")
+        if trend is not None and trend > 0.05:
+            flag += f"  STILL IMPROVING ({trend:.0%} over last checkpoint)"
+        print(f"  width {width:>4} N {size:>4}  {steps:>5} steps "
+              f"({row['epochs_equivalent']:.0f} ep)  fit {fit_error:>6.2f}  "
+              f"identity {eye_error:>6.2f}  val {validation_error:>6.2f}  "
+              f"({row['seconds']:.0f}s){flag}", flush=True)
+
+        return row
+
     for width in widths:
         for size in sizes:
-            batches, targets_cache, weights = [], [], []
-            for sample in subset(train_pool, size):
-                batch = to_device(sample, device)
-                targets, stages = targets_and_stages(batch)
-                batches.append(batch)
-                targets_cache.append(targets)
-                weights.append(stages.weights[:, 1:].to(device))
-
-            steps = min(args.epochs * size, args.max_steps)
-            capped = steps < args.epochs * size
-            seed_all(args.seed)
-            model = build(config, device, width, args.blocks)
-            model.gradient_checkpointing = False
-            parameters = sum(p.numel() for p in model.parameters())
-            optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
-            model.train()
-            curve = []
-            interval = (
-                max(steps // args.curve_points, 1) if args.curve_points else 0
-            )
-            probe_count = min(len(batches), max(args.curve_episodes, 1))
-            start = time.time()
-            for step in range(steps):
-                index = step % len(batches)
-                optimizer.zero_grad(set_to_none=True)
-                total, _ = variant_loss(
-                    model(**model_inputs(batches[index])), batches[index],
-                    variant, targets_cache[index],
-                    rotation_frame_weights=weights[index],
-                )
-                total.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
-                if interval and (step + 1) % interval == 0:
-                    error, _ = fitting_error(
-                        model, batches[:probe_count], targets_cache[:probe_count],
-                    )
-                    curve.append({"step": step + 1, "fit_error_degrees": error})
-
-            fit_error, fit_magnitude = fitting_error(model, batches, targets_cache)
-            eye_error = 0.0
-            for batch, targets in zip(batches, targets_cache):
-                valid = targets.valid_rotation & batch["target_mask"].any(2)
-                eye = torch.eye(
-                    3, device=device, dtype=targets.rotation.dtype,
-                ).expand_as(targets.rotation)
-                eye_error += float(
-                    (rotation_geodesic(eye, targets.rotation) * DEG * valid).sum()
-                    / valid.sum().clamp_min(1)
-                )
-            eye_error /= len(batches)
-            validation_error = (
-                fitting_error(model, validation_batches, validation_targets)[0]
-                if validation_batches else float("nan")
-            )
-            row = {
-                "width": width,
-                "blocks": args.blocks,
-                "parameters": parameters,
-                "episodes": size,
-                "steps": steps,
-                "epochs_equivalent": steps / max(size, 1),
-                "undertrained": capped,
-                "fit_error_degrees": fit_error,
-                "fit_predicted_magnitude": fit_magnitude,
-                "identity_error_degrees": eye_error,
-                "validation_error_degrees": validation_error,
-                "seconds": time.time() - start,
-                "curve": curve,
-                "curve_episodes": probe_count,
-                # Fractional improvement over the last quarter of training. Near
-                # zero means converged, so the final error is a capacity
-                # reading; still falling means undertrained and it is not.
-                "still_improving": (
-                    (curve[-2]["fit_error_degrees"] - curve[-1]["fit_error_degrees"])
-                    / max(curve[-2]["fit_error_degrees"], 1e-6)
-                    if len(curve) >= 2 else None
-                ),
-            }
-            results.append(row)
-            flag = "  UNDERTRAINED (step cap hit)" if capped else ""
-            trend = row.get("still_improving")
-            if trend is not None and trend > 0.05:
-                flag += f"  STILL IMPROVING ({trend:.0%} over last checkpoint)"
-            print(f"  width {width:>4} N {size:>4}  {steps:>5} steps "
-                  f"({row['epochs_equivalent']:.0f} ep)  fit {fit_error:>6.2f}  "
-                  f"identity {eye_error:>6.2f}  val {validation_error:>6.2f}  "
-                  f"({row['seconds']:.0f}s){flag}", flush=True)
-            Path(args.output).write_text(json.dumps(
-                {"probe": "e11_capacity_scaling", "arm": args.arm,
-                 "seed": args.seed, "lr": args.lr,
-                 "sealed_test_used": False, "results": results}, indent=2,
-            ) + "\n")
+            try:
+                results.append(run_cell(width, size))
+            except torch.OutOfMemoryError as error:
+                # Record and continue: one oversized configuration must not
+                # cost the rest of a multi-hour sweep, and the cells that did
+                # fit stay interpretable on their own.
+                print(f"  width {width:>4} N {size:>4}  OUT OF MEMORY - skipped",
+                      flush=True)
+                results.append({
+                    "width": width, "blocks": args.blocks, "episodes": size,
+                    "failed": "out_of_memory", "detail": str(error)[:200],
+                })
+            finally:
+                if device.type == "cuda":
+                    torch.cuda.empty_cache()
+                elif device.type == "mps":
+                    torch.mps.empty_cache()
+                Path(args.output).write_text(json.dumps(
+                    {"probe": "e11_capacity_scaling", "arm": args.arm,
+                     "seed": args.seed, "lr": args.lr,
+                     "sealed_test_used": False, "results": results}, indent=2,
+                ) + "\n")
 
     print(f"\n{'width':>6} {'params':>10} {'N':>5} {'ep':>5} {'fit':>8} "
           f"{'identity':>9} {'gain':>7} {'val':>8}")
     print("-" * 68)
     for row in results:
+        if row.get("failed"):
+            print(f"{row['width']:>6} {'-':>10} {row['episodes']:>5} "
+                  f"{'-':>5} {'OUT OF MEMORY':>34}")
+            continue
         gain = row["identity_error_degrees"] - row["fit_error_degrees"]
         mark = " *" if row["undertrained"] else ""
         print(f"{row['width']:>6} {row['parameters']:>10} {row['episodes']:>5} "
@@ -265,12 +303,12 @@ def main() -> None:
               f"{row['identity_error_degrees']:>9.2f} {gain:>7.2f} "
               f"{row['validation_error_degrees']:>8.2f}{mark}")
     for row in results:
-        if row["curve"]:
+        if row.get("curve"):
             marks = " ".join(
                 f"{c['fit_error_degrees']:.1f}" for c in row["curve"]
             )
             print(f"  width {row['width']} N {row['episodes']} curve: {marks}")
-    if any(r["undertrained"] for r in results):
+    if any(r.get("undertrained") for r in results):
         print("\n* step cap bound at this N: fewer passes than the others, so its")
         print("  fit error is pessimistic. Raise --max-steps before concluding.")
     print("\nread the FIT column against N at fixed width:")
