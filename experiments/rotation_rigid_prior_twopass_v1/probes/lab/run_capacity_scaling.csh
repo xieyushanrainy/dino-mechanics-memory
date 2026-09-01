@@ -127,7 +127,7 @@ $PY -m experiments.rotation_rigid_prior_twopass_v1.probes.e11_capacity_scaling \
   --output "$OUT" --device "$DEVICE" --seed $SEED \
   --sizes "$SIZES" --widths "$WIDTHS" --max-steps $MAXSTEPS \
   --check-every 250 --converge-patience 0 --lr-patience 2 --min-lr 3e-5 \
-  --validation-episodes 32 |& tee "$OUTROOT/console.log"
+  --validation-episodes 32 |& tee "$OUTROOT/sweep.log"
 echo "=== capacity scaling done `date` ==="
 
 set BUNDLE = "$REPO/runs/capacity_scaling_v1_results.tgz"
