@@ -121,8 +121,8 @@ def main() -> None:
     # ends, which makes a fixed-epoch width comparison meaningless. Each cell
     # now runs until its fit error stops improving, so the comparison is the
     # "best achievable fit at this capacity".
-    parser.add_argument("--check-every", type=int, default=250,
-                        help="steps between fit-error checkpoints")
+    parser.add_argument("--check-every", type=int, default=0,
+                        help="steps between checkpoints; 0 = auto (~32 total)")
     parser.add_argument("--converge-patience", type=int, default=0,
                         help="0 = run the full budget (recommended: equal steps "
                              "across widths is what makes them comparable). A "
@@ -139,6 +139,14 @@ def main() -> None:
     parser.add_argument("--lr-patience", type=int, default=2,
                         help="checkpoints without improvement before halving LR")
     parser.add_argument("--min-lr", type=float, default=3e-5)
+    # Matched passes per episode. With a fixed step budget, larger N means each
+    # episode is seen fewer times (8000 steps is 8000 passes at N=1 but 160 at
+    # N=50), so a rising fit error confounds "ran out of capacity" with "had
+    # less practice per example". Setting this makes steps = passes * N, so
+    # every episode gets the same amount of training regardless of N, and the
+    # N-axis becomes interpretable. 0 keeps the fixed budget, which is the right
+    # choice when comparing WIDTHS at one N.
+    parser.add_argument("--passes-per-episode", type=int, default=0)
 
     parser.add_argument("--gradient-checkpointing", default="auto",
                         choices=("auto", "on", "off"),
@@ -146,7 +154,8 @@ def main() -> None:
     # Default covers every N used here, so the convergence criterion and the
     # reported fit are the SAME quantity. A smaller value would let a cell
     # "converge" on a subset while still improving on the full set.
-    parser.add_argument("--curve-episodes", type=int, default=64)
+    parser.add_argument("--curve-episodes", type=int, default=0,
+                        help="0 = all N, so the curve matches the reported fit")
     args = parser.parse_args()
 
     device = torch.device(args.device)
@@ -195,7 +204,10 @@ def main() -> None:
             targets_cache.append(targets)
             weights.append(stages.weights[:, 1:].to(device))
 
-        steps = args.max_steps
+        steps = (
+            min(args.passes_per_episode * size, args.max_steps)
+            if args.passes_per_episode else args.max_steps
+        )
         seed_all(args.seed)
         model = build(config, device, width, args.blocks)
         checkpointing = (
@@ -207,8 +219,18 @@ def main() -> None:
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
         model.train()
         curve = []
-        interval = max(args.check_every, 1)
-        probe_count = min(len(batches), max(args.curve_episodes, 1))
+        # Aim for a fixed number of checkpoints whatever the budget, so the
+        # evaluation overhead does not grow with the step count.
+        interval = (
+            args.check_every if args.check_every > 0 else max(250, steps // 32)
+        )
+        # 0 means all N, which keeps the curve and the reported fit the SAME
+        # quantity -- otherwise best_fit_error would be measured on a subset
+        # while fit_error is measured on everything.
+        probe_count = (
+            len(batches) if args.curve_episodes <= 0
+            else min(len(batches), args.curve_episodes)
+        )
         best_error, stale, stop_reason, executed = float("inf"), 0, "step_cap", 0
         learning_rate, reductions = args.lr, 0
         start = time.time()
@@ -267,6 +289,7 @@ def main() -> None:
             "parameters": parameters,
             "episodes": size,
             "steps": executed,
+            "passes_per_episode": executed / max(size, 1),
             "epochs_equivalent": executed / max(size, 1),
             "stop_reason": stop_reason,
             "final_lr": learning_rate,
