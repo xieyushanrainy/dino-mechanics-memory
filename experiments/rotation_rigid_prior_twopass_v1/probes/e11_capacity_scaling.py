@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import time
 from pathlib import Path
 
@@ -44,6 +45,22 @@ from ..model import RigidPriorTwoPassPhysicalModel
 from .variant_losses import VARIANTS, variant_loss
 
 DEG = 180.0 / torch.pi
+
+# A long run will sometimes be killed, and losing 20 hours to a stray SIGTERM is
+# unacceptable. The handler only raises a flag; the training loop notices it at
+# the next checkpoint and shuts down after writing resumable state, so we never
+# save a half-written file from inside a signal handler.
+_INTERRUPTED = {"flag": False}
+
+
+def _request_stop(signum, frame):  # noqa: ARG001
+    _INTERRUPTED["flag"] = True
+    print(f"\n  signal {signum} received - will save and stop at the next "
+          f"checkpoint", flush=True)
+
+
+signal.signal(signal.SIGINT, _request_stop)
+signal.signal(signal.SIGTERM, _request_stop)
 
 
 def build(config: V5Config, device, hidden: int, blocks: int):
@@ -66,13 +83,29 @@ def to_device(sample, device):
     }
 
 
+def move(value, device):
+    """Move a batch dict or a targets dataclass to `device`."""
+    if isinstance(value, dict):
+        return {
+            k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
+            for k, v in value.items()
+        }
+    fields = {
+        k: (v.to(device, non_blocking=True) if torch.is_tensor(v) else v)
+        for k, v in value.__dict__.items()
+    }
+    return type(value)(**fields)
+
+
 @torch.no_grad()
-def fitting_error(model, batches, targets_cache) -> tuple[float, float]:
+def fitting_error(model, batches, targets_cache, device=None) -> tuple[float, float]:
     """Mean rotation error and predicted magnitude over a batch list, eval mode."""
     was_training = model.training
     model.eval()
     total, magnitude, count = 0.0, 0.0, 0
     for batch, targets in zip(batches, targets_cache):
+        if device is not None:
+            batch, targets = move(batch, device), move(targets, device)
         output = model(**model_inputs(batch))
         valid = targets.valid_rotation & batch["target_mask"].any(2)
         divisor = valid.sum().clamp_min(1)
@@ -147,6 +180,18 @@ def main() -> None:
     # N-axis becomes interpretable. 0 keeps the fixed budget, which is the right
     # choice when comparing WIDTHS at one N.
     parser.add_argument("--passes-per-episode", type=int, default=0)
+    parser.add_argument("--checkpoint-every", type=int, default=0,
+                        help="steps between saved model checkpoints; 0 = none")
+    # Caching every episode on the GPU costs ~5.2 MB each: fine for tens of
+    # episodes, but 8.2 GB for the full 1584, on top of ~4 GB of activations.
+    # Holding them in host memory and transferring ~5 MB per step is far safer
+    # and costs about a millisecond.
+    parser.add_argument("--cache", default="auto",
+                        choices=("auto", "cpu", "device"),
+                        help="auto keeps <=256 episodes on device, more on cpu")
+    parser.add_argument("--resume", default="auto", choices=("auto", "off"),
+                        help="auto continues an interrupted cell from its "
+                             "saved state; off always starts fresh")
 
     parser.add_argument("--gradient-checkpointing", default="auto",
                         choices=("auto", "on", "off"),
@@ -193,16 +238,35 @@ def main() -> None:
             validation_targets.append(targets_and_stages(batch)[0])
 
     results = []
+    output_path = Path(args.output)
+    progress_path = output_path.with_name(output_path.stem + "_progress.json")
+    # Always present: resume state is written here at every checkpoint whether
+    # or not periodic model snapshots were requested.
+    checkpoint_dir = output_path.parent / "checkpoints"
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     def run_cell(width: int, size: int) -> dict:
         """One (width, N) configuration; returns its result row."""
+        # Clamp first: callers pass a large sentinel to mean "the whole pool",
+        # and every downstream quantity -- step count, passes per episode, the
+        # cache-size estimate -- must use the real episode count, not the
+        # sentinel.
+        size = min(size, len(train_pool))
+        cache_device = (
+            device if args.cache == "device"
+            else torch.device("cpu") if args.cache == "cpu"
+            else (device if size <= 256 else torch.device("cpu"))
+        )
+        if cache_device != device:
+            print(f"    caching {size} episodes in host memory "
+                  f"(~{size * 5.2 / 1000:.1f} GB), moved per step", flush=True)
         batches, targets_cache, weights = [], [], []
         for sample in subset(train_pool, size):
-            batch = to_device(sample, device)
+            batch = to_device(sample, cache_device)
             targets, stages = targets_and_stages(batch)
             batches.append(batch)
             targets_cache.append(targets)
-            weights.append(stages.weights[:, 1:].to(device))
+            weights.append(stages.weights[:, 1:].to(cache_device))
 
         steps = (
             min(args.passes_per_episode * size, args.max_steps)
@@ -233,14 +297,47 @@ def main() -> None:
         )
         best_error, stale, stop_reason, executed = float("inf"), 0, "step_cap", 0
         learning_rate, reductions = args.lr, 0
+        start_step = 0
+        resume_path = checkpoint_dir / f"resume_w{width}_N{size}.pt"
+        if args.resume == "auto" and resume_path.exists():
+            state = torch.load(resume_path, map_location=device, weights_only=False)
+            if (state.get("width") == width and state.get("episodes") == size
+                    and state.get("architecture_contract") == model.contract_version):
+                model.load_state_dict(state["model"])
+                optimizer.load_state_dict(state["optimizer"])
+                start_step = int(state["step"])
+                curve = state.get("curve", [])
+                best_error = state.get("best_error", float("inf"))
+                stale = int(state.get("stale", 0))
+                reductions = int(state.get("lr_reductions", 0))
+                learning_rate = float(state.get("lr", args.lr))
+                for group in optimizer.param_groups:
+                    group["lr"] = learning_rate
+                print(f"    resumed w{width} N{size} from step {start_step}",
+                      flush=True)
+            else:
+                print(f"    ignoring incompatible resume state at {resume_path}",
+                      flush=True)
+        executed = start_step
         start = time.time()
-        for step in range(steps):
+        for step in range(start_step, steps):
             index = step % len(batches)
+            batch = (
+                batches[index] if cache_device == device
+                else move(batches[index], device)
+            )
+            targets = (
+                targets_cache[index] if cache_device == device
+                else move(targets_cache[index], device)
+            )
+            frame_weights = (
+                weights[index] if cache_device == device
+                else weights[index].to(device)
+            )
             optimizer.zero_grad(set_to_none=True)
             total, _ = variant_loss(
-                model(**model_inputs(batches[index])), batches[index],
-                variant, targets_cache[index],
-                rotation_frame_weights=weights[index],
+                model(**model_inputs(batch)), batch, variant, targets,
+                rotation_frame_weights=frame_weights,
             )
             total.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -249,8 +346,61 @@ def main() -> None:
             if (step + 1) % interval == 0:
                 error, _ = fitting_error(
                     model, batches[:probe_count], targets_cache[:probe_count],
+                    None if cache_device == device else device,
                 )
-                curve.append({"step": step + 1, "fit_error_degrees": error})
+                # Validation at every checkpoint, not just at the end. For a
+                # long run the question is whether fitting better IMPROVES
+                # generalisation or is pure memorisation, and only the pair of
+                # curves side by side answers that.
+                held_out = (
+                    fitting_error(model, validation_batches, validation_targets)[0]
+                    if validation_batches else float("nan")
+                )
+                curve.append({
+                    "step": step + 1,
+                    "passes": (step + 1) / max(size, 1),
+                    "fit_error_degrees": error,
+                    "validation_error_degrees": held_out,
+                    "lr": learning_rate,
+                    "elapsed_minutes": (time.time() - start) / 60.0,
+                })
+                print(f"    step {step + 1:>7} "
+                      f"({(step + 1) / max(size, 1):>6.1f} passes)  "
+                      f"fit {error:>6.2f}  val {held_out:>6.2f}  "
+                      f"lr {learning_rate:.1e}", flush=True)
+                # Persist progress now. Previously the results file was written
+                # only after a cell finished, so a 20 hour cell produced nothing
+                # readable until it ended.
+                if progress_path is not None:
+                    progress_path.write_text(json.dumps({
+                        "probe": "e11_capacity_scaling",
+                        "status": "in_progress",
+                        "width": width, "episodes": size,
+                        "steps_done": step + 1, "steps_planned": steps,
+                        "curve": curve,
+                    }, indent=2) + "\n")
+                torch.save({
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "step": step + 1, "width": width, "episodes": size,
+                    "curve": curve, "best_error": best_error, "stale": stale,
+                    "lr": learning_rate, "lr_reductions": reductions,
+                    "architecture_contract": model.contract_version,
+                }, resume_path)
+                if _INTERRUPTED["flag"]:
+                    stop_reason = "interrupted"
+                    print(f"    stopped at step {step + 1}; rerun the same "
+                          f"command to resume", flush=True)
+                    break
+                if (args.checkpoint_every
+                        and (step + 1) % args.checkpoint_every == 0):
+                    torch.save({
+                        "model": model.state_dict(),
+                        "step": step + 1, "width": width, "episodes": size,
+                        "fit_error_degrees": error,
+                        "validation_error_degrees": held_out,
+                        "architecture_contract": model.contract_version,
+                    }, checkpoint_dir / f"w{width}_N{size}_step{step + 1}.pt")
                 if error < best_error * (1.0 - args.converge_tolerance):
                     best_error, stale = error, 0
                 else:
@@ -267,12 +417,16 @@ def main() -> None:
                         stop_reason = "early_stopped"
                         break
 
-        fit_error, fit_magnitude = fitting_error(model, batches, targets_cache)
+        fit_error, fit_magnitude = fitting_error(
+            model, batches, targets_cache,
+            None if cache_device == device else device,
+        )
         eye_error = 0.0
         for batch, targets in zip(batches, targets_cache):
+            # Cached tensors may live on the host; compare on their own device.
             valid = targets.valid_rotation & batch["target_mask"].any(2)
             eye = torch.eye(
-                3, device=device, dtype=targets.rotation.dtype,
+                3, device=targets.rotation.device, dtype=targets.rotation.dtype,
             ).expand_as(targets.rotation)
             eye_error += float(
                 (rotation_geodesic(eye, targets.rotation) * DEG * valid).sum()
@@ -315,6 +469,8 @@ def main() -> None:
                 if len(curve) >= 2 else None
             ),
         }
+        if stop_reason == "interrupted":
+            raise KeyboardInterrupt(f"interrupted at step {executed}")
         flag = f"  lr halved {reductions}x"
         if stop_reason == "early_stopped":
             flag += "  EARLY STOPPED - unequal budget"
@@ -323,12 +479,17 @@ def main() -> None:
               f"identity {eye_error:>6.2f}  val {validation_error:>6.2f}  "
               f"({row['seconds']:.0f}s){flag}", flush=True)
 
+        resume_path.unlink(missing_ok=True)
         return row
 
     for width in widths:
         for size in sizes:
             try:
                 results.append(run_cell(width, size))
+            except KeyboardInterrupt:
+                print("\n  sweep interrupted; progress saved. Rerun the same "
+                      "command to resume.", flush=True)
+                break
             except torch.OutOfMemoryError as error:
                 # Record and continue: one oversized configuration must not
                 # cost the rest of a multi-hour sweep, and the cells that did
