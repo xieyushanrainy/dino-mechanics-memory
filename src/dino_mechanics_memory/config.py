@@ -41,9 +41,17 @@ class MemoryConfig:
     tokens_per_source: int = 32
     phases: tuple[int, ...] = (2, 3, 4)
     permitted_uids: int = 120
+    # Named experimental path for the top-k retrieval ablation. Production
+    # remains fixed at top-3; only an explicitly experimental arm may set this.
+    experimental_variable_top_k: bool = False
 
     def validate(self) -> None:
-        if self.top_k != 3 or self.tokens_per_source != 32:
+        if self.tokens_per_source != 32:
+            raise ValueError("V5 memory is fixed to top-3 and 32 tokens/source")
+        if self.experimental_variable_top_k:
+            if self.top_k < 1:
+                raise ValueError("experimental retrieval top_k must be positive")
+        elif self.top_k != 3:
             raise ValueError("V5 memory is fixed to top-3 and 32 tokens/source")
         if self.phases != (2, 3, 4):
             raise ValueError("memory may contain only onset/compression/peak phases")
@@ -87,7 +95,13 @@ class V5Config:
 
     def to_dict(self) -> dict[str, Any]:
         self.validate()
-        return asdict(self)
+        values = asdict(self)
+        # The production serialization predates the experimental retrieval
+        # switch. Emit it only when an experimental arm engages it, so selected
+        # checkpoints and resume comparisons stay byte-identical.
+        if not self.memory.experimental_variable_top_k:
+            values["memory"].pop("experimental_variable_top_k")
+        return values
 
     @classmethod
     def from_dict(cls, values: dict[str, Any]) -> "V5Config":

@@ -979,12 +979,118 @@ def train_deformation_stage1(root, manifest, output, seed, global_checkpoint, li
     )
 
 
+def leave_one_uid_out_selector(bank: V5MemoryBank, config: V5Config):
+    """Selected-V4 retrieval: masked DINO nearest neighbours, own UID excluded.
+
+    ``config.memory.top_k`` is the production constant 3 unless an explicitly
+    named experimental arm sets ``memory.experimental_variable_top_k``.
+    """
+    k = int(config.memory.top_k)
+    variable = bool(config.memory.experimental_variable_top_k)
+
+    def select(batch) -> list[list[str]]:
+        return [bank.retrieve_uids(
+            uid, batch["dino"][index],
+            batch["dino_valid"][index] & batch["input_mask"][index],
+            "train" if uid in bank.permitted_uids else "validation",
+            k, experimental_variable_top_k=variable,
+        ) for index, uid in enumerate(batch["uid"])]
+
+    return select
+
+
+def material_routed_deformation_step(
+    batch, routed_path, interaction, memory, bank, config, select_sources,
+):
+    """One selected-V4 causal multi-bounce deformation objective evaluation.
+
+    Training and the fixed-checkpoint retrieval interventions both call this so
+    that they score exactly the same objective under the same routed pose and
+    deterministic phase clock. ``select_sources`` maps a batch to one list of
+    source UIDs per example and is the only retrieval degree of freedom.
+    """
+    if any(family != "soft_body" for family in batch["family"]):
+        raise RuntimeError("material-routed deformation received a non-soft example")
+    with torch.no_grad():
+        routed = routed_path(**model_inputs(batch))
+        if torch.any(routed.route == 0):
+            raise RuntimeError(
+                "the frozen material gate routed a labelled soft training example "
+                "to the rigid expert; refusing to train deformation across that route"
+            )
+        selected = select_sources(batch)
+    interaction_output = interaction(
+        routed.reference_shape, routed.position, batch["input_mask"],
+        batch["floor_z"], routed.physical_hidden,
+        batch.get("boundary_point"), batch.get("boundary_normal"),
+        batch.get("boundary_mask"),
+    )
+    q = (routed.reference_shape / routed.radius[:, None, None])[:, None].expand(
+        -1, config.model.frames, -1, -1,
+    )
+    with torch.no_grad():
+        causal_envelope_value, _, _, _ = causal_com_floor_multibounce_envelope(
+            routed.com, routed.radius, batch["floor_z"],
+        )
+        memory_event_time = multi_bounce_envelope_phase_clock(
+            causal_envelope_value,
+        )
+    predicted = memory(
+        torch.cat((q, interaction_output), -1),
+        memory_event_time, batch["input_mask"], routed.radius,
+        bank, selected,
+    )
+    route_metrics = {
+        "soft_route_fraction": (routed.route == 1).float().mean(),
+        "uncertain_route_fraction": (routed.route == 2).float().mean(),
+    }
+    plausible = causal_visual_deformation_loss(
+            predicted, routed.com, batch["input_mask"], routed.radius,
+            batch["floor_z"], batch["neighbour_indices"],
+            batch["neighbour_mask"],
+            reference_shape=routed.reference_shape,
+            rotation=routed.rotation,
+        )
+    metrics = {
+            "causal_envelope": plausible.envelope,
+            "temporal_smoothness": plausible.temporal,
+            "spatial_smoothness": plausible.spatial,
+            "peak_deformation_fraction": plausible.peak_magnitude,
+            "peak_timing_error_frames": plausible.peak_timing_error,
+            "envelope_correlation": plausible.envelope_correlation,
+            "precontact_deformation_fraction": plausible.precontact_magnitude,
+            f"uid_{batch['uid'][0]}_deformation": plausible.envelope,
+            **route_metrics,
+            "peak_band": plausible.peak_band,
+            "compression_direction": plausible.compression,
+            "restoration_direction": plausible.restoration,
+            "preimpact": plausible.preimpact,
+            "restore_or_terminal": plausible.restore_or_terminal,
+            "strain_cap": plausible.strain_cap,
+            "contact_energy_share_shortfall": plausible.contact_energy_share,
+            "contact_energy_fraction": plausible.contact_energy_fraction,
+            "causal_phase_clock_min": memory_event_time.amin(),
+            "causal_phase_clock_max": memory_event_time.amax(),
+            "top_no_down": plausible.top_no_down,
+            "causal_bounce_count": plausible.bounce_count,
+            "causal_secondary_bounce_scale": plausible.secondary_bounce_scale,
+    }
+    return plausible.total, metrics, predicted, routed, selected
+
+
 def train_material_routed_deformation(
     root, manifest, output, seed, global_checkpoint, rigid_checkpoint,
     gate_checkpoint, rigid_threshold, soft_threshold, bank_path,
     config=V5Config(), options=TrainOptions(), device="cpu",
+    on_modules_initialized=None,
 ):
-    """Train fresh interaction/deformation layers on routed soft examples only."""
+    """Train fresh interaction/deformation layers on routed soft examples only.
+
+    ``on_modules_initialized`` is an optional observer called once with the
+    freshly randomized ``(interaction, memory)`` modules before optimization
+    starts. It exists so the retrieval ablation can record that both of its
+    arms begin from identical weights; it must not mutate anything.
+    """
     if not config.memory.enabled:
         raise ValueError("memory-first training requires memory.enabled=true")
     if manifest.get("name") != "dmm_deformation_pure_cohorts_v1_candidate":
@@ -1029,79 +1135,16 @@ def train_material_routed_deformation(
     stage = CausalDirectionalMultiBounceMemoryFirstStageV4(
         routed_path, interaction, memory,
     ).to(device)
+    if on_modules_initialized is not None:
+        on_modules_initialized(interaction, memory)
+
+    select_sources = leave_one_uid_out_selector(bank, config)
 
     def step(batch):
-        if any(family != "soft_body" for family in batch["family"]):
-            raise RuntimeError("material-routed deformation received a non-soft example")
-        with torch.no_grad():
-            routed = routed_path(**model_inputs(batch))
-            if torch.any(routed.route == 0):
-                raise RuntimeError(
-                    "the frozen material gate routed a labelled soft training example "
-                    "to the rigid expert; refusing to train deformation across that route"
-                )
-            selected = [bank.retrieve_uids(
-                uid, batch["dino"][index],
-                batch["dino_valid"][index] & batch["input_mask"][index],
-                "train" if uid in bank.permitted_uids else "validation",
-            ) for index, uid in enumerate(batch["uid"])]
-        interaction_output = interaction(
-            routed.reference_shape, routed.position, batch["input_mask"],
-            batch["floor_z"], routed.physical_hidden,
-            batch.get("boundary_point"), batch.get("boundary_normal"),
-            batch.get("boundary_mask"),
+        total, metrics, _, _, _ = material_routed_deformation_step(
+            batch, routed_path, interaction, memory, bank, config, select_sources,
         )
-        q = (routed.reference_shape / routed.radius[:, None, None])[:, None].expand(
-            -1, config.model.frames, -1, -1,
-        )
-        with torch.no_grad():
-            causal_envelope_value, _, _, _ = causal_com_floor_multibounce_envelope(
-                routed.com, routed.radius, batch["floor_z"],
-            )
-            memory_event_time = multi_bounce_envelope_phase_clock(
-                causal_envelope_value,
-            )
-        predicted = memory(
-            torch.cat((q, interaction_output), -1),
-            memory_event_time, batch["input_mask"], routed.radius,
-            bank, selected,
-        )
-        route_metrics = {
-            "soft_route_fraction": (routed.route == 1).float().mean(),
-            "uncertain_route_fraction": (routed.route == 2).float().mean(),
-        }
-        plausible = causal_visual_deformation_loss(
-                predicted, routed.com, batch["input_mask"], routed.radius,
-                batch["floor_z"], batch["neighbour_indices"],
-                batch["neighbour_mask"],
-                reference_shape=routed.reference_shape,
-                rotation=routed.rotation,
-            )
-        metrics = {
-                "causal_envelope": plausible.envelope,
-                "temporal_smoothness": plausible.temporal,
-                "spatial_smoothness": plausible.spatial,
-                "peak_deformation_fraction": plausible.peak_magnitude,
-                "peak_timing_error_frames": plausible.peak_timing_error,
-                "envelope_correlation": plausible.envelope_correlation,
-                "precontact_deformation_fraction": plausible.precontact_magnitude,
-                f"uid_{batch['uid'][0]}_deformation": plausible.envelope,
-                **route_metrics,
-                "peak_band": plausible.peak_band,
-                "compression_direction": plausible.compression,
-                "restoration_direction": plausible.restoration,
-                "preimpact": plausible.preimpact,
-                "restore_or_terminal": plausible.restore_or_terminal,
-                "strain_cap": plausible.strain_cap,
-                "contact_energy_share_shortfall": plausible.contact_energy_share,
-                "contact_energy_fraction": plausible.contact_energy_fraction,
-                "causal_phase_clock_min": memory_event_time.amin(),
-                "causal_phase_clock_max": memory_event_time.amax(),
-                "top_no_down": plausible.top_no_down,
-                "causal_bounce_count": plausible.bounce_count,
-                "causal_secondary_bounce_scale": plausible.secondary_bounce_scale,
-        }
-        return plausible.total, metrics
+        return total, metrics
 
     return _fit(
         "material_routed_causal_directional_multibounce_v4",
@@ -1135,7 +1178,9 @@ def train_material_routed_deformation(
             "soft_threshold": float(soft_threshold),
             "global_seed": routed_states["global"]["seed"],
             "bank_content_sha256": bank.content_sha256,
-            "retrieval_policy": "dino_top3_leave_one_uid_out",
+            "retrieval_policy": (
+                f"dino_top{int(config.memory.top_k)}_leave_one_uid_out"
+            ),
             "test_data_used": False,
         },
     )

@@ -1,0 +1,26 @@
+{
+  "experiment": "topk_dino_retrieval_ablation_v1",
+  "recorded": "2026-09-02",
+  "purpose": "Upstream artifacts the retrieval ablation reads and must never modify.",
+  "inputs": {
+    "manifest": "data/manifests/deformation_pure_cohorts_v1_candidate.json",
+    "config": "config/deformation_stage1_v1.json",
+    "global_checkpoint": "runs/official_rigid_multiboundary_v2/global/seed42/best.pt",
+    "rigid_checkpoint": "runs/official_rigid_multiboundary_v2_unified_se3_contact_v3_staged/linear/seed42/best.pt",
+    "gate_checkpoint": "runs/material_routed_contact_dino_gate_v3/material_gate/seed42/best.pt",
+    "gate_metrics": "runs/material_routed_contact_dino_gate_v3/material_gate/seed42/metrics.json",
+    "bank": "runs/deformation_single0_oracle_gate_v1/banks/soft_only_single_0.pt",
+    "selected_checkpoint": "runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42/best.pt"
+  },
+  "protected_input_sha256": {
+    "bank": "63f0d8e599781ace42ecff7634ed72cd728b070ca21add2cd7e2f568c63a7501",
+    "config": "aa3ef4d475f510049037e210c95b1aef205dbc7ee45d507416214674421ce64c",
+    "gate_checkpoint": "4cedaa0c23e71c6ca5499ec3d7d9cd88a2b35e77cb69246d2ca2f51645127486",
+    "gate_metrics": "46278bdba55461a38b0f1117108e8789324bd1c028e50405f52fab1e2076450a",
+    "global_checkpoint": "01d69c23a310ba691f105b8d9ebf828526b48e08de57280b70c9595415552c69",
+    "manifest": "63cec330ed6713e1b1c9c41556947e6b8776a0659f4a46793a9f30468cd04a64",
+    "rigid_checkpoint": "c51e13bc623e115a0168e5d68ecfa51b9176cf3ae2279af09a770594ba663548",
+    "selected_checkpoint": "ad7e775959bdb14b290037bcd8cfeefcfe2fea9b92542e63d724ea18ae157443"
+  },
+  "sealed_test_used": false
+}

@@ -144,19 +144,45 @@ class V5MemoryBank:
             raise ValueError("memory bank content hash mismatch")
         return bank
 
-    def retrieve_uids(self, query_uid: str, query_dino: Tensor, query_valid: Tensor, query_split: str, k: int = 3) -> list[str]:
-        if query_split not in {"train", "validation", "test"}:
-            raise ValueError("unknown query split")
-        if k != 3:
-            raise ValueError("V5 retrieval is fixed to top-3")
+    @staticmethod
+    def query_descriptor(query_dino: Tensor, query_valid: Tensor) -> Tensor:
+        """Masked-mean unit DINO descriptor for one query rollout."""
         if not query_valid.any():
             raise ValueError("query has no valid DINO")
-        query = F.normalize(query_dino[query_valid].float().mean(0), dim=0)
+        return F.normalize(query_dino[query_valid].float().mean(0), dim=0)
+
+    def rank_candidates(
+        self, query_uid: str, query: Tensor,
+    ) -> list[tuple[float, str]]:
+        """Leave-one-UID-out candidates ordered by increasing cosine distance.
+
+        Ties break on UID so every ordering in this repository is deterministic.
+        """
         candidates = sorted(uid for uid in self.permitted_uids if uid != query_uid)
-        if len(candidates) < k:
+        if not candidates:
             raise ValueError("insufficient leave-one-UID-out sources")
-        scored = [(float(1 - torch.dot(query, self.descriptor(uid).to(query))), uid) for uid in candidates]
-        ranked = sorted(scored)
+        return sorted(
+            (float(1 - torch.dot(query, self.descriptor(uid).to(query))), uid)
+            for uid in candidates
+        )
+
+    def retrieve_uids(
+        self, query_uid: str, query_dino: Tensor, query_valid: Tensor,
+        query_split: str, k: int = 3,
+        *, experimental_variable_top_k: bool = False,
+    ) -> list[str]:
+        if query_split not in {"train", "validation", "test"}:
+            raise ValueError("unknown query split")
+        # Production retrieval stays fixed at top-3. Only an explicitly named
+        # experimental caller may generalise k.
+        if k != 3 and not experimental_variable_top_k:
+            raise ValueError("V5 retrieval is fixed to top-3")
+        if k < 1:
+            raise ValueError("retrieval k must be positive")
+        query = self.query_descriptor(query_dino, query_valid)
+        ranked = self.rank_candidates(query_uid, query)
+        if len(ranked) < k:
+            raise ValueError("insufficient leave-one-UID-out sources")
         return [uid for _, uid in ranked[:k]]
 
 
