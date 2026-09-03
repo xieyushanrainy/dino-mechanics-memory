@@ -63,6 +63,20 @@ signal.signal(signal.SIGINT, _request_stop)
 signal.signal(signal.SIGTERM, _request_stop)
 
 
+def atomic_save(obj, path: Path) -> None:
+    """torch.save via a temp file + rename, so an interrupted write cannot
+    leave a corrupt checkpoint behind."""
+    temporary = path.with_name(path.name + ".tmp")
+    torch.save(obj, temporary)
+    temporary.replace(path)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text)
+    temporary.replace(path)
+
+
 def build(config: V5Config, device, hidden: int, blocks: int, visual_dim: int = 0):
     values = config.model
     return RigidPriorTwoPassPhysicalModel(
@@ -305,9 +319,21 @@ def main() -> None:
         best_error, stale, stop_reason, executed = float("inf"), 0, "step_cap", 0
         learning_rate, reductions = args.lr, 0
         start_step = 0
-        resume_path = checkpoint_dir / f"resume_w{width}_N{size}.pt"
+        resume_path = (
+            checkpoint_dir
+            / f"resume_w{width}_N{size}_v{args.visual_dim}.pt"
+        )
+        state = None
         if args.resume == "auto" and resume_path.exists():
-            state = torch.load(resume_path, map_location=device, weights_only=False)
+            try:
+                state = torch.load(
+                    resume_path, map_location=device, weights_only=False,
+                )
+            except Exception as error:  # truncated, half-written, wrong torch
+                print(f"    unreadable resume state ({type(error).__name__}); "
+                      f"starting this cell fresh", flush=True)
+                state = None
+        if state is not None:
             if (state.get("width") == width and state.get("episodes") == size
                     and state.get("architecture_contract") == model.contract_version):
                 model.load_state_dict(state["model"])
@@ -379,14 +405,14 @@ def main() -> None:
                 # only after a cell finished, so a 20 hour cell produced nothing
                 # readable until it ended.
                 if progress_path is not None:
-                    progress_path.write_text(json.dumps({
+                    atomic_write_text(progress_path, json.dumps({
                         "probe": "e11_capacity_scaling",
                         "status": "in_progress",
                         "width": width, "episodes": size,
                         "steps_done": step + 1, "steps_planned": steps,
                         "curve": curve,
                     }, indent=2) + "\n")
-                torch.save({
+                atomic_save({
                     "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "step": step + 1, "width": width, "episodes": size,
@@ -401,7 +427,7 @@ def main() -> None:
                     break
                 if (args.checkpoint_every
                         and (step + 1) % args.checkpoint_every == 0):
-                    torch.save({
+                    atomic_save({
                         "model": model.state_dict(),
                         "step": step + 1, "width": width, "episodes": size,
                         "fit_error_degrees": error,
@@ -513,7 +539,7 @@ def main() -> None:
                     torch.cuda.empty_cache()
                 elif device.type == "mps":
                     torch.mps.empty_cache()
-                Path(args.output).write_text(json.dumps(
+                atomic_write_text(Path(args.output), json.dumps(
                     {"probe": "e11_capacity_scaling", "arm": args.arm,
                      "seed": args.seed, "lr": args.lr,
                      "sealed_test_used": False, "results": results}, indent=2,

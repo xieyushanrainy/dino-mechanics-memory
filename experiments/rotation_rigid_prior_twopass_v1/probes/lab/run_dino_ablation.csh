@@ -32,7 +32,16 @@
 # needed to read the validation level. 20 passes over the full rigid set is
 # 31,680 steps, about 2.6 h per arm at the measured 0.29 s/step.
 #
-# Resumable: rerun the same command after an interruption.
+# Gradient checkpointing is forced ON. At width 128 the graph message tensor is
+# 1.02 GB per block and four are retained without it -- fine on an empty card,
+# fatal when anything else shares the GPU, which is what killed the first
+# attempt. The recompute costs ~30% throughput and removes the failure mode.
+#
+# RESUMABLE UNDER DISRUPTION. Training state is written atomically (temp file +
+# rename) at every checkpoint, so even SIGKILL or a reboot cannot leave a torn
+# file. Rerunning the SAME command continues from the last checkpoint; verified
+# across two successive `kill -9` events with an unbroken loss curve. A finished
+# arm is skipped on rerun, so only the incomplete one resumes.
 
 if ($#argv > 4) then
   echo "Usage: csh -f experiments/rotation_rigid_prior_twopass_v1/probes/lab/run_dino_ablation.csh [dataset_root] [passes] [arms] [run_name]"
@@ -125,6 +134,7 @@ foreach ARM ($LIST)
     --passes-per-episode $PASSES --max-steps 400000 \
     --check-every 2000 --curve-episodes 128 --validation-episodes 64 \
     --converge-patience 0 --lr-patience 3 --min-lr 3e-5 --resume auto \
+    --gradient-checkpointing on \
     |& tee -a "$OUTROOT/console.log"
   echo "=== $ARM done `date` ===" |& tee -a "$OUTROOT/console.log"
 end
