@@ -63,9 +63,10 @@ signal.signal(signal.SIGINT, _request_stop)
 signal.signal(signal.SIGTERM, _request_stop)
 
 
-def build(config: V5Config, device, hidden: int, blocks: int):
+def build(config: V5Config, device, hidden: int, blocks: int, visual_dim: int = 0):
     values = config.model
     return RigidPriorTwoPassPhysicalModel(
+        visual_dim=visual_dim,
         hidden_dim=hidden,
         frames=values.frames,
         dropout=values.dropout,
@@ -137,6 +138,12 @@ def main() -> None:
                         help="comma-separated hidden dims; add e.g. 256 for a "
                              "capacity sweep at fixed N")
     parser.add_argument("--blocks", type=int, default=4)
+    # 0 keeps the trunk geometry-only (what every rotation experiment so far
+    # used); 32 adds per-point DINO features. The point cloud already carries
+    # shape, so what appearance uniquely adds is material -- which governs
+    # restitution and friction, i.e. exactly the post-contact regime where E6
+    # localised 75% of the error.
+    parser.add_argument("--visual-dim", type=int, default=0)
     parser.add_argument("--max-steps", type=int, default=12000,
                         help="hard cap; a cell that hits it did NOT converge "
                              "and is flagged as such in the output")
@@ -273,7 +280,7 @@ def main() -> None:
             if args.passes_per_episode else args.max_steps
         )
         seed_all(args.seed)
-        model = build(config, device, width, args.blocks)
+        model = build(config, device, width, args.blocks, args.visual_dim)
         checkpointing = (
             width > 128 if args.gradient_checkpointing == "auto"
             else args.gradient_checkpointing == "on"
@@ -440,6 +447,7 @@ def main() -> None:
         row = {
             "width": width,
             "blocks": args.blocks,
+            "visual_dim": args.visual_dim,
             "parameters": parameters,
             "episodes": size,
             "steps": executed,

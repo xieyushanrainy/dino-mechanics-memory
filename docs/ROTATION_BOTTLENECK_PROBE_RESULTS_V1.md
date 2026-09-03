@@ -1343,3 +1343,134 @@ previous conclusion had assumed rather than tested:
 
 Each correction narrowed the problem. The current reading should be held with
 the same provisionality until the capacity-scaling curve is measured.
+
+---
+
+## 17. E11/E12 — capacity, and what actually governs fitting
+
+Three sweeps, all width-comparisons at matched budgets. Full detail in
+`runs/capacity_scaling_v2` and `runs/matched_passes_v1`.
+
+### 17.1 Capacity is not the constraint
+
+Equal budget (8000 steps) and equal LR treatment, width 128 vs 256:
+
+| N | width 128 | width 256 |
+|---:|---:|---:|
+| 1 | 0.11 | 0.11 |
+| 5 | 0.43 | 0.46 |
+| 20 | **1.92** | 3.27 |
+| 50 | **11.35** | 15.35 |
+
+`4x` the parameters (1.32M -> 5.20M) is never better and clearly worse at the
+larger N. Scaling the trunk up is ruled out; it is also 3x slower per step.
+
+Two earlier attempts at this comparison were invalid and are superseded: the
+first gave every cell a fixed 100 epochs, under which three of four width-256
+cells were still descending when the budget ended (N=5 was improving 39% per
+checkpoint). Matching epochs does not match convergence — at 4x the parameters
+and the same learning rate the wider model needs more steps.
+
+### 17.2 Fitting is governed by passes per episode, not dataset size
+
+With passes per episode held at 160 and N varied (`runs/matched_passes_v1`):
+
+```text
+   N=20   14.5 deg      N=100  13.3 deg
+   N=50   10.2 deg      N=200  14.8 deg
+```
+
+Flat across a 10x range of dataset size. Pooling every run, fit error is a clean
+function of passes alone:
+
+| passes/episode | fit error |
+|---:|---:|
+| 16 (the deployed 209-epoch run) | 47.9 |
+| 160 | ~10-15 |
+| 400 | 1.9 |
+| 1600 | 0.43 |
+| 8000 | 0.11 |
+
+So the deployed model's `47.9` deg training error is exactly what ~16 passes
+predicts. Not capacity, not representation, not dataset size — undertraining.
+
+## 18. E13 — longer training fits better and generalises no better
+
+`probes/lab/run_full_dataset_long.csh`, full 1584 rigid training episodes,
+width 128, targeting 160 passes (253,440 steps). **Stopped at 112,000 steps
+(44%, 70.7 passes, 10.6 hours)** because the result was already unambiguous.
+Artifacts: `runs/full_dataset_long_v1/`.
+
+```text
+                  first half   second half    change
+  fit (train)          43.51        32.37     -11.14
+  validation           42.52        42.99      +0.47
+
+  fit slope         -1.92 deg per 10k steps
+  validation slope  -0.02 deg per 10k steps      <- flat
+```
+
+**Training error falls steadily; validation does not move at all** over 108,000
+steps. The train/validation gap goes from `-4.2` deg (train *worse* than
+validation, i.e. underfitted) to `+11.3` deg and widening.
+
+### 18.1 This corrects section 16
+
+Section 16 measured no generalisation gap and concluded more data would not
+help. That measurement was correct but **premature**: a model that has not
+fitted its training data cannot show a generalisation gap, because train and
+validation are both bad for the same reason. Once it actually fits, the gap
+appears.
+
+So section 16.3's removal of "more data" and "augmentation" from the
+recommended path is **withdrawn**. They are back, and now properly motivated by
+a measured gap rather than assumed.
+
+### 18.2 The ceiling is generalisation, and it has never moved
+
+Validation sits at `43-45` deg across every intervention tried:
+
+| intervention | validation |
+|---|---:|
+| 209-epoch deployed baseline | 44.6 |
+| chordal objective | 49.76 (8-epoch arm) |
+| rigid/soft family weight | 49.59 (8-epoch arm) |
+| integrated angular velocity | 48.07 |
+| width 256 | no better than 128 |
+| **10.6 hours of dedicated training** | **44.24** |
+
+The model memorises its ~99 rigid training objects rather than learning a rule
+that transfers. That is a generalisation ceiling, and fitting harder cannot move
+it.
+
+### 18.3 What this makes live again
+
+- **More objects.** 99 rigid UIDs is very few for a shape-dependent contact
+  response. This is the standard remedy for a genuine generalisation gap, and
+  E13 establishes that it is one.
+- **Rotation augmentation about the gravity axis.** The dynamics are equivariant
+  under it and there is no augmentation anywhere in the loaders; rotating `x0`,
+  `x1`, `target`, `boundary_point` and `boundary_normal` together is free data
+  along that symmetry.
+- **Regularisation**, which is meaningful now that the model overfits and was
+  not when it underfitted.
+
+### 18.4 Caveat
+
+Best validation observed was `39.09` at step 56,000 against a `44.6` baseline.
+The series bounces between 39 and 46 throughout with no trend, so this is most
+likely noise; the step-100,000 checkpoint is retained if it is ever worth
+checking properly.
+
+### 18.5 Note on the sequence of corrections
+
+This is the fifth revision of the diagnosis, and the second reversal:
+
+1. "the target is unpredictable" (E6) -> corrected by E8;
+2. "predictable but unlearned, with a generalisation gap" -> corrected by E10;
+3. "no gap; pure underfitting; data will not help" -> corrected by E13;
+4. current: "undertrained AND generalisation-limited; fitting is solved by
+   training longer, and it buys nothing."
+
+Each correction came from measuring something the previous conclusion assumed.
+The current reading should be held with the same provisionality.

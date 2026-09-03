@@ -20,8 +20,12 @@ run before any of the expensive ones are committed to.
 > predictable). E8 weakens direction 2 (the irreducible spread is 18.6 of a 46.8
 > deg error, so a generative model addresses at most a quarter of it). E10 shows
 > there is no generalisation gap at all, so data volume is not the constraint.
-> The live question is now fitting capacity versus representation — see
-> `ROTATION_BOTTLENECK_PROBE_RESULTS_V1.md` sections 14-16.
+> **UPDATE 2026-09-03 (E11-E13):** capacity is ruled out (4x parameters is
+> worse), fitting is governed by passes per episode, and training the full set
+> for 10.6 hours dropped training error 11 deg with validation dead flat. The
+> bottleneck is **generalisation** — see sections 17-18 of the results document.
+> That makes direction 3 (plausibility objective) and more DATA the live levers;
+> longer training is closed.
 
 ## Ranking
 

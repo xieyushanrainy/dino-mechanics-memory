@@ -26,7 +26,7 @@ from dino_mechanics_memory.floor_boundary_graph import (
 )
 from dino_mechanics_memory.graph_model import GraphLayer, masked_mean
 from dino_mechanics_memory.model import ballistic_com, centered_reference
-from dino_mechanics_memory.physical_backbone import PhysicalBlock
+from dino_mechanics_memory.physical_backbone import PhysicalBlock, PointDINOProjection
 from dino_mechanics_memory.rotation_kabsch import PointwiseKabschRotation
 from dino_mechanics_memory.trajectory_dataset import MODEL_INPUT_KEYS
 
@@ -99,13 +99,26 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
         dropout: float = 0.1, blocks: int = 4, heads: int = 4,
         boundary_message_dim: int = 32, boundary_top_k: int = 3,
         gradient_checkpointing: bool = True,
+        visual_dim: int = 0, dino_dim: int = 384,
     ):
         super().__init__()
         self.hidden_dim = int(hidden_dim)
         self.frames = int(frames)
         self.gradient_checkpointing = bool(gradient_checkpointing)
+        # Optional appearance pathway. This trunk was built geometry-only: it
+        # is handed `dino` and `dino_valid` and never reads them, so every
+        # rotation experiment so far has been blind to appearance. visual_dim=0
+        # preserves that exactly (same shapes, same contract, existing
+        # checkpoints load unchanged); a positive value adds per-point DINO
+        # features to the initial node encoding.
+        self.visual_dim = int(visual_dim)
+        if self.visual_dim:
+            self.dino_projection = PointDINOProjection(dino_dim, self.visual_dim)
+            self.contract_version = (
+                "rotation_rigid_prior_twopass_physical_v1_dino"
+            )
         self.initial_node = nn.Sequential(
-            nn.Linear(20, hidden_dim), nn.SiLU(),
+            nn.Linear(20 + self.visual_dim, hidden_dim), nn.SiLU(),
             nn.Linear(hidden_dim, hidden_dim),
         )
         self.initial_graph = nn.ModuleList(
@@ -188,6 +201,11 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
             x1, observed_velocity, x1 - observed_com[:, None], x0,
             x1 - x0, conditions,
         ), -1)
+        if self.visual_dim:
+            nodes = torch.cat(
+                (nodes, self.dino_projection(inputs["dino"], inputs["dino_valid"])),
+                -1,
+            )
         initial = self.initial_node(nodes) * point_mask[..., None]
         neighbours = gather_neighbours(x1, neighbour_indices)
         neighbour_velocity = gather_neighbours(observed_velocity, neighbour_indices)

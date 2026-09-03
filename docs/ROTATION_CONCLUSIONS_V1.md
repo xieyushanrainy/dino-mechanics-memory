@@ -23,8 +23,10 @@ results document is authoritative on measurements and this one on reasoning.
 Rotation is not solvable in either the physical trunk or the rigid correction
 head, and the two failures share one cause.
 
-> **AMENDED 2026-08-31 by probes E8, E9 and E10 — read section 8 before acting
-> on this document.** The claim that the trunk is near the *achievable* ceiling was
+> **AMENDED 2026-09-03 by probes E8-E13 — read sections 8 and 9 before acting
+> on this document.** The bottleneck is now identified as **generalisation**:
+> the model memorises its ~99 rigid training objects and validation is pinned at
+> 43-45 deg regardless of fitting, capacity, objective or training length. The claim that the trunk is near the *achievable* ceiling was
 > too strong. E6 bounded a narrow predictor family, not the information. E8
 > measures the information directly and finds roughly three quarters of the
 > post-contact error is **not** explained by unpredictability.
@@ -500,3 +502,74 @@ diagnostic, not an eval-mode measurement.
 - The recommendation in section 7 shifts from "document the bound and stop" to
   "the bound is softer than reported, and the trunk direction is reopened as a
   learning problem rather than an expressiveness one."
+
+
+---
+
+## 9. Amendment: E11-E13 (2026-09-03)
+
+Three further experiments. Together they identify the bottleneck and reverse
+section 8.3's advice.
+
+### 9.1 Capacity is not the constraint
+
+At equal budget and equal LR treatment, quadrupling the parameters
+(1.32M -> 5.20M) is never better and clearly worse at larger N: `1.92` vs `3.27`
+deg at N=20, `11.35` vs `15.35` at N=50. Scaling the trunk up is ruled out.
+
+### 9.2 Fitting is governed by passes per episode
+
+Holding passes per episode at 160 and varying dataset size gives a flat fit
+error across a 10x range (`14.5, 10.2, 13.3, 14.8` deg for N = 20, 50, 100,
+200). Pooling every run, fit error depends on passes alone:
+
+```text
+   16 passes -> 47.9 deg      (what the deployed 209-epoch run gave each episode)
+  160 passes -> ~10-15 deg
+  400 passes -> 1.9 deg
+ 8000 passes -> 0.11 deg
+```
+
+The deployed model's `47.9` deg *training* error is precisely what ~16 passes
+predicts. It was undertrained.
+
+### 9.3 But fitting better generalises no better
+
+Training the full rigid set toward 160 passes (stopped at 44%, 10.6 hours,
+70.7 passes):
+
+```text
+                  first half   second half    change
+  fit (train)          43.51        32.37     -11.14
+  validation           42.52        42.99      +0.47
+```
+
+Validation slope is `-0.02` deg per 10k steps over 108,000 steps — flat. The
+train/validation gap moves from `-4.2` to `+11.3` deg and widens.
+
+**Training error can be driven down 11+ degrees with no effect whatsoever on
+validation.** This is memorisation.
+
+### 9.4 The bottleneck, finally
+
+Validation has never moved from `43-45` deg — not across objectives, cohort
+weights, angular parameterisations, model widths, or ten hours of dedicated
+training. The model memorises its ~99 rigid training objects instead of learning
+a rule that transfers to unseen ones.
+
+**The ceiling is generalisation, not fitting, capacity, or the loss.**
+
+### 9.5 What changes
+
+- Section 8.3's withdrawal of "more data" and "augmentation" is itself
+  **withdrawn**. It rested on E10 finding no generalisation gap — a correct but
+  premature measurement, since a model that has not fitted its training data
+  cannot display one. Now that it fits, the gap is `11.3` deg and growing.
+- **More objects** becomes the leading lever. 99 rigid UIDs is very few for a
+  shape-dependent contact response.
+- **Rotation augmentation about the gravity axis** is free and currently absent
+  from the loaders entirely.
+- **Longer training is settled and closed.** It reliably improves fitting and
+  buys nothing on validation, so it is not worth further compute.
+- Section 3 (the correction head) remains unaffected; that failure is
+  structural.
