@@ -70,6 +70,10 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=20)
     parser.add_argument("--max-batches", type=int, default=0)
     parser.add_argument("--stability-weight", type=float, default=1.0)
+    # Sharpness of the soft unstable-frame count. Small = closer to the true
+    # threshold count but a narrower gradient band; large = smoother but less
+    # targeted at the frames that actually cross.
+    parser.add_argument("--stability-temperature", type=float, default=0.1)
     args = parser.parse_args()
 
     seed_all(args.seed)
@@ -134,6 +138,7 @@ def main() -> None:
             output.position, output.com, batch["input_mask"], radius,
             boundaries["boundary_point"], boundaries["boundary_normal"],
             boundaries["boundary_mask"], resting,
+            temperature=args.stability_temperature,
         )
         total = loss.total + args.stability_weight * stability.loss
         metrics = dict(loss.metrics())
@@ -157,6 +162,8 @@ def main() -> None:
             "resumed_from_linear": str(args.linear_checkpoint),
             "trainable_modules": list(ANGULAR_MODULES),
             "stability_weight": args.stability_weight,
+            "stability_temperature": args.stability_temperature,
+            "learning_rate": args.lr,
             "selection_population": "rigid_only",
             "router_change_required": "RotationPreservingRoutedPath",
             "test_data_used": False,

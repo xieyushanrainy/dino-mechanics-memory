@@ -121,6 +121,11 @@ if (! -d "$DATASET") then
   exit 1
 endif
 
+mkdir -p "$OUTROOT"
+echo "angular contact expert starting `date`" >>! "$OUTROOT/console.log"
+echo "  output=runs/angular_contact_expert_v1  epochs=$EPOCHS seed=$SEED stability=$STABILITY" \
+  |& tee -a "$OUTROOT/console.log"
+
 set PY = python
 if (-x "$REPO/.venv/bin/python") set PY = "$REPO/.venv/bin/python"
 
@@ -132,7 +137,7 @@ setenv PYTORCH_CUDA_ALLOC_CONF expandable_segments:True
 # removed duplicate mask columns into the bias and is exactly equivalent on
 # masked output; it does not retrain or alter behaviour.
 if (! -f "$MIGRATED") then
-  echo "migrating the frozen global trunk for the 20-input encoder at HEAD"
+  echo "migrating the frozen global trunk for the 20-input encoder at HEAD" |& tee -a "$OUTROOT/console.log"
   mkdir -p "$REPO/runs/migrated_v4_stack"
   $PY "$REPO/experiments/rotation_rigid_prior_twopass_v1/probes/migrate_input_mask_checkpoint.py" \
     --checkpoint "$GLOBAL" --output "$MIGRATED"
@@ -142,8 +147,8 @@ if (! -f "$MIGRATED") then
   endif
 endif
 
-echo "auditing frozen dataset contract"
-$PY -m dino_mechanics_memory.cli audit "$MANIFEST"
+echo "auditing frozen dataset contract" |& tee -a "$OUTROOT/console.log"
+$PY -m dino_mechanics_memory.cli audit "$MANIFEST" |& tee -a "$OUTROOT/console.log"
 if ($status != 0) then
   echo "dataset audit failed; refusing to train"
   exit 1
@@ -163,7 +168,7 @@ else
     --global-checkpoint "$MIGRATED" --linear-checkpoint "$LINEAR" \
     --output "$OUT" --seed $SEED --device "$DEVICE" \
     --epochs $EPOCHS --draws 120 --lr 1e-4 --patience 20 \
-    --stability-weight $STABILITY |& tee "$OUT/train.log"
+    --stability-weight $STABILITY |& tee -a "$OUT/train.log" "$OUTROOT/console.log"
   if (-f "$OUT/complete.json") then
     echo "=== angular stage done `date` (completed) ==="
   else
