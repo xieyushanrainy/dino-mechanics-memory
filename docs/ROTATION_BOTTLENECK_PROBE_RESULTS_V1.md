@@ -1143,13 +1143,30 @@ stability, its angular correction grew 6.5% over 92 epochs and the stability
 term moved 5%. Capacity is not the constraint: `max_angle` is `1.5708`, i.e.
 90 degrees.
 
-The constraint is authority.
-`angle_delta = angular_gate * max_angle * tanh(axis_angle(hidden))` with
-`angular_gate = strength * sigmoid(...)`, and `strength` is contact proximity —
-near zero outside a narrow window around impact. A momentary nudge inside that
-window cannot relocate a resting body's centre of mass over its support polygon,
-and the non-penetration safeguard remains a pure translation, so nothing else
-can either.
+**CORRECTED 2026-09-04.** The original text here claimed the cause was
+*authority* — that `angular_gate = strength * sigmoid(...)` is near zero outside
+a narrow impact window, so the layer cannot act on a resting body. **That is
+wrong, and was asserted from reading the code rather than measuring it.**
+
+Measured `contact_strength` on 40 rigid validation episodes:
+
+```text
+  GT-rest frames   0.645
+  impact frames    0.683
+  airborne         0.111
+```
+
+The gate is as open at rest as at impact; only free flight closes it. With
+`max_angle = 1.5708`, an angular correction of up to ~58 degrees was available
+at rest and the layer simply did not use it.
+
+So E7's failure has a different cause. Two are measured and fixable — the
+mis-scaled weight (18.5.1) and the mean-vs-threshold mismatch (18.5.1). A third
+is plausible but untested: escaping an unstable balanced pose requires a large
+rotation through intermediate poses that may score *worse* on a local margin, so
+gradient descent on a local stability measure may face a barrier it cannot
+cross. That would explain a correction that stays small despite an open gate,
+and it is the hypothesis the corrected rerun tests.
 
 Rescaling the weight and fixing the surrogate is roughly an hour's work and one
 more run. It is not obviously worth it: the mechanism that would have to

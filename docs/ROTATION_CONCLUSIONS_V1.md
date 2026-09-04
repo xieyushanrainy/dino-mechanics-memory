@@ -41,10 +41,13 @@ target is far more determined by the observation than the model's behaviour
 implies. Its hedging is still the correct response to *its own* uncertainty; the
 uncertainty is larger than the task requires.
 
-**The correction head cannot repair the resting pose** because settling
-plausibly is a sustained process and the head is a momentary nudge. Given 85% of
-the training gradient, its correction magnitude grew **6.5% in 92 epochs** and
-the target metric got worse. It has 90 degrees of capacity and no leverage.
+**The correction head did not repair the resting pose.** Given 85% of the
+training gradient its correction grew **6.5% in 92 epochs** and the target metric
+got worse. An earlier version of this document attributed that to the layer
+being gated off at rest; that was **measured and found false** (contact strength
+is 0.645 at rest vs 0.683 at impact). The failure is now attributed to two
+measured objective bugs plus a possible optimisation barrier — see results
+section 13.2.
 
 **The shared cause:** contact is where rotation is decided, and neither
 component models contact as a process. The trunk treats it as something to

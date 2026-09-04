@@ -69,7 +69,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--patience", type=int, default=20)
     parser.add_argument("--max-batches", type=int, default=0)
-    parser.add_argument("--stability-weight", type=float, default=2.0)
+    parser.add_argument("--stability-weight", type=float, default=1.0)
     args = parser.parse_args()
 
     seed_all(args.seed)

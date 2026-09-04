@@ -103,6 +103,7 @@ def stability_loss(
     position: Tensor, com: Tensor, point_mask: Tensor, radius: Tensor,
     boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
     resting: Tensor, contact_sigma: float = 0.05,
+    temperature: float = 0.1,
 ) -> StabilityTerms:
     margin, has_contact = support_margin(
         position, com, point_mask, radius,
@@ -110,7 +111,21 @@ def stability_loss(
     )
     weight = (resting & has_contact).to(margin.dtype)
     divisor = weight.sum().clamp_min(1)
-    penalty = torch.relu(margin - 1.0).square()
+    # A SOFT INDICATOR, not a squared hinge.
+    #
+    # E7 used mean(relu(margin - 1)^2). Two failures followed from that single
+    # choice. It is unbounded, so a few badly unstable frames produced a loss of
+    # ~7 while the rest of the objective was ~2.6 -- the term became 85% of the
+    # gradient at weight 2.0. And it optimises a MEAN while the metric being
+    # gated on counts a THRESHOLD, so it pulled the worst frames down while
+    # letting near-boundary frames drift across: the loss fell 7.72 -> 7.34 while
+    # unstable_rest_fraction ROSE 0.467 -> 0.479.
+    #
+    # sigmoid((margin - 1) / tau) is a smooth count of unstable frames. It is
+    # bounded in [0, 1], so the term cannot dominate; its gradient is largest
+    # exactly at the margin == 1 boundary, where frames actually cross; and it
+    # is a differentiable surrogate for the quantity reported.
+    penalty = torch.sigmoid((margin - 1.0) / temperature)
     return StabilityTerms(
         loss=(penalty * weight).sum() / divisor,
         margin=((margin * weight).sum() / divisor).detach(),

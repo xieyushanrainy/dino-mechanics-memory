@@ -25,7 +25,33 @@
 # static-stability term (nothing in the repository currently asks whether a
 # resting pose is supportable).
 #
-# THIS HAS FAILED ONCE BEFORE. The removed angular corrector bought 2.36 deg of
+# THIS IS THE CORRECTED RERUN OF A FAILED ATTEMPT.
+#
+# The first run made unstable_rest_fraction WORSE (0.4667 -> 0.4791). Two causes
+# were found, both in the objective, both now fixed:
+#
+#   1. mean(relu(margin-1)^2) is unbounded. A few badly unstable frames pushed
+#      it to ~7.3 against a ~2.6 objective, so at weight 2.0 the stability term
+#      was 85% of the gradient and squeezed out rotation, floating and support.
+#   2. It optimised a MEAN while the gate counts a THRESHOLD. The loss fell
+#      7.72 -> 7.34 while unstable_rest_fraction ROSE 0.467 -> 0.479 -- it pulled
+#      the worst frames down and let near-boundary frames drift across.
+#
+# Both are fixed by one change: sigmoid((margin - 1) / 0.1), a smooth count of
+# unstable frames. Bounded in [0,1] so it cannot dominate; gradient largest at
+# the boundary where frames actually cross; a direct surrogate for the reported
+# metric. Measured at 0.62 = 10% of the objective at weight 1.0.
+#
+# A THIRD claim in the earlier write-up was WRONG and is withdrawn: that the
+# angular correction is gated off at rest. Measured contact_strength is 0.645 at
+# GT-rest vs 0.683 at impact (0.111 airborne) -- the gate is open and up to ~58
+# degrees of correction was available. The layer simply did not use it. If this
+# rerun still fails with the objective fixed, the remaining hypothesis is an
+# optimisation barrier: escaping a balanced pose needs a large rotation through
+# intermediate poses that score worse on a local margin, which gradient descent
+# will not cross. That would be the point to switch to refinement/projection.
+#
+# THE ORIGINAL ANGULAR ATTEMPT ALSO FAILED, differently. The removed angular corrector bought 2.36 deg of
 # post-contact rotation while raising false floating from 3.97% to 15.39%, and
 # made the corner panel worse (96.095 -> 98.674). Watch false floating and the
 # corner panel as closely as rotation. The difference this time is the stability
