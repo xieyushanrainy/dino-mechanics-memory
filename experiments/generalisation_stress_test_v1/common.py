@@ -30,7 +30,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import numpy as np
 
@@ -499,6 +499,10 @@ def render_case(
     mesh_path: Optional[Path] = None, mode: str = "overlay",
     resolution: int = 512, source_rollout_index: int = 0,
     camera_view: str = "three_quarter",
+    camera_target: Optional[Sequence[float]] = None,
+    camera_scale: Optional[float] = None,
+    donor_mesh_file: Optional[Path] = None,
+    donor_material_module: Optional[Path] = None,
     blender: Path = BLENDER_EXECUTABLE, renderer: Path = TRAJECTORY_RENDERER,
     cache_dir: Path = RENDER_CACHE_DIR, keep_frames: bool = True,
     timeout: int = 1800,
@@ -523,6 +527,15 @@ def render_case(
     ]
     if mode in ("mesh", "overlay") and mesh_path is not None:
         cmd.extend(["--mesh-file", str(mesh_path), "--mesh-coordinate-mode", "fit"])
+    # A boundary sweep is only readable when every condition shares one camera:
+    # the renderer otherwise reframes to each trajectory, hiding the very shift
+    # the intervention introduces.
+    if camera_target is not None and camera_scale is not None:
+        cmd.extend(["--camera-target", *[f"{float(v):.12f}" for v in camera_target]])
+        cmd.extend(["--camera-scale", f"{float(camera_scale):.12f}"])
+    if donor_mesh_file is not None and donor_material_module is not None:
+        cmd.extend(["--donor-mesh-file", str(donor_mesh_file),
+                    "--donor-material-module", str(donor_material_module)])
     if keep_frames:
         cmd.append("--keep-frames")
     result = run_subprocess(cmd, timeout=timeout)

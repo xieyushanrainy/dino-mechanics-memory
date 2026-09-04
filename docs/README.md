@@ -21,6 +21,15 @@
 - `../scripts/train_soft_post_deformation_contact_mvp.csh`: lab launcher; the
   selected V4 stack is frozen and remains unchanged.
 
+## Generalisation stress test
+
+- `BOUNDARY_RESPONSE_VS_PROJECTION_V1.md`: whether the boundary-intervention
+  trajectory change is a genuine model response or an artefact of the
+  non-penetration projection, and why the contact threshold stays at `0.01r`.
+  Measured on the 38 cases of `boundary_contact_intervention_v3`.
+- `../experiments/generalisation_stress_test_v1/CURRENT_STRESS_TEST_ARTIFACTS.md`:
+  scripts and output locations for the three reported test-time experiments.
+
 ## Open rotation investigation
 
 - `ROTATION_FAILURE_DIAGNOSIS_V1.md`: audit of why rotation is under-predicted

@@ -1,0 +1,81 @@
+--- a/render_trajectory_video.py
++++ b/render_trajectory_video.py
+@@ -95,6 +95,22 @@
+     parser.add_argument("--cache-dir", type=Path, default=Path(DEFAULT_CACHE))
+     parser.add_argument("--mode", choices=("mesh", "points", "overlay"), default="overlay")
+     parser.add_argument("--camera-view", choices=VIEW_NAMES, default="three_quarter")
++    parser.add_argument(
++        "--camera-target", type=float, nargs=3,
++        help="Override the framing centre so several trajectories share one camera",
++    )
++    parser.add_argument(
++        "--camera-scale", type=float,
++        help="Override the framing distance scale; pairs with --camera-target",
++    )
++    parser.add_argument(
++        "--container-bounds", type=float, nargs=6,
++        metavar=("XMIN", "YMIN", "ZMIN", "XMAX", "YMAX", "ZMAX"),
++        help=(
++            "Draw a physical cube container with these bounds, for datasets whose "
++            "metadata omits the collider block that the solver actually simulated"
++        ),
++    )
+     parser.add_argument("--resolution", type=int, default=512)
+     parser.add_argument("--render-fps", type=int, help="Defaults to the saved trajectory FPS")
+     parser.add_argument("--engine", choices=("eevee", "cycles"), default="eevee")
+@@ -288,6 +304,12 @@
+         value = specification.get(key)
+         if value is not None:
+             command.extend((option, str(value)))
++    if args.camera_target is not None:
++        command.extend(("--camera-target", *[str(value) for value in args.camera_target]))
++    if args.camera_scale is not None:
++        command.extend(("--camera-scale", str(args.camera_scale)))
++    if args.container_bounds is not None:
++        command.extend(("--container-bounds", *[str(value) for value in args.container_bounds]))
+     if args.render_fps is not None:
+         command.extend(("--render-fps", str(args.render_fps)))
+     if args.allow_invalid_trajectory:
+@@ -374,6 +396,9 @@
+     parser.add_argument("--frames-dir", type=Path, required=True)
+     parser.add_argument("--mode", choices=("mesh", "points", "overlay"), required=True)
+     parser.add_argument("--camera-view", choices=VIEW_NAMES, required=True)
++    parser.add_argument("--camera-target", type=float, nargs=3)
++    parser.add_argument("--camera-scale", type=float)
++    parser.add_argument("--container-bounds", type=float, nargs=6)
+     parser.add_argument("--resolution", type=int, required=True)
+     parser.add_argument("--render-fps", type=int)
+     parser.add_argument("--engine", choices=("eevee", "cycles"), required=True)
+@@ -931,6 +956,19 @@
+         point_object, point_offsets = create_point_glyphs(positions[0], args.point_radius)
+ 
+     boundary_conditions = render_boundary_conditions(metadata)
++    # Some packaged soft runs were simulated inside the cube but do not record
++    # the collider block, so the caller can supply the container it knows about.
++    if args.container_bounds is not None:
++        lower = [float(value) for value in args.container_bounds[:3]]
++        upper = [float(value) for value in args.container_bounds[3:]]
++        if any(high <= low for low, high in zip(lower, upper)):
++            raise ValueError("--container-bounds needs every maximum above its minimum")
++        boundary_conditions["normalization_cube_is_physical_container"] = True
++        boundary_conditions["normalization_cube_bounds_m"] = {"lower": lower, "upper": upper}
++        boundary_conditions["physical_colliders"] = [
++            "floor", "x_lower", "x_upper", "y_lower", "y_upper", "z_upper",
++        ]
++        boundary_conditions.setdefault("floor_z_m", lower[2])
+     add_floor_and_container(
+         boundary_conditions,
+         show_floor=dataset_layout or args.metadata_file is not None,
+@@ -943,6 +981,12 @@
+         trajectory_upper = np.max(positions.reshape(-1, 3), axis=0)
+         camera_target = 0.5 * (trajectory_lower + trajectory_upper)
+         camera_scale = max(float(np.max(trajectory_upper - trajectory_lower)), 0.25)
++    # An explicit framing lets a prediction and its ground truth, or any two
++    # trajectories of the same object, be rendered through one identical camera.
++    if args.camera_target is not None:
++        camera_target = tuple(float(value) for value in args.camera_target)
++    if args.camera_scale is not None:
++        camera_scale = float(args.camera_scale)
+     setup_camera_and_lighting(
+         args.camera_view,
+         args.resolution,
