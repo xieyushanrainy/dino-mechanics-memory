@@ -27,7 +27,10 @@ from dino_mechanics_memory.floor_boundary_graph import (
 from dino_mechanics_memory.graph_model import GraphLayer, masked_mean
 from dino_mechanics_memory.model import ballistic_com, centered_reference
 from dino_mechanics_memory.physical_backbone import PhysicalBlock, PointDINOProjection
-from dino_mechanics_memory.rotation_kabsch import PointwiseKabschRotation
+from dino_mechanics_memory.rotation_kabsch import (
+    Direct9DAbsoluteRotation,
+    PointwiseKabschRotation,
+)
 from dino_mechanics_memory.trajectory_dataset import MODEL_INPUT_KEYS
 
 
@@ -47,6 +50,75 @@ class TwoPassPhysicalOutput:
     rotation: Tensor
     position: Tensor
     physical_hidden: Tensor
+    final_raw_matrix: Tensor | None = None
+
+
+class TorqueContactToken(nn.Module):
+    """Explicit per-point contact geometry for transferable angular response.
+
+    The existing boundary graph already carries distance, normal velocity and
+    tangent velocity.  This ablation adds the missing object-centric terms:
+    lever arm, an impact-torque proxy, and the reference-shape inertia tensor.
+    """
+
+    def __init__(self, hidden_dim: int):
+        super().__init__()
+        # normal 3, distance 1, normal velocity 1, tangent 3, lever 3,
+        # torque proxy 3, symmetric inertia 6 = 20 scalars.
+        self.net = nn.Sequential(
+            nn.LayerNorm(20), nn.Linear(20, hidden_dim), nn.SiLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+        )
+        nn.init.zeros_(self.net[-1].weight)
+        nn.init.zeros_(self.net[-1].bias)
+
+    def forward(
+        self, position: Tensor, com: Tensor, reference_shape: Tensor,
+        point_mask: Tensor, radius: Tensor, boundary_point: Tensor,
+        boundary_normal: Tensor, boundary_velocity: Tensor,
+        boundary_mask: Tensor,
+    ) -> Tensor:
+        normal = torch.nn.functional.normalize(boundary_normal, dim=-1, eps=1e-8)
+        relative = position[:, :, :, None] - boundary_point[:, None, None]
+        signed = torch.einsum("btnmi,bmi->btnm", relative, normal)
+        valid = boundary_mask[:, None, None] & point_mask[:, None, :, None]
+        nearest = signed.abs().masked_fill(~valid, torch.inf).argmin(-1)
+
+        def select(values: Tensor) -> Tensor:
+            expanded = values[:, None, None].expand(
+                -1, position.shape[1], position.shape[2], -1, -1,
+            )
+            index = nearest[..., None, None].expand(-1, -1, -1, 1, 3)
+            return torch.gather(expanded, 3, index).squeeze(3)
+
+        selected_normal = select(normal)
+        selected_boundary_velocity = select(boundary_velocity)
+        selected_distance = torch.gather(signed, -1, nearest[..., None]).squeeze(-1)
+        previous = torch.cat((position[:, :1], position[:, :-1]), 1)
+        velocity = (position - previous - selected_boundary_velocity) / radius[:, None, None, None]
+        normal_velocity = (velocity * selected_normal).sum(-1, keepdim=True)
+        tangent = velocity - normal_velocity * selected_normal
+        lever = (position - com[:, :, None]) / radius[:, None, None, None]
+        approaching = (-normal_velocity).clamp_min(0) * selected_normal
+        torque = torch.linalg.cross(lever, approaching, dim=-1)
+
+        q = reference_shape / radius[:, None, None]
+        weight = point_mask[..., None].to(q.dtype)
+        covariance = torch.einsum("bni,bnj->bij", q * weight, q)
+        covariance = covariance / weight.sum(1)[:, :, None].clamp_min(1)
+        trace = covariance.diagonal(dim1=-2, dim2=-1).sum(-1)
+        inertia = trace[:, None, None] * torch.eye(
+            3, device=q.device, dtype=q.dtype,
+        ) - covariance
+        inertia6 = torch.stack((
+            inertia[:, 0, 0], inertia[:, 1, 1], inertia[:, 2, 2],
+            inertia[:, 0, 1], inertia[:, 0, 2], inertia[:, 1, 2],
+        ), -1)[:, None, None].expand(-1, position.shape[1], position.shape[2], -1)
+        features = torch.cat((
+            selected_normal, (selected_distance / radius[:, None, None])[..., None],
+            normal_velocity, tangent, lever, torque, inertia6,
+        ), -1)
+        return self.net(features) * point_mask[:, None, :, None]
 
 
 def _masked_step_rotation(x0: Tensor, x1: Tensor, mask: Tensor) -> Tensor:
@@ -100,6 +172,8 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
         boundary_message_dim: int = 32, boundary_top_k: int = 3,
         gradient_checkpointing: bool = True,
         visual_dim: int = 0, dino_dim: int = 384,
+        final_rotation_head: str = "kabsch",
+        contact_tokens: bool = False,
     ):
         super().__init__()
         self.hidden_dim = int(hidden_dim)
@@ -112,6 +186,9 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
         # checkpoints load unchanged); a positive value adds per-point DINO
         # features to the initial node encoding.
         self.visual_dim = int(visual_dim)
+        self.contact_tokens = bool(contact_tokens)
+        if self.contact_tokens:
+            self.torque_contact_token = TorqueContactToken(hidden_dim)
         if self.visual_dim:
             self.dino_projection = PointDINOProjection(dino_dim, self.visual_dim)
             self.contract_version = (
@@ -150,7 +227,17 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
             nn.Linear(hidden_dim + boundary_message_dim, hidden_dim),
             nn.SiLU(), nn.Linear(hidden_dim, 3),
         )
-        self.final_kabsch = PointwiseKabschRotation(hidden_dim, hidden_dim)
+        if final_rotation_head == "kabsch":
+            self.final_kabsch = PointwiseKabschRotation(hidden_dim, hidden_dim)
+        elif final_rotation_head == "direct9d":
+            self.final_kabsch = Direct9DAbsoluteRotation(hidden_dim, hidden_dim)
+            self.contract_version = (
+                "rotation_rigid_prior_twopass_direct9d_absolute_v1"
+            )
+        else:
+            raise ValueError(f"unknown final rotation head {final_rotation_head}")
+        if self.contact_tokens:
+            self.contract_version += "_torque_contact"
         for layer in (
             self.com_head[-1], self.boundary_to_point,
             self.boundary_to_com[-1],
@@ -297,6 +384,12 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
             hidden, provisional_position, point_mask, radius, **boundaries,
         )
         boundary_hidden = hidden + self.boundary_to_point(graph.point_message)
+        if self.contact_tokens:
+            boundary_hidden = boundary_hidden + self.torque_contact_token(
+                provisional_position, com, reference_shape, point_mask, radius,
+                boundaries["boundary_point"], boundaries["boundary_normal"],
+                boundaries["boundary_velocity"], boundaries["boundary_mask"],
+            )
         com_delta = 0.5 * radius[:, None, None] * torch.tanh(
             self.boundary_to_com(torch.cat((pooled, graph.global_message), -1))
         )
@@ -329,4 +422,5 @@ class RigidPriorTwoPassPhysicalModel(nn.Module):
             rotation=final_rotation,
             position=position,
             physical_hidden=boundary_hidden,
+            final_raw_matrix=getattr(self.final_kabsch, "raw_matrix", None),
         )

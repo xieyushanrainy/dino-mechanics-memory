@@ -71,6 +71,67 @@ class PointwiseKabschRotation(nn.Module):
         return rotation, offset, confidence
 
 
+class Direct9DAbsoluteRotation(nn.Module):
+    """Absolute per-frame 9D regression with no SVD in its training graph."""
+
+    contract_version = "direct_9d_absolute_rotation_v1"
+
+    def __init__(self, physical_dim: int = 128, hidden_dim: int = 128):
+        super().__init__()
+        self.body = nn.Sequential(
+            nn.LayerNorm(physical_dim + 7),
+            nn.Linear(physical_dim + 7, hidden_dim), nn.SiLU(),
+            nn.Linear(hidden_dim, hidden_dim), nn.SiLU(),
+        )
+        self.matrix = nn.Linear(hidden_dim, 9)
+        nn.init.zeros_(self.matrix.weight)
+        nn.init.zeros_(self.matrix.bias)
+        with torch.no_grad():
+            self.matrix.bias.copy_(torch.eye(3).reshape(-1))
+        self.raw_matrix: Tensor | None = None
+
+    @staticmethod
+    def _project(raw: Tensor) -> Tensor:
+        u, _, vh = torch.linalg.svd(raw)
+        correction = torch.ones(
+            *raw.shape[:-2], 3, device=raw.device, dtype=raw.dtype,
+        )
+        correction[..., -1] = torch.where(
+            torch.linalg.det(u @ vh) < 0, -1.0, 1.0,
+        )
+        return u @ torch.diag_embed(correction) @ vh
+
+    def forward(
+        self, physical_hidden: Tensor, reference_shape: Tensor,
+        observed_step: Tensor, floor_gap: Tensor, point_mask: Tensor,
+        radius: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        frames = physical_hidden.shape[1]
+        normalized_reference = reference_shape / radius[:, None, None]
+        normalized_step = observed_step / radius[:, None, None]
+        features = torch.cat((
+            physical_hidden,
+            normalized_reference[:, None].expand(-1, frames, -1, -1),
+            normalized_step[:, None].expand(-1, frames, -1, -1),
+            floor_gap[..., None] / radius[:, None, None, None],
+        ), -1)
+        hidden = self.body(features)
+        weight = point_mask[:, None, :, None].to(hidden.dtype)
+        pooled = (hidden * weight).sum(2) / weight.sum(2).clamp_min(1)
+        raw = self.matrix(pooled).reshape(*pooled.shape[:-1], 3, 3)
+        self.raw_matrix = raw
+
+        # Valid rotations are needed by reconstruction and diagnostics, but
+        # the direct head is trained only through raw_matrix below.
+        projected = self._project(raw.detach())
+        offset = torch.zeros(
+            *physical_hidden.shape[:-1], 3,
+            device=physical_hidden.device, dtype=physical_hidden.dtype,
+        )
+        confidence = point_mask[:, None].expand(-1, frames, -1).to(hidden.dtype)
+        return projected, offset, confidence
+
+
 @dataclass
 class KabschRotationLoss:
     total: Tensor

@@ -77,7 +77,10 @@ def atomic_write_text(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-def build(config: V5Config, device, hidden: int, blocks: int, visual_dim: int = 0):
+def build(
+    config: V5Config, device, hidden: int, blocks: int, visual_dim: int = 0,
+    rotation_head: str = "kabsch", contact_tokens: bool = False,
+):
     values = config.model
     return RigidPriorTwoPassPhysicalModel(
         visual_dim=visual_dim,
@@ -88,6 +91,8 @@ def build(config: V5Config, device, hidden: int, blocks: int, visual_dim: int = 
         heads=values.heads,
         boundary_message_dim=values.boundary_message_dim,
         boundary_top_k=values.boundary_top_k,
+        final_rotation_head=rotation_head,
+        contact_tokens=contact_tokens,
     ).to(device)
 
 
@@ -158,6 +163,15 @@ def main() -> None:
     # restitution and friction, i.e. exactly the post-contact regime where E6
     # localised 75% of the error.
     parser.add_argument("--visual-dim", type=int, default=0)
+    parser.add_argument(
+        "--rotation-head", default="kabsch", choices=("kabsch", "direct9d"),
+        help="final pose head; direct9d supervises unconstrained absolute "
+             "matrices and detaches the SVD reconstruction path",
+    )
+    parser.add_argument(
+        "--contact-tokens", default="off", choices=("on", "off"),
+        help="add lever-arm, torque-proxy, and inertia contact features",
+    )
     parser.add_argument("--max-steps", type=int, default=12000,
                         help="hard cap; a cell that hits it did NOT converge "
                              "and is flagged as such in the output")
@@ -294,7 +308,10 @@ def main() -> None:
             if args.passes_per_episode else args.max_steps
         )
         seed_all(args.seed)
-        model = build(config, device, width, args.blocks, args.visual_dim)
+        model = build(
+            config, device, width, args.blocks, args.visual_dim,
+            args.rotation_head, args.contact_tokens == "on",
+        )
         checkpointing = (
             width > 128 if args.gradient_checkpointing == "auto"
             else args.gradient_checkpointing == "on"
@@ -474,6 +491,8 @@ def main() -> None:
             "width": width,
             "blocks": args.blocks,
             "visual_dim": args.visual_dim,
+            "rotation_head": args.rotation_head,
+            "contact_tokens": args.contact_tokens == "on",
             "parameters": parameters,
             "episodes": size,
             "steps": executed,

@@ -104,7 +104,17 @@ def variant_loss(
     )
     com_total = com_position + 0.25 * com_velocity + 0.10 * com_acceleration
 
-    if variant.metric == "geodesic":
+    direct_raw = getattr(output, "final_raw_matrix", None)
+    if direct_raw is not None:
+        # Direct 9D control: train the unconstrained matrix with squared
+        # Frobenius distance. SVD is used only on a detached path in the head.
+        final_error = (
+            (direct_raw - targets.rotation).square().sum((-1, -2)) / 8.0
+        )
+        provisional_error = rotation_geodesic(
+            output.provisional_rotation, targets.rotation,
+        ) / math.pi
+    elif variant.metric == "geodesic":
         final_error = rotation_geodesic(output.rotation, targets.rotation) / math.pi
         provisional_error = rotation_geodesic(
             output.provisional_rotation, targets.rotation,
