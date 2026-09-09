@@ -43,7 +43,7 @@ from dino_mechanics_memory.contact_corrector import (
     GaussianContactRigidCorrector, axis_angle_rotation, point_plane_distance,
 )
 
-from .stability import support_margin
+from .support_polygon import DEGENERATE_MARGIN, frame_margin
 
 REST_SPEED = 0.01        # radii per frame, matching the resting_frames metric
 CONTACT_BAND = 0.02      # radii; "touching" for rest detection
@@ -98,7 +98,7 @@ def project_to_stable_pose(
     position: Tensor, com: Tensor, rotation: Tensor, reference_shape: Tensor,
     radius: Tensor, point_mask: Tensor,
     boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
-    margin_target: float = 1.0,
+    margin_target: float = 0.0,
 ) -> ProjectionResult:
     """Tip a resting body onto a supportable pose. Batch of one episode each."""
     batch, frames = position.shape[0], position.shape[1]
@@ -108,10 +108,28 @@ def project_to_stable_pose(
     resting = predicted_rest_frames(
         position, com, radius, point_mask, boundary_point, normal, boundary_mask,
     )
-    margin, has_contact = support_margin(
-        position, com, point_mask, radius, boundary_point, normal, boundary_mask,
+    # Exact support polygon, evaluated only where the body is predicted at rest.
+    # Cheap: one small 2D hull per resting frame.
+    mask_np = point_mask.detach().cpu().numpy().astype(bool)
+    position_np = position.detach().cpu().numpy()
+    com_np = com.detach().cpu().numpy()
+    plane_np, _ = _dominant_plane(
+        position[:, 0], point_mask, boundary_point, normal, boundary_mask,
     )
-    needs = resting & has_contact & (margin > margin_target)
+    plane_np = plane_np.detach().cpu().numpy()
+    margin = torch.full(position.shape[:2], DEGENERATE_MARGIN,
+                        device=device, dtype=dtype)
+    for b in range(position.shape[0]):
+        radius_b = float(radius[b])
+        for t in range(frames):
+            if not bool(resting[b, t]):
+                continue
+            value, _ = frame_margin(
+                position_np[b, t], com_np[b, t], mask_np[b], plane_np[b], radius_b,
+            )
+            margin[b, t] = value
+    # Stable means strictly inside the polygon, not merely near its centroid.
+    needs = resting & (margin > margin_target)
 
     index = torch.arange(frames, device=device)
     first = torch.where(
@@ -175,24 +193,39 @@ def project_to_stable_pose(
             boundary_mask[b][None].expand(len(candidates), -1),
         )
 
-        candidate_margin, candidate_contact = support_margin(
-            shifted[:, None], shifted_com[:, None],
-            point_mask[b][None].expand(len(candidates), -1),
-            radius[b][None].expand(len(candidates)),
-            boundary_point[b][None].expand(len(candidates), -1, -1),
-            normal[b][None].expand(len(candidates), -1, -1),
-            boundary_mask[b][None].expand(len(candidates), -1),
+        shifted_np = shifted.detach().cpu().numpy()
+        shifted_com_np = shifted_com.detach().cpu().numpy()
+        radius_b = float(radius[b])
+        plane_b = plane_normal[0].detach().cpu().numpy()
+        candidate_margin = torch.tensor(
+            [frame_margin(shifted_np[c], shifted_com_np[c], mask_np[b],
+                          plane_b, radius_b)[0]
+             for c in range(len(candidates))],
+            device=device, dtype=dtype,
         )
-        candidate_margin = candidate_margin[:, 0]
-        stable = candidate_contact[:, 0] & (candidate_margin <= margin_target)
-        if bool(stable.any()):
-            # smallest tip that works
-            order = candidates.abs().argsort()
-            pick = int(order[stable[order]][0])
+        # A toppling body follows gravity: it rotates the way that LOWERS its
+        # centre of mass, and stops at a local energy minimum. Neither
+        # "smallest rotation" nor "best margin" encodes that, and both stood the
+        # object UP on the flagged rollout while the solver lays it flat.
+        # Height of the centre of mass above the contact plane:
+        height = torch.tensor(
+            [float((shifted_com[c] - torch.as_tensor(
+                pivot[0], device=device, dtype=dtype)) @ plane_normal[0])
+             for c in range(len(candidates))],
+            device=device, dtype=dtype,
+        )
+        current_height = (com[b, start] - pivot[0]) @ plane_normal[0]
+        stable = candidate_margin < margin_target
+        descends = height < current_height
+        allowed = stable & descends
+        if bool(allowed.any()):
+            # Among supportable poses reachable by falling, the most settled one.
+            masked_height = torch.where(
+                allowed, height, torch.full_like(height, float("inf")),
+            )
+            pick = int(masked_height.argmin())
         else:
-            pick = int(candidate_margin.argmin())
-            if candidate_margin[pick] >= margin[b, start]:
-                continue  # no candidate improves on doing nothing
+            continue  # no pose is both reachable by gravity and supportable
 
         # Ease in so the trajectory does not visibly jump at `start`, and run
         # every frame through the multi-plane projection so non-penetration
@@ -227,3 +260,30 @@ def project_to_stable_pose(
         position=out_position, com=out_com, rotation=out_rotation,
         applied=applied, tip_degrees=tip_size, first_rest_frame=first,
     )
+
+
+def trajectory_margin(
+    position: Tensor, com: Tensor, radius: Tensor, point_mask: Tensor,
+    boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
+) -> Tensor:
+    """Exact hull margin per frame, for reporting. [B, T], negative = stable.
+
+    Uses the same criterion the projection optimises, rather than the
+    centroid-offset surrogate that made balancing on a point look good.
+    """
+    normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    plane, _ = _dominant_plane(
+        position[:, 0], point_mask, boundary_point, normal, boundary_mask,
+    )
+    plane_np = plane.detach().cpu().numpy()
+    position_np = position.detach().cpu().numpy()
+    com_np = com.detach().cpu().numpy()
+    mask_np = point_mask.detach().cpu().numpy().astype(bool)
+    out = torch.empty(position.shape[:2], device=position.device, dtype=position.dtype)
+    for b in range(position.shape[0]):
+        radius_b = float(radius[b])
+        for t in range(position.shape[1]):
+            out[b, t] = frame_margin(
+                position_np[b, t], com_np[b, t], mask_np[b], plane_np[b], radius_b,
+            )[0]
+    return out
