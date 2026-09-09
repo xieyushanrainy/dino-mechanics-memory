@@ -17,21 +17,35 @@ set RUNNAME = absolute_pose_head_v1
 set SEED = 42
 
 if ($#argv >= 1) then
-  if ("$argv[1]" != "") set DATASET = "$argv[1]"
+  if ("$argv[1]" != "") then
+    set DATASET = "$argv[1]"
+  endif
 endif
-if ($#argv >= 2) set EPISODES = "$argv[2]"
-if ($#argv >= 3) set PASSES = "$argv[3]"
-if ($#argv >= 4) set RUNNAME = "$argv[4]"
-if ($#argv >= 5) set SEED = "$argv[5]"
+if ($#argv >= 2) then
+  set EPISODES = "$argv[2]"
+endif
+if ($#argv >= 3) then
+  set PASSES = "$argv[3]"
+endif
+if ($#argv >= 4) then
+  set RUNNAME = "$argv[4]"
+endif
+if ($#argv >= 5) then
+  set SEED = "$argv[5]"
+endif
 
 set REPO = `pwd`
 set MANIFEST = "$REPO/data/manifests/rigid_multiboundary_v2.json"
 set CONFIG = "$REPO/config/rigid_multiboundary_v2.json"
 set OUTROOT = "$REPO/runs/$RUNNAME"
 set DEVICE = cuda
-if ($?DMM_DEVICE) set DEVICE = "$DMM_DEVICE"
+if ($?DMM_DEVICE) then
+  set DEVICE = "$DMM_DEVICE"
+endif
 set VALIDATION_EPISODES = 128
-if ($?DMM_VALIDATION_EPISODES) set VALIDATION_EPISODES = "$DMM_VALIDATION_EPISODES"
+if ($?DMM_VALIDATION_EPISODES) then
+  set VALIDATION_EPISODES = "$DMM_VALIDATION_EPISODES"
+endif
 set PY = python
 if (-x "$REPO/.venv/bin/python") set PY = "$REPO/.venv/bin/python"
 
