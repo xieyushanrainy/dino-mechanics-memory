@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import signal
 import time
 from dataclasses import replace
@@ -44,7 +45,9 @@ from dino_mechanics_memory.training import seed_all
 
 from ..losses import two_pass_physical_loss
 from ..model import RigidPriorTwoPassPhysicalModel
-from .mixture_head import MixtureKabschRotation, chordal_mean
+from .mixture_head import (
+    MixtureDirect9DRotation, MixtureKabschRotation, chordal_mean,
+)
 
 DEG = 180.0 / torch.pi
 _INTERRUPTED = {"flag": False}
@@ -72,7 +75,8 @@ def atomic_write_text(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-def build(config: V5Config, device, heads: int, blocks: int):
+def build(config: V5Config, device, heads: int, blocks: int,
+          rotation_head: str = "kabsch"):
     """Baseline trunk, with the final pose head widened to K branches."""
     values = config.model
     model = RigidPriorTwoPassPhysicalModel(
@@ -87,9 +91,16 @@ def build(config: V5Config, device, heads: int, blocks: int):
     # Only the FINAL pose becomes a mixture. The provisional pose stays single:
     # it builds the boundary graph, which is evaluated at one pose, and making
     # it K-way would multiply the graph cost by K for no test value.
-    model.final_kabsch = MixtureKabschRotation(
-        values.hidden_dim, values.hidden_dim, heads=heads,
-    )
+    if rotation_head == "kabsch":
+        model.final_kabsch = MixtureKabschRotation(
+            values.hidden_dim, values.hidden_dim, heads=heads,
+        )
+    elif rotation_head == "direct9d":
+        model.final_kabsch = MixtureDirect9DRotation(
+            values.hidden_dim, values.hidden_dim, heads=heads,
+        )
+    else:
+        raise ValueError(f"unknown rotation head {rotation_head}")
     return model.to(device)
 
 
@@ -120,13 +131,107 @@ def per_head_error(stack, targets, batch):
     return (error * valid).sum((0, 2)) / valid.sum((0, 2)).clamp_min(1)
 
 
-def winner_take_all(model, output, batch, targets, frame_weights, epsilon):
+def matrix_space_loss(rotation, output, batch, targets, frame_weights):
+    """Every rotation term in Frobenius space, so BOTH heads get the same
+    objective and the Stage 3 comparison is about the head alone.
+
+    The R1 run compared a kabsch arm carrying the full objective against a
+    direct9d arm whose `angular_velocity`, `angular_acceleration` and
+    `rigid_fit` terms were computed from a DETACHED tensor and therefore
+    carried no gradient -- 0.60 of 2.35 units of rotation supervision, removed
+    from one arm only, including the only temporal coupling in the objective.
+    Recomputing all of them here from the same `rotation` argument removes that
+    asymmetry: pass a raw matrix for direct9d, an orthonormal one for kabsch.
+
+    Scale note: a matrix difference relates to an angle by |R1-R2|_F ~= sqrt(2)*theta
+    for small theta, so the temporal terms are divided by sqrt(2) to sit in
+    roughly the same units as the geodesic path's radians. This is an
+    approximation and only needs to hold well enough that the two arms see
+    comparably weighted objectives.
+    """
+    mask = batch["target_mask"]
+    frame_valid = mask.any(2)
+    rotation_mask = targets.valid_rotation & frame_valid
+    radius = targets.radius
+    target = targets.rotation
+    root_two = math.sqrt(2.0)
+
+    # Chordal, normalised so a 180 degree error scores ~1 as geodesic/pi does.
+    final_error = (rotation - target).square().sum((-1, -2)) / 8.0
+    final_rotation = _masked_mean(final_error, rotation_mask)
+    key = [h - 1 for h in (1, 8, 16, 30, 40, 59) if h <= rotation.shape[1]]
+    rotation_key = _masked_mean(final_error[:, key], rotation_mask[:, key])
+    rotation_event = (
+        final_rotation.new_zeros(()) if frame_weights is None
+        else _masked_mean(final_error, frame_weights * rotation_mask)
+    )
+    provisional = _masked_mean(
+        (output.provisional_rotation - target).square().sum((-1, -2)) / 8.0,
+        rotation_mask,
+    )
+
+    pair = rotation_mask[:, 1:] & rotation_mask[:, :-1]
+    velocity_error = (
+        (rotation[:, 1:] - rotation[:, :-1]) - (target[:, 1:] - target[:, :-1])
+    ) / root_two
+    angular_velocity = _huber(velocity_error, pair)
+    acceleration_error = (
+        velocity_error[:, 1:] - velocity_error[:, :-1]
+    )
+    angular_acceleration = _huber(
+        acceleration_error, pair[:, 1:] & pair[:, :-1],
+    )
+
+    rigid = torch.tensor(
+        [family == "rigid" for family in batch["family"]],
+        device=rotation.device, dtype=torch.bool,
+    )
+    rigid_fit = _huber(
+        (torch.einsum("bni,btij->btnj", targets.reference_shape, rotation)
+         - torch.einsum("bni,btij->btnj", targets.reference_shape, target))
+        / radius[:, None, None, None],
+        mask & rigid[:, None, None],
+    )
+    return (
+        final_rotation + 0.25 * rotation_key + 0.50 * rotation_event
+        + 0.50 * provisional
+        + 0.25 * angular_velocity + 0.10 * angular_acceleration
+        + 0.25 * rigid_fit
+    )
+
+
+def _huber(values, mask, beta: float = 0.01):
+    error = torch.nn.functional.huber_loss(
+        values, torch.zeros_like(values), reduction="none", delta=beta,
+    ) / beta
+    # The mask is per-frame [B,T] or per-point [B,T,N] while `values` carries
+    # one or two further trailing dims (a 3-vector, or a 3x3 matrix). Grow the
+    # mask to match rather than assuming a single trailing axis.
+    while mask.dim() < error.dim():
+        mask = mask[..., None]
+    weight = mask.expand_as(error).to(error.dtype)
+    return (error * weight).sum() / weight.sum().clamp_min(1)
+
+
+def _masked_mean(values, mask):
+    weight = mask.to(values.dtype)
+    return (values * weight).sum() / weight.sum().clamp_min(1)
+
+
+def winner_take_all(model, output, batch, targets, frame_weights, epsilon,
+                    loss_space: str = "geodesic"):
     """Relaxed WTA: full loss for the best head, epsilon for the rest.
 
     The winner is chosen without gradient -- selection is a discrete decision,
     and backpropagating through it would just be a soft-min by another name.
     """
     stack = model.final_kabsch.stack
+    # A direct head's `stack` is projected from a detached raw matrix, so the
+    # loss MUST consume `raw_stack` or nothing reaches the head at all. This is
+    # precisely the fault that silenced three loss terms in the R1 run.
+    trainable = getattr(model.final_kabsch, "raw_stack", None)
+    if trainable is None:
+        trainable = stack
     heads = stack.shape[1]
     if stack.shape[0] != 1:
         raise ValueError(
@@ -134,27 +239,34 @@ def winner_take_all(model, output, batch, targets, frame_weights, epsilon):
             f"protocol); got batch {stack.shape[0]}. Per-sample winners would "
             "need the loss to stop reducing over the batch."
         )
+    def rotation_loss(index):
+        if loss_space == "matrix":
+            return matrix_space_loss(
+                trainable[:, index], output, batch, targets, frame_weights,
+            )
+        return two_pass_physical_loss(
+            replace(output, rotation=trainable[:, index]),
+            batch, targets, rotation_frame_weights=frame_weights,
+        ).total
+
     if heads == 1:
-        result = two_pass_physical_loss(
-            output, batch, targets, rotation_frame_weights=frame_weights,
-        )
-        return result.total, result
+        if loss_space == "geodesic":
+            result = two_pass_physical_loss(
+                output, batch, targets, rotation_frame_weights=frame_weights,
+            )
+            return result.total, result
+        return rotation_loss(0), None
 
     with torch.no_grad():
         winner = int(per_head_error(stack, targets, batch).argmin())
 
     share = epsilon / (heads - 1)
-    total, winning = None, None
+    total = None
     for index in range(heads):
         weight = (1.0 - epsilon) if index == winner else share
-        result = two_pass_physical_loss(
-            replace(output, rotation=stack[:, index]),
-            batch, targets, rotation_frame_weights=frame_weights,
-        )
-        total = weight * result.total if total is None else total + weight * result.total
-        if index == winner:
-            winning = result
-    return total, winning
+        term = weight * rotation_loss(index)
+        total = term if total is None else total + term
+    return total, None
 
 
 @torch.no_grad()
@@ -168,6 +280,12 @@ def mixture_metrics(model, batches, targets_cache, device=None):
     was_training = model.training
     model.eval()
     committed = best = spread = 0.0
+    # E17 found the five heads spanning 36.8 to 72.5 deg: a couple of good ones
+    # and several far worse than the single-head baseline. A rising best-of-K
+    # could therefore come from ADDING BAD HEADS rather than from covering the
+    # outcome distribution, and min alone cannot tell those apart. Recording the
+    # per-head profile makes the dose-response readable.
+    profile = None
     count = 0
     for batch, targets in zip(batches, targets_cache):
         if device is not None:
@@ -183,6 +301,8 @@ def mixture_metrics(model, batches, targets_cache, device=None):
         )
         errors = per_head_error(stack, targets, batch) * DEG
         best += float(errors.min())
+        ranked = errors.sort().values
+        profile = ranked if profile is None else profile + ranked
         if heads > 1:
             pairwise = rotation_geodesic(
                 stack[:, :, None], stack[:, None, :],
@@ -199,8 +319,13 @@ def mixture_metrics(model, batches, targets_cache, device=None):
     if was_training:
         model.train()
     denominator = max(count, 1)
+    ranked = (
+        [float(v) / denominator for v in profile] if profile is not None
+        else []
+    )
     return (
         committed / denominator, best / denominator, spread / denominator,
+        ranked,
     )
 
 
@@ -218,6 +343,15 @@ def main() -> None:
                         help="matched across arms; steps = passes * episodes")
     parser.add_argument("--max-steps", type=int, default=12000)
     parser.add_argument("--blocks", type=int, default=4)
+    parser.add_argument("--rotation-head", default="kabsch",
+                        choices=("kabsch", "direct9d"),
+                        help="direct9d regresses an unconstrained matrix and "
+                             "projects only at inference")
+    parser.add_argument("--loss-space", default="geodesic",
+                        choices=("geodesic", "matrix"),
+                        help="matrix puts every rotation term in Frobenius "
+                             "space so both heads share one objective; "
+                             "required for a fair direct9d comparison")
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--epsilon", type=float, default=0.05,
                         help="relaxed-WTA share for the losing heads; 0 is "
@@ -290,7 +424,7 @@ def main() -> None:
                  else min(len(batches), args.curve_episodes))
         steps = min(args.passes_per_episode * size, args.max_steps)
         seed_all(args.seed)
-        model = build(config, device, heads, args.blocks)
+        model = build(config, device, heads, args.blocks, args.rotation_head)
         model.gradient_checkpointing = args.gradient_checkpointing == "on"
         parameters = sum(p.numel() for p in model.parameters())
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
@@ -299,7 +433,8 @@ def main() -> None:
         interval = args.check_every or max(200, steps // 24)
         curve, best_committed, stale = [], float("inf"), 0
         learning_rate, reductions, start_step = args.lr, 0, 0
-        resume_path = checkpoint_dir / f"resume_K{heads}_N{size}.pt"
+        tag = f"K{heads}_N{size}_{args.rotation_head}_{args.loss_space}"
+        resume_path = checkpoint_dir / f"resume_{tag}.pt"
         state = None
         if args.resume == "auto" and resume_path.exists():
             try:
@@ -309,8 +444,13 @@ def main() -> None:
                 print(f"    unreadable resume state ({type(error).__name__}); "
                       f"starting fresh", flush=True)
                 state = None
-        if state is not None and state.get("heads") == heads \
-                and state.get("episodes") == size:
+        compatible = (
+            state is not None and state.get("heads") == heads
+            and state.get("episodes") == size
+            and state.get("rotation_head", "kabsch") == args.rotation_head
+            and state.get("loss_space", "geodesic") == args.loss_space
+        )
+        if compatible:
             model.load_state_dict(state["model"])
             optimizer.load_state_dict(state["optimizer"])
             start_step = int(state["step"])
@@ -339,7 +479,7 @@ def main() -> None:
             optimizer.zero_grad(set_to_none=True)
             total, _ = winner_take_all(
                 model, model(**model_inputs(batch)), batch, targets,
-                frame_weights, args.epsilon,
+                frame_weights, args.epsilon, args.loss_space,
             )
             total.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -347,11 +487,11 @@ def main() -> None:
             executed = step + 1
 
             if (step + 1) % interval == 0 or _INTERRUPTED["flag"]:
-                fit, fit_best, fit_spread = mixture_metrics(
+                fit, fit_best, fit_spread, _ = mixture_metrics(
                     model, batches[:probe], targets_cache[:probe],
                     None if cache_device == device else device,
                 )
-                held, held_best, held_spread = mixture_metrics(
+                held, held_best, held_spread, held_profile = mixture_metrics(
                     model, validation_batches, validation_targets,
                 )
                 curve.append({
@@ -362,6 +502,7 @@ def main() -> None:
                     "validation_error_degrees": held,
                     "validation_min_error_degrees": held_best,
                     "mode_spread_degrees": held_spread,
+                    "per_head_degrees": held_profile,
                     "lr": learning_rate,
                     "elapsed_minutes": (time.time() - start) / 60.0,
                 })
@@ -384,6 +525,8 @@ def main() -> None:
                     "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "step": step + 1, "heads": heads, "episodes": size,
+                    "rotation_head": args.rotation_head,
+                    "loss_space": args.loss_space,
                     "curve": curve, "best_committed": best_committed,
                     "stale": stale, "lr_reductions": reductions,
                     "lr": learning_rate,
@@ -392,15 +535,17 @@ def main() -> None:
                     stop_reason = "interrupted"
                     break
 
-        fit, fit_best, fit_spread = mixture_metrics(
+        fit, fit_best, fit_spread, _ = mixture_metrics(
             model, batches[:probe], targets_cache[:probe],
             None if cache_device == device else device,
         )
-        held, held_best, held_spread = mixture_metrics(
+        held, held_best, held_spread, held_profile = mixture_metrics(
             model, validation_batches, validation_targets,
         )
         return {
             "heads": heads,
+            "rotation_head": args.rotation_head,
+            "loss_space": args.loss_space,
             "curve_episodes": probe,
             "episodes": size,
             "parameters": parameters,
@@ -414,6 +559,13 @@ def main() -> None:
             "validation_error_degrees": held,
             "validation_min_error_degrees": held_best,
             "mode_spread_degrees": held_spread,
+            # Sorted best-to-worst mean error of each head. A wide profile with
+            # a good minimum means the mixture is winning by breadth, not by
+            # covering outcomes -- read this before believing a dose-response.
+            "per_head_degrees": held_profile,
+            "validation_worst_head_degrees": (
+                held_profile[-1] if held_profile else float("nan")
+            ),
             "fit_mode_spread_degrees": fit_spread,
             "curve": curve,
             "elapsed_minutes": (time.time() - start) / 60.0,
@@ -421,8 +573,18 @@ def main() -> None:
 
     for heads in head_counts:
         results.append(run_cell(heads))
+        # `complete` is what the stage launcher checks to decide whether to
+        # skip this cell on a restart. It must be true only when every
+        # requested cell actually finished -- an interrupted cell has to stay
+        # rerunnable, or a lab restart silently freezes a partial result.
+        finished = (
+            not _INTERRUPTED["flag"]
+            and len(results) == len(head_counts)
+            and all(r["stop_reason"] != "interrupted" for r in results)
+        )
         atomic_write_text(output_path, json.dumps({
             "probe": "e15_mixture_head",
+            "complete": finished,
             "question": "does a K-way winner-take-all head escape the "
                         "43-45 deg validation plateau?",
             "seed": args.seed,

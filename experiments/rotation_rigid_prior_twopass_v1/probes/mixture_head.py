@@ -62,6 +62,18 @@ from torch import Tensor, nn
 from dino_mechanics_memory.rotation_kabsch import weighted_kabsch
 
 
+def project_to_so3(matrix: Tensor) -> Tensor:
+    """SVD retraction onto SO(3), the maximum-likelihood projection under
+    isotropic noise. Done on CPU so MPS and CPU agree bit for bit."""
+    device = matrix.device
+    u, _, vh = torch.linalg.svd(matrix.cpu())
+    correction = torch.ones(*matrix.shape[:-2], 3, dtype=matrix.dtype)
+    correction[..., -1] = torch.where(
+        torch.linalg.det(u @ vh) < 0, -1.0, 1.0,
+    )
+    return (u @ torch.diag_embed(correction) @ vh).to(device)
+
+
 def chordal_mean(rotation: Tensor) -> Tensor:
     """Frechet mean under the chordal metric: average, then project to SO(3).
 
@@ -71,19 +83,7 @@ def chordal_mean(rotation: Tensor) -> Tensor:
     """
     if rotation.shape[1] == 1:
         return rotation[:, 0]
-    average = rotation.mean(1)
-    # SVD projection is the maximum-likelihood retraction onto SO(3) under
-    # isotropic noise. On MPS torch.linalg.svd falls back to CPU; doing it in
-    # float32 on CPU explicitly keeps the result identical across devices.
-    device = average.device
-    u, _, vh = torch.linalg.svd(average.cpu())
-    correction = torch.ones(
-        *average.shape[:-2], 3, dtype=average.dtype,
-    )
-    correction[..., -1] = torch.where(
-        torch.linalg.det(u @ vh) < 0, -1.0, 1.0,
-    )
-    return (u @ torch.diag_embed(correction) @ vh).to(device)
+    return project_to_so3(rotation.mean(1))
 
 
 class MixtureKabschRotation(nn.Module):
@@ -124,6 +124,9 @@ class MixtureKabschRotation(nn.Module):
             nn.init.normal_(confidence.weight, std=init_scale)
             nn.init.zeros_(confidence.bias)
         self.stack: Tensor | None = None
+        # Per-head confidences, kept so E17 can ask whether the model has any
+        # internal signal about which of its own answers to trust.
+        self.confidence_stack: Tensor | None = None
 
     def forward(
         self, physical_hidden: Tensor, reference_shape: Tensor,
@@ -152,8 +155,93 @@ class MixtureKabschRotation(nn.Module):
             offsets.append(offset)
             confidences.append(confidence)
         self.stack = torch.stack(rotations, 1)
+        self.confidence_stack = torch.stack(confidences, 1)
         return (
             chordal_mean(self.stack),
             torch.stack(offsets, 1).mean(1),
             torch.stack(confidences, 1).mean(1),
+        )
+
+
+class MixtureDirect9DRotation(nn.Module):
+    """K unconstrained 3x3 matrices from one shared body.
+
+    The direct counterpart of MixtureKabschRotation, for the Stage 3 cell that
+    crosses the pose head against the objective. Keeps SVD off the training
+    graph exactly as the single-head Direct9D does -- `stack` is projected from
+    a DETACHED raw matrix and is for metrics and winner selection only, while
+    `raw_stack` stays differentiable and is what the loss must consume.
+
+    Why a mixture of direct heads is worth testing at all: squared Frobenius on
+    an unconstrained matrix has E[R] as its exact minimiser, so a SINGLE direct
+    head is the purest possible mean-estimator -- which is why the R1 run landed
+    it at 46.7, right on the chordal mean. Under a winner-take-all objective
+    that pathology should disappear, because no head is being asked for a mean.
+    That is the prediction Stage 3 exists to test.
+    """
+
+    contract_version = "mixture_direct_9d_absolute_rotation_v1"
+
+    def __init__(
+        self, physical_dim: int = 128, hidden_dim: int = 128,
+        heads: int = 5, init_scale: float = 1e-3,
+    ):
+        super().__init__()
+        self.heads = int(heads)
+        self.body = nn.Sequential(
+            nn.LayerNorm(physical_dim + 7),
+            nn.Linear(physical_dim + 7, hidden_dim), nn.SiLU(),
+            nn.Linear(hidden_dim, hidden_dim), nn.SiLU(),
+        )
+        self.matrix = nn.ModuleList(
+            nn.Linear(hidden_dim, 9) for _ in range(self.heads)
+        )
+        for index, layer in enumerate(self.matrix):
+            # Every head starts at the identity rotation, with a small random
+            # perturbation so the K heads are distinguishable functions. Exactly
+            # zero would make their gradients identical forever.
+            nn.init.normal_(layer.weight, std=init_scale)
+            with torch.no_grad():
+                layer.bias.copy_(torch.eye(3).reshape(-1))
+                if index:
+                    layer.bias.add_(torch.randn(9) * init_scale)
+        self.stack: Tensor | None = None
+        self.raw_stack: Tensor | None = None
+        self.confidence_stack: Tensor | None = None
+
+    def forward(
+        self, physical_hidden: Tensor, reference_shape: Tensor,
+        observed_step: Tensor, floor_gap: Tensor, point_mask: Tensor,
+        radius: Tensor,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        frames = physical_hidden.shape[1]
+        normalized_reference = reference_shape / radius[:, None, None]
+        normalized_step = observed_step / radius[:, None, None]
+        features = torch.cat((
+            physical_hidden,
+            normalized_reference[:, None].expand(-1, frames, -1, -1),
+            normalized_step[:, None].expand(-1, frames, -1, -1),
+            floor_gap[..., None] / radius[:, None, None, None],
+        ), -1)
+        hidden = self.body(features)
+        weight = point_mask[:, None, :, None].to(hidden.dtype)
+        pooled = (hidden * weight).sum(2) / weight.sum(2).clamp_min(1)
+
+        raw = torch.stack(
+            [layer(pooled).reshape(*pooled.shape[:-1], 3, 3)
+             for layer in self.matrix], 1,
+        )
+        self.raw_stack = raw
+        self.stack = project_to_so3(raw.detach())
+        self.confidence_stack = point_mask[:, None, None].expand(
+            -1, self.heads, frames, -1,
+        ).to(hidden.dtype)
+        offset = torch.zeros(
+            *physical_hidden.shape[:-1], 3,
+            device=physical_hidden.device, dtype=physical_hidden.dtype,
+        )
+        return (
+            chordal_mean(self.stack),
+            offset,
+            point_mask[:, None].expand(-1, frames, -1).to(hidden.dtype),
         )

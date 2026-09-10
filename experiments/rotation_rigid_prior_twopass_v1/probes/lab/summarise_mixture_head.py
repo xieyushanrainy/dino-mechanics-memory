@@ -53,6 +53,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("results", type=Path,
                         help="e15_mixture_head.json (lab) or results.json (local)")
+    # Without this the verdict is not entitled to an opinion: min-over-K is a
+    # biased statistic, and only the null curve says how much of the gain is
+    # order statistics rather than learning.
+    parser.add_argument("--null", type=Path, default=None,
+                        help="null_control.json from e15_null_control.py")
     args = parser.parse_args()
     rows = load(args.results)
     control = next((r for r in rows if r["heads"] == 1), None)
@@ -115,9 +120,38 @@ def main() -> None:
         print(f"    K={row['heads']}: best-of-K {trend(row['curve'], 'validation_min_error_degrees')}"
               f", committed {trend(row['curve'], 'validation_error_degrees')}")
 
-    # 3. A dose-response in K is the strong form of the evidence.
+    # 3. Against the null: what would jitter of the same width have bought?
+    null = None
+    if args.null is not None and args.null.is_file():
+        null = json.loads(args.null.read_text())
+        print("\n  AGAINST THE NULL (random jitter at matched spread)")
+        for row in live:
+            spread = row["mode_spread_degrees"]
+            nearest = min(null["curve"],
+                          key=lambda c: abs(c["spread_degrees"] - spread))
+            margin = nearest["best_of_k_degrees"] - row["validation_min_error_degrees"]
+            print(f"    K={row['heads']}: spread {spread:.1f} -> jitter null "
+                  f"{nearest['best_of_k_degrees']:.2f} "
+                  f"(at spread {nearest['spread_degrees']:.1f}); "
+                  f"mixture is {margin:+.2f} deg vs the null")
+            row["_null_margin"] = margin
+    else:
+        print("\n  NO NULL CONTROL SUPPLIED -- pass --null to make the verdict "
+              "meaningful.\n  min-over-K is biased; a gain over the single head "
+              "is not by itself evidence.")
+
+    # 4. A dose-response in K is the strong form of the evidence.
     print("\n  VERDICT")
     best = max(gains, key=lambda g: g[1])
+    margins = [r.get("_null_margin") for r in live if "_null_margin" in r]
+    if null is not None and margins and max(margins) < 1.0:
+        print("    ARTEFACT. Best-of-K does not beat random jitter of the same")
+        print("    spread, so the gain over the single head is order statistics,")
+        print("    not learned structure. R2a does NOT support mean collapse.")
+        return
+    if null is not None and margins:
+        print(f"    Clears the jitter null by {max(margins):.2f} deg, so the")
+        print("    diversity is structured rather than merely wide.")
     monotone = len(gains) > 1 and all(
         gains[i][1] <= gains[i + 1][1] + 0.2 for i in range(len(gains) - 1)
     )
