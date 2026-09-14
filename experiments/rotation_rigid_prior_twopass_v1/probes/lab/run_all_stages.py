@@ -117,19 +117,45 @@ def stage_plan(stage: int, dataset: str, manifest: str, config: str,
             Path(args_runs_root) / "stage2" / "cells" / "K1" / "checkpoints"
             / "resume_K1_N1584_kabsch_geodesic.pt"
         )
-        return [
-            cell(f"flow_w{width}", f"{PROBE}.e18_flow_head",
-                 common + ["--trunk-checkpoint", trunk,
-                           "--episodes", ALL_EPISODES,
-                           "--passes-per-episode", passes,
-                           "--max-steps", "40000", "--lr", "3e-4",
-                           "--width", str(width), "--flow-blocks", "4",
-                           "--samples", "8", "--flow-steps", "16",
-                           "--validation-episodes", "64",
-                           "--warmup", "500", "--min-lr", "3e-5",
-                           "--resume", "auto"])
-            for width in (128, 256)
-        ]
+        #
+        # FROZEN AND UNFROZEN RUN AS PARALLEL ARMS, not in sequence. The trunk
+        # was trained to emit ONE pose -- the collapsed mean -- so its features
+        # may simply not carry the information that distinguishes "topples left"
+        # from "topples right": under its own objective that distinction was
+        # noise to be averaged away. If so, a frozen arm fails because the
+        # conditioning is impoverished, NOT because generative modelling does
+        # not work here, and those two are indistinguishable from the frozen arm
+        # alone. Gating the unfrozen arm behind the frozen one's success would
+        # therefore let an impoverished-features failure kill the stage before
+        # the ambiguity was ever resolved.
+        arms = []
+        for width in (128, 256):
+            base = common + [
+                "--trunk-checkpoint", trunk,
+                "--episodes", ALL_EPISODES, "--passes-per-episode", passes,
+                "--max-steps", "40000", "--lr", "3e-4",
+                "--width", str(width), "--flow-blocks", "4",
+                "--samples", "8", "--flow-steps", "16",
+                "--validation-episodes", "64",
+                "--warmup", "500", "--min-lr", "3e-5", "--resume", "auto",
+            ]
+            arms.append(cell(f"flow_w{width}_frozen",
+                             f"{PROBE}.e18_flow_head", base))
+        # One unfrozen arm at the larger width: enough to answer "do the
+        # features bind?" without doubling the whole stage.
+        arms.append(cell(
+            "flow_w256_unfrozen", f"{PROBE}.e18_flow_head",
+            common + [
+                "--trunk-checkpoint", trunk,
+                "--episodes", ALL_EPISODES, "--passes-per-episode", passes,
+                "--max-steps", "40000", "--lr", "3e-4",
+                "--width", "256", "--flow-blocks", "4",
+                "--samples", "8", "--flow-steps", "16",
+                "--validation-episodes", "64",
+                "--warmup", "500", "--min-lr", "3e-5", "--resume", "auto",
+                "--unfreeze-trunk",
+            ]))
+        return arms
     if stage == 4:
         # Second seed for the R1 run's contact-token effect (+0.56 deg on one
         # seed, against a project history of +-0.3 deg swings that were noise).
