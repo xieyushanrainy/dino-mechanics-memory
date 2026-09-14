@@ -69,7 +69,8 @@ def cell(name, module, extra):
 
 
 def stage_plan(stage: int, dataset: str, manifest: str, config: str,
-               device: str, passes: str, seed: str) -> list[dict]:
+               device: str, passes: str, seed: str,
+               args_runs_root: str = str(REPO / "runs")) -> list[dict]:
     common = [
         "--dataset", dataset, "--manifest", manifest, "--config", config,
         "--device", device, "--seed", seed,
@@ -100,6 +101,34 @@ def stage_plan(stage: int, dataset: str, manifest: str, config: str,
                  mixture + ["--heads", str(k), "--rotation-head", head,
                             "--loss-space", "matrix"])
             for head in ("kabsch", "direct9d") for k in (1, 5)
+        ]
+    if stage == 5:
+        # Capacity is a MEASURED variable, not a guess. A local smoke run put
+        # 4.99M flow parameters against 32 episodes and overfitted hard
+        # (training loss 0.14, held-out committed pose 73 against the anchor's
+        # own 42.32), so the width that actually suits 1584 episodes is an open
+        # question and both arms are run.
+        #
+        # --trunk-checkpoint is required and must be a K=1 kabsch cell from
+        # stage 2: its pose head IS the anchor the flow predicts residuals on,
+        # and it is loaded strictly so a silently-unloaded head cannot leave the
+        # flow anchored on noise.
+        trunk = str(
+            Path(args_runs_root) / "stage2" / "cells" / "K1" / "checkpoints"
+            / "resume_K1_N1584_kabsch_geodesic.pt"
+        )
+        return [
+            cell(f"flow_w{width}", f"{PROBE}.e18_flow_head",
+                 common + ["--trunk-checkpoint", trunk,
+                           "--episodes", ALL_EPISODES,
+                           "--passes-per-episode", passes,
+                           "--max-steps", "40000", "--lr", "3e-4",
+                           "--width", str(width), "--flow-blocks", "4",
+                           "--samples", "8", "--flow-steps", "16",
+                           "--validation-episodes", "64",
+                           "--warmup", "500", "--min-lr", "3e-5",
+                           "--resume", "auto"])
+            for width in (128, 256)
         ]
     if stage == 4:
         # Second seed for the R1 run's contact-token effect (+0.56 deg on one
@@ -175,7 +204,7 @@ def main() -> None:
     parser.add_argument("--config",
                         default=str(REPO / "config/rigid_multiboundary_v2.json"))
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--stages", default="2,3,4",
+    parser.add_argument("--stages", default="2,3,4,5",
                         help="comma-separated, run in the order given")
     parser.add_argument("--passes", default="16",
                         help="passes per episode; 16 matches the R1 run so the "
@@ -202,7 +231,7 @@ def main() -> None:
         seed = args.stage4_seed if stage == 4 else args.seed
         plans[stage] = stage_plan(
             stage, args.dataset, args.manifest, args.config,
-            args.device, args.passes, seed,
+            args.device, args.passes, seed, args.runs_root,
         )
 
     print(f"\n  python  {python}")
