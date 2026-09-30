@@ -265,8 +265,16 @@ def main() -> None:
                            weights_only=False)
         missing, unexpected = trunk.load_state_dict(state["model"], strict=True)
         print("  trunk + pose head loaded (strict)", flush=True)
-    trunk.gradient_checkpointing = False
-    if not args.unfreeze_trunk:
+    # Only the unfrozen arm builds a backward graph through the trunk, and the
+    # spatial graph message tensor is ~1 GB per block, retained per block -- four
+    # blocks is several GB of activations before the flow head is even reached.
+    # E11 hit exactly this and the first unfrozen attempt here OOMed on a 15.6 GB
+    # card shared with another process. Frozen stays off: there is no backward
+    # graph to trade compute against.
+    trunk.gradient_checkpointing = bool(args.unfreeze_trunk)
+    if args.unfreeze_trunk:
+        trunk.train()
+    else:
         trunk.eval()
         for parameter in trunk.parameters():
             parameter.requires_grad_(False)

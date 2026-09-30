@@ -4,7 +4,19 @@
 **Gate status:** PASSED. Stage 2 gave a dose-response clearing the jitter null by
 a margin that grows with K; Stage 3 confirmed the registered head × objective
 interaction. Both conditions in `EXPERIMENT_PLAN_V2.md` §Stage 5 are met.
-**Status:** design only, nothing implemented.
+**Status:** SUPERSEDED by `STAGE5_RESULTS_V1.md` (2026-09-16). Kept as the
+record of what was predicted before the run, because the predictions registered
+in §Metrics are what make the outcome interpretable. Scorecard:
+
+| registered prediction | outcome |
+|---|---|
+| min-over-8 at or below 30.3, clearing its null | **missed** — 33.03, though it clears the null by +19.57 |
+| committed pose stays 42–48 | **held** — 42.86 |
+| predicted spread converges toward 18.6, not 51 | **missed** — ~40, and uncorrelated with true uncertainty |
+| pre-projection plausibility beats the point model | **not measured** — the run was stopped once calibration failed |
+
+Three of four registered predictions were wrong, which is the point of
+registering them.
 
 ---
 

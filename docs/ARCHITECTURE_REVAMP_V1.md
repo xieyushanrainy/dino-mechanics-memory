@@ -1,5 +1,22 @@
 # Architecture revamp v1 — what the literature says about the wall we hit
 
+> **AMENDED 2026-09-16 — R2b withdrawn.** Stage 5 built the generative head this
+> document recommended and it does **not** beat the twenty-line winner-take-all
+> mixture (33.03 vs 30.34 min-over-K), nor is its uncertainty calibrated
+> (Spearman +0.057). See `STAGE5_RESULTS_V1.md`. The recommendation did not
+> survive its own test; §3's R2b should be read as a tested-and-rejected
+> hypothesis, not a plan.
+>
+> R1 was also **wrong as sequenced** — see the correction already noted in
+> `R1_ABSOLUTE_POSE_HEAD_ANALYSIS_V1.md`: the estimator and the objective are not
+> independent faults.
+>
+> What survives from this document: the diagnosis in §2 (mean collapse over a
+> multimodal target), confirmed four ways in
+> `ROTATION_MULTIMODALITY_RESULTS_V1.md`; §2.5's finding that plausibility
+> belongs in refinement rather than a loss; and §2.3's observation that the
+> deployed routing stack is over-granular — untested, since no stage rebuilt it.
+
 **Date:** 2026-09-09
 **Status:** proposal, nothing implemented
 **Inputs:** `ROTATION_BOTTLENECK_PROBE_RESULTS_V1.md`, `ROTATION_CONCLUSIONS_V1.md`,
