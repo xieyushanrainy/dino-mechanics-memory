@@ -45,6 +45,7 @@ from dino_mechanics_memory.training import seed_all
 
 from ..losses import two_pass_physical_loss
 from ..model import RigidPriorTwoPassPhysicalModel
+from .settled_loss import settled_pose_loss
 from .mixture_head import (
     MixtureDirect9DRotation, MixtureKabschRotation, chordal_mean,
 )
@@ -102,6 +103,51 @@ def build(config: V5Config, device, heads: int, blocks: int,
     else:
         raise ValueError(f"unknown rotation head {rotation_head}")
     return model.to(device)
+
+
+class StreamingEpisodes:
+    """List-like view that loads episodes from disk instead of holding them in RAM.
+
+    The cached path keeps every episode resident, which costs 6.68 MB each. That is
+    10.6 GB for the 1584-episode v2 pool and 27.6 GB for v3's 4137 -- enough to push
+    a 48 GB machine into swap, which is how two runs died earlier in this project.
+
+    Streaming costs 97 ms per episode against a 740 ms training step, so about 13%,
+    and bounds memory to one episode. A one-slot cache makes the batch/targets/weights
+    triple for a given index load once rather than three times, since the training
+    loop asks for all three of the same index in succession.
+    """
+
+    def __init__(self, pool, indices, device):
+        self.pool, self.indices, self.device = pool, list(indices), device
+        self._at = None
+        self._value = None
+
+    def __len__(self):
+        return len(self.indices)
+
+    def _load(self, index):
+        if self._at != index:
+            batch = to_device(self.pool[self.indices[index]], self.device)
+            targets, stages = targets_and_stages(batch)
+            self._value = (batch, targets, stages.weights[:, 1:].to(self.device))
+            self._at = index
+        return self._value
+
+    def batch(self, index):
+        return self._load(index)[0]
+
+    def targets(self, index):
+        return self._load(index)[1]
+
+    def weights(self, index):
+        return self._load(index)[2]
+
+    def pairs(self, count=None):
+        """(batch, targets) for the first `count` episodes, for evaluation."""
+        for index in range(min(count or len(self), len(self))):
+            batch, targets, _ = self._load(index)
+            yield batch, targets
 
 
 def to_device(sample, device):
@@ -287,7 +333,9 @@ def mixture_metrics(model, batches, targets_cache, device=None):
     # per-head profile makes the dose-response readable.
     profile = None
     count = 0
-    for batch, targets in zip(batches, targets_cache):
+    source = (batches.pairs(len(batches)) if isinstance(batches, StreamingEpisodes)
+              else zip(batches, targets_cache))
+    for batch, targets in source:
         if device is not None:
             batch, targets = move(batch, device), move(targets, device)
         output = model(**model_inputs(batch))
@@ -367,7 +415,16 @@ def main() -> None:
     parser.add_argument("--lr-patience", type=int, default=3)
     parser.add_argument("--min-lr", type=float, default=3e-5)
     parser.add_argument("--cache", default="auto",
-                        choices=("auto", "cpu", "device"))
+                        choices=("auto", "cpu", "device", "stream"),
+                        help="stream: load episodes from disk instead of holding "
+                             "them in RAM. 13%% slower per step, but caching v3's "
+                             "4137 episodes would need 27.6 GB.")
+    parser.add_argument("--settled-weight", type=float, default=0.0,
+                        help="weight on the differentiable settled-pose term. 0 is "
+                             "the plain objective; >0 trains the model to emit poses "
+                             "that are already at an energy minimum.")
+    parser.add_argument("--settled-steps", type=int, default=120)
+    parser.add_argument("--settled-softness", type=float, default=0.05)
     parser.add_argument("--resume", default="auto", choices=("auto", "off"))
     parser.add_argument("--gradient-checkpointing", default="off",
                         choices=("on", "off"))
@@ -412,13 +469,21 @@ def main() -> None:
             else torch.device("cpu") if args.cache == "cpu"
             else (device if size <= 256 else torch.device("cpu"))
         )
-        batches, targets_cache, weights = [], [], []
-        for sample in subset(train_pool, size):
-            batch = to_device(sample, cache_device)
-            targets, stages = targets_and_stages(batch)
-            batches.append(batch)
-            targets_cache.append(targets)
-            weights.append(stages.weights[:, 1:].to(cache_device))
+        if args.cache == "stream":
+            total = len(train_pool)
+            stride = max(total / size, 1.0)
+            batches = StreamingEpisodes(
+                train_pool, [int(i * stride) for i in range(size)], device,
+            )
+            targets_cache = weights = batches
+        else:
+            batches, targets_cache, weights = [], [], []
+            for sample in subset(train_pool, size):
+                batch = to_device(sample, cache_device)
+                targets, stages = targets_and_stages(batch)
+                batches.append(batch)
+                targets_cache.append(targets)
+                weights.append(stages.weights[:, 1:].to(cache_device))
 
         probe = (len(batches) if args.curve_episodes <= 0
                  else min(len(batches), args.curve_episodes))
@@ -434,6 +499,8 @@ def main() -> None:
         curve, best_committed, stale = [], float("inf"), 0
         learning_rate, reductions, start_step = args.lr, 0, 0
         tag = f"K{heads}_N{size}_{args.rotation_head}_{args.loss_space}"
+        if args.settled_weight > 0:
+            tag += f"_settled{args.settled_weight:g}"
         resume_path = checkpoint_dir / f"resume_{tag}.pt"
         state = None
         if args.resume == "auto" and resume_path.exists():
@@ -449,6 +516,7 @@ def main() -> None:
             and state.get("episodes") == size
             and state.get("rotation_head", "kabsch") == args.rotation_head
             and state.get("loss_space", "geodesic") == args.loss_space
+            and float(state.get("settled_weight", 0.0)) == args.settled_weight
         )
         if compatible:
             model.load_state_dict(state["model"])
@@ -469,18 +537,40 @@ def main() -> None:
               flush=True)
         start, executed, stop_reason = time.time(), start_step, "step_cap"
         for step in range(start_step, steps):
+            # Heartbeat. Validation checks can be an hour apart on a long run, and a
+            # silent log is indistinguishable from a stalled job -- a confusion that
+            # cost most of a day on T8. This makes progress observable, not inferred.
+            if step % 500 == 0 and step > start_step:
+                rate = (time.time() - start) / max(step - start_step, 1)
+                left = (steps - step) * rate / 3600
+                print(f"    .. step {step}/{steps}  {rate:.2f}s/step  "
+                      f"~{left:.1f}h left", flush=True)
             index = step % len(batches)
-            batch = (batches[index] if cache_device == device
-                     else move(batches[index], device))
-            targets = (targets_cache[index] if cache_device == device
-                       else move(targets_cache[index], device))
-            frame_weights = (weights[index] if cache_device == device
-                             else weights[index].to(device))
+            if isinstance(batches, StreamingEpisodes):
+                batch = batches.batch(index)
+                targets = batches.targets(index)
+                frame_weights = batches.weights(index)
+            else:
+                batch = (batches[index] if cache_device == device
+                         else move(batches[index], device))
+                targets = (targets_cache[index] if cache_device == device
+                           else move(targets_cache[index], device))
+                frame_weights = (weights[index] if cache_device == device
+                                 else weights[index].to(device))
             optimizer.zero_grad(set_to_none=True)
+            output = model(**model_inputs(batch))
             total, _ = winner_take_all(
-                model, model(**model_inputs(batch)), batch, targets,
+                model, output, batch, targets,
                 frame_weights, args.epsilon, args.loss_space,
             )
+            if args.settled_weight > 0:
+                # Differentiate THROUGH the settling: the gradient says which way to
+                # nudge the raw pose so that where it SETTLES is right. Not a
+                # stability penalty -- that formulation failed six ways.
+                total = total + args.settled_weight * settled_pose_loss(
+                    output, batch, targets,
+                    steps=args.settled_steps, softness=args.settled_softness,
+                )
             total.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -488,7 +578,9 @@ def main() -> None:
 
             if (step + 1) % interval == 0 or _INTERRUPTED["flag"]:
                 fit, fit_best, fit_spread, _ = mixture_metrics(
-                    model, batches[:probe], targets_cache[:probe],
+                    model,
+                    batches if isinstance(batches, StreamingEpisodes) else batches[:probe],
+                    None if isinstance(batches, StreamingEpisodes) else targets_cache[:probe],
                     None if cache_device == device else device,
                 )
                 held, held_best, held_spread, held_profile = mixture_metrics(
@@ -527,6 +619,7 @@ def main() -> None:
                     "step": step + 1, "heads": heads, "episodes": size,
                     "rotation_head": args.rotation_head,
                     "loss_space": args.loss_space,
+                    "settled_weight": args.settled_weight,
                     "curve": curve, "best_committed": best_committed,
                     "stale": stale, "lr_reductions": reductions,
                     "lr": learning_rate,
@@ -536,7 +629,9 @@ def main() -> None:
                     break
 
         fit, fit_best, fit_spread, _ = mixture_metrics(
-            model, batches[:probe], targets_cache[:probe],
+            model,
+            batches if isinstance(batches, StreamingEpisodes) else batches[:probe],
+            None if isinstance(batches, StreamingEpisodes) else targets_cache[:probe],
             None if cache_device == device else device,
         )
         held, held_best, held_spread, held_profile = mixture_metrics(
