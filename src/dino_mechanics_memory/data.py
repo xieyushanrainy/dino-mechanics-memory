@@ -16,10 +16,22 @@ from .config import MANIFEST_FILE_SHA256, SPLIT_CONTENT_SHA256
 from .provenance import file_sha256, validate_split_manifest
 
 
+# Manifests validated by their own content hash plus a cross-split leakage check,
+# rather than by the frozen file hash the legacy v4.1 path uses. v3 is v2 with the
+# unused eligible rigid objects added to TRAIN only; its validation and test splits
+# are byte-identical to v2, so the sealed test stays sealed.
+SELF_VALIDATING_MANIFESTS = {
+    "dmm_external_force_v1",
+    "dmm_rigid_multiboundary_v2",
+    "dmm_rigid_multiboundary_v3",
+    "dmm_deformation_pure_cohorts_v1_candidate",
+}
+
+
 def load_manifest(path: str | Path) -> dict:
     path = Path(path)
     manifest = json.loads(path.read_text())
-    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2", "dmm_deformation_pure_cohorts_v1_candidate"}:
+    if manifest.get("name") in SELF_VALIDATING_MANIFESTS:
         claimed = manifest.get("manifest_content_sha256")
         content = dict(manifest)
         content.pop("manifest_content_sha256", None)
@@ -45,7 +57,7 @@ def load_manifest(path: str | Path) -> dict:
 def dataset(root: str | Path, manifest: dict, split: str, *, families=None, seed: int = 42, allow_sealed_test: bool = False) -> V41TrajectoryDataset:
     if split == "test" and not allow_sealed_test:
         raise ValueError("sealed test loading requires a separate explicit workflow")
-    if manifest.get("name") in {"dmm_external_force_v1", "dmm_rigid_multiboundary_v2", "dmm_deformation_pure_cohorts_v1_candidate"}:
+    if manifest.get("name") in SELF_VALIDATING_MANIFESTS:
         return RealisticImpulseDataset(
             root, manifest, split, dino_mode="real", seed=seed,
             families=families,
