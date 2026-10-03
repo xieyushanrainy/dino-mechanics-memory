@@ -2,13 +2,38 @@
 """Export renderable trajectories from the BEST pipeline we currently have.
 
 THE PIPELINE, EXACTLY AS E29 MEASURED IT
-  1. the two-pass rigid-prior trunk predicts centre of mass and rotation
+  0. (--pipeline deployed) the frozen global trunk plus the UnifiedSE3ContactCorrectorV3
+     rigid expert -- the project's actual deployed stack, 44.6 deg on rigid
+     validation. (--pipeline probe) the two-pass rigid-prior trunk alone, which is
+     what E24-E33 measured because those needed one trunk held fixed while only the
+     head varied. The probe trunk scores ~50.9 and is NOT the better model; use
+     `deployed` for anything meant to show what the project produces.
+  1. the chosen model predicts centre of mass and rotation
   2. the deterministic non-penetration safeguard seats every frame on the plane
-  3. at RESTING frames only, the pose rolls downhill on seated centre-of-mass
-     height until it reaches a physical minimum                       (E27)
-  4. any resting frame still unsupported gets the momentum-and-noise variant,
+  3. the resting segment is settled ONCE and the result shared by every resting
+     frame, so the segment is a single pose                           (E27)
+  4. if that pose is still unsupported it gets the momentum-and-noise variant,
      which escapes balanced poses -- stationary points where the height
      gradient vanishes                                                (E29)
+
+WHY ONCE AND NOT PER FRAME
+Settling each resting frame independently was the first implementation and it is
+wrong. Adjacent frames start from marginally different predicted poses, and because
+the energy landscape has several basins a tiny difference sends consecutive frames
+into DIFFERENT minima. Measured frame-to-frame rotation change over the resting
+window:
+
+    raw prediction      0.23-1.62 deg mean,  0.30-9.34 deg max
+    settled per frame   0.80-5.29 deg mean,  5.83-49.24 deg max
+
+The model's own prediction is nearly still; per-frame settling made it 3-10x jumpier
+with single-frame jumps up to 49 deg. The support-margin metric never saw this
+because it scores each frame independently -- the fault is visible only in motion.
+
+A resting object has ONE pose, so the segment gets one settled pose. Jitter inside
+the window is then zero by construction. The remaining discontinuity is the single
+step into the window, which `--ramp-frames` eases in over the preceding frames the
+same way the discrete stable-pose projection does.
 
 On 104 validation episodes this takes physically impossible resting poses from
 69% to 0% while rotation error FALLS 1.63 deg. Step 3 is deliberately restricted
@@ -56,7 +81,12 @@ from dino_mechanics_memory.training import seed_all
 
 from experiments.angular_contact_expert_v1.support_polygon import frame_margin
 
+from dino_mechanics_memory.staging import freeze
+from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
+from dino_mechanics_memory.unified_contact_corrector import UnifiedSE3ContactCorrectorV3
+
 from .e15_mixture_head import build
+from .e26_endpoint_first import slerp
 from .e27_energy_refine import settle
 
 DEG = 180.0 / math.pi
@@ -98,10 +128,19 @@ def seat(com, rotation, shape, point_mask, boundaries, normal, frames):
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    for name in ("dataset", "manifest", "checkpoint", "uid", "output"):
+    for name in ("dataset", "manifest", "uid", "output"):
         parser.add_argument(f"--{name}", required=True)
+    parser.add_argument("--checkpoint", help="required for --pipeline probe")
     parser.add_argument("--config",
                         default="experiments/rotation_rigid_prior_twopass_v1/config.json")
+    parser.add_argument("--pipeline", choices=("probe", "deployed"), default="probe",
+                        help="deployed: frozen global trunk + V3 rigid expert, the "
+                             "project's actual stack. probe: the two-pass trunk "
+                             "alone, which E24-E33 measured.")
+    parser.add_argument("--global-checkpoint",
+                        default="runs/official_rigid_multiboundary_v2/global/seed42/best.pt")
+    parser.add_argument("--linear-checkpoint",
+                        default="runs/official_rigid_multiboundary_v2/linear_contact/seed42/best.pt")
     parser.add_argument("--rollouts", default="0")
     parser.add_argument("--environment", default="floor")
     parser.add_argument("--split", default="validation",
@@ -109,6 +148,15 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--rest-window", type=int, default=10)
+    parser.add_argument("--settle-mode", choices=("once", "per-frame"),
+                        default="once",
+                        help="once: one settled pose for the whole resting segment "
+                             "(no jitter by construction). per-frame: the original, "
+                             "which basin-hops between adjacent frames.")
+    parser.add_argument("--ramp-frames", type=int, default=5,
+                        help="ease the correction in over this many frames before "
+                             "rest onset, as the discrete projection does; 0 to "
+                             "step straight into it")
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--rate", type=float, default=0.05)
     parser.add_argument("--acknowledge-sealed-test", action="store_true")
@@ -119,13 +167,26 @@ def main() -> None:
     device = torch.device(args.device)
     manifest = load_manifest(args.manifest)
     config = V5Config.from_dict(json.loads(Path(args.config).read_text()))
-    state = torch.load(args.checkpoint, map_location=device, weights_only=False)
     seed_all(args.seed)
-    model = build(config, device, int(state.get("heads", 1)),
-                  config.model.blocks, "kabsch")
-    model.load_state_dict(state["model"], strict=True)
-    model.gradient_checkpointing = False
-    model.eval()
+    expert = None
+    if args.pipeline == "deployed":
+        model, _ = build_shared_modules(config, device)
+        load_v5_stage(model, args.global_checkpoint, "shared_global", device)
+        freeze(model); model.eval()
+        expert = UnifiedSE3ContactCorrectorV3(
+            config.model.hidden_dim, boundary_top_k=config.model.boundary_top_k,
+        ).to(device)
+        expert.load_state_dict(torch.load(
+            args.linear_checkpoint, map_location=device, weights_only=False,
+        )["model"], strict=True)
+        expert.eval(); freeze(expert)
+    else:
+        state = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        model = build(config, device, int(state.get("heads", 1)),
+                      config.model.blocks, "kabsch")
+        model.load_state_dict(state["model"], strict=True)
+        model.gradient_checkpointing = False
+        model.eval()
 
     source = dataset(args.dataset, manifest, args.split, families=("rigid",),
                      seed=args.seed,
@@ -140,6 +201,21 @@ def main() -> None:
         with torch.no_grad():
             targets, _ = targets_and_stages(batch)
             output = model(**model_inputs(batch))
+            if expert is not None:
+                # The deployed stack: the expert refines the frozen trunk's pose
+                # using the boundary graph, exactly as evaluate_projection does.
+                shape_e, observed_com, radius_e = centered_reference(
+                    batch["x1"], batch["input_mask"],
+                )
+                boundaries_e = (
+                    {k: batch[k] for k in BOUNDARY_KEYS}
+                    if all(k in batch for k in BOUNDARY_KEYS)
+                    else floor_as_boundary(batch["floor_z"])
+                )
+                output = expert(
+                    output.com, output.rotation, shape_e, output.physical_hidden,
+                    batch["input_mask"], radius_e, observed_com, **boundaries_e,
+                )
         boundaries = (
             {k: batch[k] for k in BOUNDARY_KEYS}
             if all(k in batch for k in BOUNDARY_KEYS)
@@ -177,16 +253,51 @@ def main() -> None:
 
         best_rotation = output.rotation.clone().double()
         kicked = 0
-        for frame in rest:
-            start = output.rotation[0, frame].double()
+        if args.settle_mode == "per-frame":
+            for frame in rest:
+                start = output.rotation[0, frame].double()
+                refined = settle(cloud, start, None, normal, None,
+                                 steps=args.steps, rate=args.rate)
+                if margin_at(refined, base_com[frame].double()) > 0:
+                    refined = settle(cloud, start, None, normal, None,
+                                     steps=args.steps, rate=args.rate,
+                                     momentum=0.9, temperature=0.05)
+                    kicked += 1
+                best_rotation[0, frame] = refined
+        else:
+            # Settle the LAST resting frame -- the object's final state -- and give
+            # that one pose to the whole segment.
+            anchor = int(rest[-1])
+            start = output.rotation[0, anchor].double()
             refined = settle(cloud, start, None, normal, None,
                              steps=args.steps, rate=args.rate)
-            if margin_at(refined, base_com[frame].double()) > 0:
+            if margin_at(refined, base_com[anchor].double()) > 0:
                 refined = settle(cloud, start, None, normal, None,
                                  steps=args.steps, rate=args.rate,
                                  momentum=0.9, temperature=0.05)
-                kicked += 1
-            best_rotation[0, frame] = refined
+                kicked = 1
+            for frame in rest:
+                best_rotation[0, frame] = refined
+            # Ease into it over the frames before rest, so the trajectory does not
+            # step. Geodesic interpolation from each frame's own predicted pose to
+            # the settled one, which leaves the bounce phase itself untouched at
+            # fraction 0.
+            if args.ramp_frames > 0:
+                onset = int(rest[0])
+                span = [f for f in range(max(onset - args.ramp_frames, 0), onset)
+                        if valid[f]]
+                # Reach the settled pose ON the last ramp frame, so the step into
+                # the resting window is zero. An earlier version used
+                # (index+1)/(len+1), which stopped at 5/6 and left ~17% of the
+                # correction -- 8.1 deg on a 48 deg correction -- as a single jump
+                # at the boundary.
+                for index, frame in enumerate(span):
+                    fraction = (index + 1) / len(span)
+                    path = slerp(output.rotation[0, frame].cpu().numpy(),
+                                 refined.numpy(), np.array([fraction]))
+                    best_rotation[0, frame] = torch.as_tensor(
+                        path[0], dtype=best_rotation.dtype,
+                    )
         with torch.no_grad():
             best_com, best_position, _ = seat(
                 output.com, best_rotation.float(), shape, batch["input_mask"],
@@ -194,6 +305,27 @@ def main() -> None:
             )
 
         # --- what changed, on the metrics the claim rests on ---------------
+        def jitter(rotation):
+            """Frame-to-frame rotation change, in degrees, over the resting window
+            AND the step into it.
+
+            Measuring only inside the window hides the boundary: an early version
+            of the ramp left 8.1 deg in that single step while reading 0.08 deg
+            within the window. A settled trajectory should be smooth across both.
+            """
+            frames_ = list(rest)
+            if frames_ and frames_[0] > 0:
+                frames_ = [frames_[0] - 1] + frames_   # include the step in
+            if len(frames_) < 2:
+                return 0.0, 0.0
+            steps_ = [
+                float(rotation_geodesic(
+                    rotation[0, a].float()[None], rotation[0, b].float()[None],
+                ) * DEG)
+                for a, b in zip(frames_[:-1], frames_[1:])
+            ]
+            return float(np.mean(steps_)), float(np.max(steps_))
+
         def report(rotation, com):
             margins = [margin_at(rotation[0, f].double(), com[f].double())
                        for f in rest]
@@ -206,13 +338,34 @@ def main() -> None:
         before = report(output.rotation, base_com)
         after = report(best_rotation.float(), best_com)
 
+        # The ramp rewrites frames OUTSIDE the resting window, and E29 measured that
+        # correcting during contact costs accuracy. Report the error on exactly
+        # those frames, for the raw model and after the ramp, so the trade is
+        # visible rather than hidden by a metric that only looks at rest.
+        ramp_zone = [f for f in range(max(int(rest[0]) - args.ramp_frames, 0),
+                                      int(rest[0])) if valid[f]]
+        def zone_error(rotation):
+            if not ramp_zone:
+                return float("nan")
+            return float(np.mean([
+                float(rotation_geodesic(rotation[0, f].float()[None],
+                                        targets.rotation[0, f][None]) * DEG)
+                for f in ramp_zone
+            ]))
+        zone_before = zone_error(output.rotation)
+        zone_after = zone_error(best_rotation.float())
+        jitter_before = jitter(output.rotation)
+        jitter_after = jitter(best_rotation.float())
+
         dt = float(batch["dt"][0].cpu())
         point_active = np.broadcast_to(mask_np, (1, frames, len(mask_np))).copy()
         common = {
             "format": "render_trajectory_video_direct_input_v1",
             "uid": args.uid, "split": args.split, "rollout": rollout,
             "environment": args.environment, "time_step_s": dt,
-            "model": "rotation_rigid_prior_twopass (K=1)",
+            "model": ("deployed: frozen global trunk + V3 rigid expert"
+                      if args.pipeline == "deployed"
+                      else "probe: rotation_rigid_prior_twopass (K=1)"),
             "sealed_test_used": args.split == "test",
         }
         folder = root / f"rollout_{rollout:02d}"
@@ -262,12 +415,23 @@ def main() -> None:
             "margin_after": round(after[1], 3),
             "rotation_error_before": round(before[2], 2),
             "rotation_error_after": round(after[2], 2),
+            "settle_mode": args.settle_mode,
+            "jitter_mean_before": round(jitter_before[0], 3),
+            "jitter_max_before": round(jitter_before[1], 3),
+            "jitter_mean_after": round(jitter_after[0], 3),
+            "jitter_max_after": round(jitter_after[1], 3),
+            "ramp_frames": args.ramp_frames,
+            "ramp_zone_frames": len(ramp_zone),
+            "ramp_zone_error_before": round(zone_before, 2),
+            "ramp_zone_error_after": round(zone_after, 2),
         }
         summary.append(row)
         print(f"  rollout {rollout}: unstable {before[0]:.0%} -> {after[0]:.0%}, "
               f"margin {before[1]:+.3f} -> {after[1]:+.3f}, "
-              f"error {before[2]:.1f}° -> {after[2]:.1f}° "
-              f"({kicked} frame(s) needed the kick)", flush=True)
+              f"error {before[2]:.1f}° -> {after[2]:.1f}° | "
+              f"jitter {jitter_before[1]:.2f}° -> {jitter_after[1]:.2f}° max | "
+              f"ramp zone {zone_before:.1f}° -> {zone_after:.1f}° "
+              f"({kicked} kick)", flush=True)
 
     root.mkdir(parents=True, exist_ok=True)
     (root / "summary.json").write_text(json.dumps({
