@@ -1,6 +1,6 @@
 # Where the rotation work stands, and what is left to try
 
-**Date:** 2026-10-02 · **Branch:** `ys/rotationfixattempt` · **Scope:** E1–E32, K1–K7
+**Date:** 2026-10-02 · **Branch:** `ys/rotationfixattempt` · **Scope:** E1–E33, K1–K7
 **Sealed test:** never used for training or model selection.
 
 This is the living register. `ROTATION_FAILURE_CATALOGUE_V1.md` holds the detailed
@@ -80,6 +80,7 @@ Ranked by expected value per hour. **T1–T4 are the current round.**
 |---|---|---|---|---|
 | ~~T1~~ | Energy as a mixture selector (E28) | beat chance **+6.9°** (K=5), oracle agreement 1.9× chance — the first selection signal in the project — but lost to the committed mean | done | **closed** |
 | ~~T1b~~ | Energy as a mixture *weighting* (E31) | +1.28° at K=5 alone, **−1.82° once descent is applied**; both read the same physics | done | **closed, redundant** |
+| ~~E33~~ | Was heading missing, or did the READOUT discard it? | **the readout was not the problem.** E30's mean pool is provably orientation-blind (0.0000 change under a 37° turn), but equivariant readouts recover no more — moment1 never beats the 32.4° prior, moment2 is worse everywhere. Across 4 poolings × 5 budgets + a position-aware control, nothing exceeds ~10% of the 16.16° ceiling | 57 min | **E30 confirmed, my objection refuted** |
 | ~~K6~~ | Is Kubric's multimodality exploitable? | **yes** — best-of-8 **41.57°** clears a matched-spread null by **+15.01°**, and the margin grows with K (+9.96 at K=5). Mean collapse reproduced on a second dataset: committed stays flat at 69–70.5° while best-of-K falls | 93 min | **gate passed** |
 | ~~K7~~ | Flow-matching head on Kubric | **lost to the mixture**, 50.76° vs 41.57° — replicating E18 (33.03 vs 30.34) on a dataset whose conditions favour generation. Clears the null by 5.8° where the mixture clears it by 15.01° | 11 min | **closed** |
 | ~~T2~~ | Circular head on heading (E30) | oracle worth **+16.16°**, but no head recovered >~1.5°; fails across 3 feature sets, 2 head types, 7 budgets | done | **closed at the head level** |
@@ -88,6 +89,29 @@ Ranked by expected value per hour. **T1–T4 are the current round.**
 | ~~T7~~ | Bootstrap the heading floor (E24) | heading 4.4° 95% CI [3.5, 5.4]; intervals do not overlap tilt's | done | **stage A survives** |
 | ~~T8~~ | Train the trunk with a heading-aware objective (E32) | **gate failed.** Held-out heading **+0.00°** (28.67° vs control's 26.79°), held-out full **1.51° worse**, and a frozen readout recovers **less** heading from the heading-trained trunk (−0.21°) than from the control (+0.81°). Term was not inert — gradient ratio **2.133** | done | **closed** |
 | T9 | Von Mises *mixture* on heading | was contingent on T8 changing the representation; it did not | — | **moot** |
+
+### Heading, after E33: not a representation problem
+
+E33 was run to test my own objection that E30 and T8 had read the trunk through a
+mean-pool, which is provably blind to orientation. The objection's premise is true and
+its conclusion is wrong: readouts that CAN see orientation find nothing either, and are
+consistently worse. Three claims now separate cleanly:
+
+| claim | status |
+|---|---|
+| the model **can represent** heading | **true** — its pose head is per-point + weighted Kabsch, no pooling |
+| the trunk's features **carry** heading | **false** — E30, and E33 across four poolings |
+| the model **does not learn** heading | **true** — 27.36° against a 4.4° floor |
+
+The coherent reading is that the trunk is structurally capable and was trained with no
+reason to encode heading: under a pointwise loss the optimum is the conditional mean,
+and resting heading is marginally near-uniform (concentration 0.101), so that mean is
+arbitrary. **Heading is another face of mean collapse, not a separate problem** — and
+mean collapse is closed on the selection side by E16, E17, E28 and E31.
+
+One confound recorded rather than chased: T8's auxiliary head read the same blind
+pooled vector, so a *trained* trunk with an *equivariant* auxiliary head is untested.
+Two independent probes now find nothing, so the prior is against it.
 
 ### Diffusion on Kubric: asked and answered
 
