@@ -12,3 +12,7 @@ runs/
 *.log
 *.pid
 .DS_Store
+
+# Rendered media for the report pages; regenerate with
+# probes/render_best_pipeline.sh (the repo tracks no mp4s).
+docs/reports/media/

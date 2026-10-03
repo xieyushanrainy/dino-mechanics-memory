@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PhysTrace rotation write-ups</title>
+<style>
+:root{color-scheme:light dark;--paper:#F4F4F1;--surface:#fff;--ink:#1B1D19;
+  --soft:#595D55;--faint:#8A8F85;--rule:#D6D7CE;--accent:#4A5D23}
+@media (prefers-color-scheme:dark){:root{--paper:#121310;--surface:#1B1D18;
+  --ink:#E8EAE3;--soft:#A5AA9D;--faint:#787D71;--rule:#31352C;--accent:#A8BE6C}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font:16px/1.6 "Literata",Georgia,serif;padding:0 24px 80px}
+.wrap{max-width:720px;margin:0 auto}
+h1{font-family:"Archivo",system-ui,sans-serif;font-weight:700;font-size:2.1rem;
+  line-height:1.1;letter-spacing:-.02em;margin:64px 0 10px}
+p.lede{color:var(--soft);margin:0 0 34px}
+ul{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:12px}
+a.card{display:block;background:var(--surface);border:1px solid var(--rule);
+  border-left:3px solid var(--accent);padding:16px 18px;text-decoration:none;color:inherit}
+a.card:hover,a.card:focus-visible{border-left-width:6px;outline:none}
+.t{font-family:"Archivo",system-ui,sans-serif;font-weight:600;font-size:1.05rem}
+.d{color:var(--soft);font-size:.92rem;margin-top:3px}
+.note{color:var(--faint);font-size:.84rem;margin-top:30px;
+  font-family:ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>PhysTrace — rotation write-ups</h1>
+<p class="lede">Standalone copies. Open any file directly in a browser; no server and
+no artifact service required.</p>
+<ul>
+  <li><a class="card" href="report.html"><span class="t">The Rotation Plateau Report</span>
+    <span class="d">Full but explained — the mechanism, every attempt that worked or
+    failed, and what both datasets can carry. Start here if you have no context.</span></a></li>
+  <li><a class="card" href="briefing.html"><span class="t">Why Falling Objects Land Wrong</span>
+    <span class="d">The short plain-language version: four highlights, one diagram.</span></a></li>
+  <li><a class="card" href="ledger.html"><span class="t">PhysTrace Rotation Ledger</span>
+    <span class="d">The exhaustive internal register, by experiment number, with the
+    dataset spec sheet.</span></a></li>
+  <li><a class="card" href="rollouts.html"><span class="t">Resting Pose Rollouts</span>
+    <span class="d">Nine rendered videos — prediction, after the fix, ground truth —
+    and the hover failure the metrics missed. Needs the media/ folder beside it.</span></a></li>
+</ul>
+<p class="note">Fonts load from Google Fonts when online and fall back to system faces
+offline. Generated from docs/ROUND2_RESULTS_V1.md, ROTATION_STATE_AND_TO_TRY_V1.md,
+ROTATION_FAILURE_CATALOGUE_V1.md and KUBRIC_DATASET_GAP_ANALYSIS_V1.md.</p>
+</div>
+</body>
+</html>
