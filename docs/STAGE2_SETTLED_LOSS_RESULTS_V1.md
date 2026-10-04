@@ -53,20 +53,63 @@ prediction row, 104 validation episodes, resting window:
 
 Cost of the term: **+0.45° validation, +14% step time, −1pp of impossible poses.**
 
-## Why it probably failed
+> **Correction, 2026-10-04.** Earlier versions of this file said descent fixes poses
+> *while improving* rotation error. That is withdrawn. The improvement was an artifact
+> of including the 20/104 episodes whose object never comes to rest — where the
+> method's premise does not hold, the model is 77.5° wrong, and any stable pose is
+> closer to truth (−3.30°). On the 84 episodes that genuinely rest, descent **costs
+> +0.22°**. See `STAGE3_PROBE_RESULTS_V1.md` §6.
+
+## Why it failed — measured, not guessed
 
 The gradient did reach the trunk — that was gated before the run, finite with norm
 11.2, and the gate itself was fixed after a first version used an objective that is
 constant for any rotation and would have passed regardless.
 
-The likeliest explanation is dilution. The term supervises **one frame of 59**, through
-120 unrolled inner steps, against a loss dominated by the other 58. Arm B also fitted
-its own training data *worse* (24.85 vs 23.99), which is what a weak, noisy extra
-gradient looks like rather than a useful constraint.
+Dilution was my first guess and it is **wrong**. Four candidate mechanisms were
+measured (`e34`, `e35`, `e36`; results in `runs/stage12_v3/`), and the first three are
+refuted outright:
 
-A weight sweep is the obvious retry and is now cheap, the machinery existing. But a
-term that costs 14% and moves 1pp at weight 1.0 is not promising at weight 5, and
-raising it trades against the pose objective that produced the entire real gain.
+| mechanism | prediction | measured | |
+|---|---|---|---|
+| dilution / weight too small | gradient share ≈ 0 | **0.11–0.13** of baseline | refuted |
+| settle map locally flat | Jacobian norm ≈ 0 | **3.0–3.5** (identity = 3.00) | refuted |
+| redundant with pose loss | cosine ≈ +1 | **+0.08 (A), +0.22 (B)** | refuted |
+| direction conflict | cosine stably negative | mean ≈ 0, **sign flips** | not this either |
+
+The term reaches the weights (it touches 98.4% of parameter coordinates), the map it
+differentiates through is well-conditioned, and it is not restating the pose objective.
+
+What the numbers do show is in the **spread**, not the mean. Per-episode the settled
+gradient is live; across episodes it has **no shared direction**:
+
+| | main loss | settled term |
+|---|---|---|
+| pairwise cosine, arm B | **+0.215**, 67% of pairs positive | **−0.015**, 49% positive |
+| pairwise cosine, arm A | +0.060, 53% positive | −0.022, 46% positive |
+
+49% is a coin flip. Which way to correct a pose depends on **which basin that object
+currently sits in and on its own shape** — one object needs more tilt, the next needs
+less — so no single update to shared weights lowers the term for all of them. Summed
+over a minibatch the contributions cancel, leaving variance without systematic signal.
+That is also the real reason arm B fitted its *own training data* worse (24.85 vs
+23.99): a high-variance, zero-mean gradient, which I had misread as dilution.
+
+This is the same selection problem E16/E17/E28/E31 closed twice, arriving in gradient
+form. A weight sweep does not address it — scaling a direction whose cross-episode
+mean is zero scales the variance, not the signal.
+
+**The useful consequence.** Per-episode well-conditioned + no cross-episode consensus
+is precisely the case where an inference-time operation should beat a training-time
+loss. Seated descent is applied per episode, where the signal is informative (Jacobian
+3.4, moves the pose 10–14°, takes 61% → 0% impossible poses). So the
+post-process is not a patch for want of a better idea: the constraint it enforces has
+been measured to have no consistent gradient direction across objects, and therefore
+cannot be absorbed into shared weights by this route.
+
+Caveats: 13 episodes, 78 pairs, one seed; pairs are not independent, so these are read
+as directions, not p-values. Arm A's own main-loss agreement is weak (+0.060), so the
+arm B contrast (+0.215 vs −0.015) is the cleaner of the two.
 
 ## What this settles about the deterministic fix
 
@@ -76,8 +119,14 @@ looked like a jitter. Both halves now have answers:
 - **the jitter was my implementation**, not the method — settling each resting frame
   independently let adjacent frames fall into different basins, up to 49° apart.
   Settling the segment once gives 0.08° inside the window, verified.
-- **the structural alternative does not work.** Descent at inference takes 59% → 0%
-  while *improving* rotation error; training through it does neither.
+- **this particular structural alternative did not work** — narrower than the
+  original wording here claimed. What was tested is one formulation, at one weight
+  (1.0), supervising one frame (the last resting frame), at one seed. Descent at
+  inference takes 61% → 0% impossible poses, at a cost of +0.22° (descent) to
+  +1.07° (descent plus noise-kick); this version of training through it achieves
+  neither the plausibility nor the error. "Putting settling in the model cannot work" is **not**
+  established: stage 3 (rest onset + a single resting pose, the only genuine
+  trunk-structure change in the plan) was never built or run.
 
 So the deterministic post-process stays, and the honest framing is that it is a
 correct, measured refinement rather than a patch covering a modelling failure.

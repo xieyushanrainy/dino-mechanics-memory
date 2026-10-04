@@ -32,6 +32,8 @@ and `gradient_health` below is what answers it, before any training run depends 
 """
 from __future__ import annotations
 
+import math
+
 import torch
 from torch import Tensor
 
@@ -144,3 +146,42 @@ def settled_pose_loss(output, batch, targets, *, rest_window: int = 10,
     )
     # Chordal rather than geodesic: no arccos, and no SVD in the training graph.
     return (settled - targets.rotation[0, frame]).square().sum() / 8.0
+
+
+@torch.enable_grad()
+def settling_sensitivity(cloud: Tensor, rotation: Tensor, normal: Tensor,
+                         steps: int = 120, rate: float = 0.05,
+                         softness: float = 0.05) -> dict:
+    """How much does the SETTLED pose move when the raw pose moves? ||d settle/d R||.
+
+    This is the quantity a weight cannot change, and it separates two explanations of
+    a small training gradient that call for opposite responses:
+
+      weight too small          -> reweighting is the fix, the direction is alive
+      settling locally flat     -> reweighting is useless, because the derivative is
+                                   already ~0 and scaling zero leaves zero
+
+    The second is a real hazard of this design rather than a bug. A descent that
+    CONVERGES maps every start inside a basin to the same minimum, so `settle` is
+    piecewise constant in its input and its derivative vanishes almost everywhere.
+    The better the inner loop works, the less gradient it leaves -- which is exactly
+    the tension between being physically correct and being trainable.
+
+    Reported as the Frobenius norm of the Jacobian, estimated by the gradient of
+    each settled entry, alongside how far the settling actually moved the pose so a
+    flat-because-already-settled case is distinguishable from a flat-because-
+    converged one.
+    """
+    source = rotation.detach().clone().requires_grad_(True)
+    settled = settle_differentiable(cloud, source, normal, steps, rate, softness)
+    total = 0.0
+    for row in range(3):
+        for column in range(3):
+            grad, = torch.autograd.grad(
+                settled[row, column], source, retain_graph=True,
+            )
+            total += float((grad * grad).sum())
+    moved = float(torch.arccos(
+        (((settled.detach() * rotation.detach()).sum() - 1) / 2).clamp(-1, 1)
+    ) * 180 / math.pi)
+    return {"jacobian_norm": math.sqrt(total), "settled_moved_degrees": moved}
