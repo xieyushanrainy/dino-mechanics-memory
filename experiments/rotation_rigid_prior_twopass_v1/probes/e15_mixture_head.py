@@ -316,7 +316,7 @@ def winner_take_all(model, output, batch, targets, frame_weights, epsilon,
 
 
 @torch.no_grad()
-def mixture_metrics(model, batches, targets_cache, device=None):
+def mixture_metrics(model, batches, targets_cache, device=None, limit=None):
     """Committed-pose error, best-of-K error, and spread across heads (degrees).
 
     The spread is the guard against a silent collapse: without it, a flat
@@ -333,7 +333,11 @@ def mixture_metrics(model, batches, targets_cache, device=None):
     # per-head profile makes the dose-response readable.
     profile = None
     count = 0
-    source = (batches.pairs(len(batches)) if isinstance(batches, StreamingEpisodes)
+    # `limit` matters for the streaming view: without it this walked all 4137
+    # training episodes at every check instead of the `curve_episodes` probe,
+    # costing ~20 minutes per check.
+    source = (batches.pairs(limit or len(batches))
+              if isinstance(batches, StreamingEpisodes)
               else zip(batches, targets_cache))
     for batch, targets in source:
         if device is not None:
@@ -419,6 +423,12 @@ def main() -> None:
                         help="stream: load episodes from disk instead of holding "
                              "them in RAM. 13%% slower per step, but caching v3's "
                              "4137 episodes would need 27.6 GB.")
+    parser.add_argument("--save-every", type=int, default=0,
+                        help="write the resume checkpoint every N steps, separately "
+                             "from --check-every. Validation costs a forward pass "
+                             "per held-out episode, so checkpointing often and "
+                             "validating rarely is the cheap way to survive an "
+                             "interruption.")
     parser.add_argument("--settled-weight", type=float, default=0.0,
                         help="weight on the differentiable settled-pose term. 0 is "
                              "the plain objective; >0 trains the model to emit poses "
@@ -557,6 +567,19 @@ def main() -> None:
                            else move(targets_cache[index], device))
                 frame_weights = (weights[index] if cache_device == device
                                  else weights[index].to(device))
+            if (args.save_every and step > start_step
+                    and step % args.save_every == 0):
+                atomic_save({
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "step": step, "heads": heads, "episodes": size,
+                    "rotation_head": args.rotation_head,
+                    "loss_space": args.loss_space,
+                    "settled_weight": args.settled_weight,
+                    "curve": curve, "best_committed": best_committed,
+                    "stale": stale, "lr_reductions": reductions,
+                    "lr": learning_rate,
+                }, resume_path)
             optimizer.zero_grad(set_to_none=True)
             output = model(**model_inputs(batch))
             total, _ = winner_take_all(
@@ -582,6 +605,7 @@ def main() -> None:
                     batches if isinstance(batches, StreamingEpisodes) else batches[:probe],
                     None if isinstance(batches, StreamingEpisodes) else targets_cache[:probe],
                     None if cache_device == device else device,
+                    limit=probe,
                 )
                 held, held_best, held_spread, held_profile = mixture_metrics(
                     model, validation_batches, validation_targets,
@@ -633,6 +657,7 @@ def main() -> None:
             batches if isinstance(batches, StreamingEpisodes) else batches[:probe],
             None if isinstance(batches, StreamingEpisodes) else targets_cache[:probe],
             None if cache_device == device else device,
+            limit=probe,
         )
         held, held_best, held_spread, held_profile = mixture_metrics(
             model, validation_batches, validation_targets,
