@@ -98,6 +98,7 @@ from experiments.angular_contact_expert_v1.stable_pose_projection import (
 )
 from experiments.angular_contact_expert_v1.support_polygon import frame_margin
 
+from .e37_rest_onset import rest_onset
 from .e15_mixture_head import build, to_device
 from .e27_energy_refine import settle
 
@@ -125,8 +126,21 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--episodes", type=int, default=104)
     parser.add_argument("--rest-window", type=int, default=10)
-    parser.add_argument("--window", choices=("rest", "contact"), default="rest",
-                        help="rest: last N frames, matching E27. contact: every "
+    parser.add_argument("--skip-never-rest", action="store_true",
+                        help="drop episodes still moving at the horizon even "
+                        "under --window rest, so the two windows can be "
+                        "compared on the SAME episode set")
+    parser.add_argument("--onset-tolerance", type=float, default=1.0,
+                        help="degrees from the final pose, for --window derived")
+    parser.add_argument("--com-fraction", type=float, default=0.01,
+                        help="COM tolerance as a fraction of radius")
+    parser.add_argument("--window", choices=("rest", "contact", "derived"),
+                        default="rest",
+                        help="rest: last N frames, matching E27. derived: the "
+                        "measured rest onset (E37 found the last-N assumption "
+                        "wrong in 45% of episodes, swallowing a mean 7.4 moving "
+                        "frames, and 21% of episodes never rest at all -- those "
+                        "are SKIPPED here rather than force-settled). contact: every "
                              "frame touching the plane, to test the bounce phase.")
     parser.add_argument("--no-seat", action="store_true",
                         help="skip the non-penetration pre-pass, to reproduce the "
@@ -153,6 +167,7 @@ def main() -> None:
               for m in ("unstable", "margin", "error")}
     applied = repaired = 0.0
     scored = 0
+    never_rest = 0
 
     for index in range(0, len(pool), stride):
         batch = to_device(pool[index], device)
@@ -189,9 +204,25 @@ def main() -> None:
             predicted_com = seated_com[None]
             predicted_position = seated_position[None]
 
+        if args.skip_never_rest or args.window == "derived":
+            onset_check = rest_onset(
+                targets.rotation[0], targets.com[0], float(targets.radius[0]),
+                torch.as_tensor(valid), args.onset_tolerance, args.com_fraction,
+            )
+            if onset_check >= frames - 1:
+                never_rest += 1
+                continue
+
         if args.window == "rest":
             window = np.zeros(frames, dtype=bool)
             window[max(frames - args.rest_window, 0):] = True
+        elif args.window == "derived":
+            # An object that is still moving at the horizon has no resting pose,
+            # so "impossible resting pose" is undefined for it and forcing a
+            # static-equilibrium pose onto it is simply wrong. Skip, and report
+            # how many were skipped so the denominator stays honest.
+            window = np.zeros(frames, dtype=bool)
+            window[onset_check:] = True
         else:
             window = touching_frames(
                 predicted_position, radius, batch["input_mask"],
@@ -293,7 +324,11 @@ def main() -> None:
     if not scored:
         raise SystemExit("no episodes scored")
     mean = {k: v / scored for k, v in totals.items()}
-    print(f"\n  {scored} validation episodes, window={args.window}\n")
+    print(f"\n  {scored} validation episodes, window={args.window}")
+    if never_rest:
+        print(f"  {never_rest} episodes SKIPPED: still moving at the horizon, so "
+              f"they have no resting pose to be impossible")
+    print()
     print(f"  {'arm':<34} {'unstable':>9} {'margin':>9} {'rotation error':>15}")
     print(f"  {'-'*34} {'-'*9} {'-'*9} {'-'*15}")
     labels = {
@@ -312,6 +347,7 @@ def main() -> None:
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps({
         "probe": "e29_plausibility_shootout", "episodes": scored,
+        "never_rest_skipped": never_rest, "window": args.window,
         "non_penetration_prepass": not args.no_seat, "window": args.window, "steps": args.steps, "rate": args.rate,
         "projection_applied_fraction": applied / scored,
         "descent_residual_fraction": repaired / scored,
