@@ -14,13 +14,18 @@ Resting pose, 165 validation episodes that actually come to rest, arm A trunk:
 
 | | model (arm A) | **stable-face readout** | change |
 |---|---|---|---|
-| mean error | 41.98° | **41.31°** | **−0.67°** |
+| mean error | 41.98° | **41.19°** | **−0.79°** |
 | median error | 25.03° | **21.31°** | **−3.72°** |
 | accuracy @30° | 55% | **59%** | +4pp |
-| tilt error | 28.94° | **28.49°** | −0.45° |
-| tilt median | 12.85° | **10.34°** | −2.51° |
-| **turn magnitude / GT** | 0.531 | **0.721** | **+36%** |
+| tilt error | 28.94° | **28.83°** | −0.11° |
+| tilt median | 12.85° | **10.25°** | −2.60° |
+| **turn magnitude / GT** | 0.531 | **0.719** | **+35%** |
 | impossible resting poses | 61% | **0%** | **by construction** |
+| top-1 face accuracy | — | 55% | chance ≈ 10% |
+
+Best configuration: 21 geometric features (no trunk feature), 64 hidden, weight
+decay 0.01, soft-target loss at τ=10, onset-dynamics candidate features, 2000
+cached training episodes, best-validation early stopping at step 5500.
 
 The turn-magnitude row is the "more dramatic" goal, measured: `e39` found the
 trunk turning only **46.9%** as far as the truth at the final frame, with large
@@ -68,14 +73,28 @@ training budget was spent. The sealed test split was never touched.
 The premise — the true resting tilt is near some hull support face — is geometry
 plus ground truth, so it transfers without training:
 
-| | Objaverse | Kubric |
+| | Objaverse | Kubric (full split) |
 |---|---|---|
-| oracle tilt, mean | 8.82° | **6.92°** |
-| accuracy @20° | 94% | **100%** |
-| stable modes, median | 10 | 8 |
-| GT resting tilt from observed | 33.27° | 37.54° |
-| nearest-basin baseline | 33.31° | 34.95° |
-| flattest-face baseline | 84.98° | 96.89° |
+| episodes scanned | 208 | 1193 |
+| episodes that rest | 165 (79%) | **120 (10%)** |
+| oracle tilt, mean | 8.82° | **7.41°** |
+| oracle tilt, median | 7.79° | 7.22° |
+| **accuracy @20°** | 94% | **99%** |
+| stable modes, median | 10 | 7 |
+| GT resting tilt from observed | 33.27° | 33.89° |
+| nearest-basin baseline | 33.31° | 29.61° |
+| flattest-face baseline | 84.98° | 77.38° |
+
+The premise transfers: on a second dataset the exact stable set covers the true
+resting tilt within 20° in **99%** of episodes.
+
+**But read the rest-rate row.** Kubric's horizon is 24 frames against
+Objaverse's 59, so **90% of its episodes are still moving at the end** and are
+excluded. A first pass over 200 episodes gave only n=27, which I reported as a
+clean validation without the caveat; the numbers above are the full-split rescan
+at n=120. Two consequences: the Kubric column is now a real sample, and Kubric
+is a poor host for this question at all — the object of study barely exists
+there, so using it would need a longer horizon.
 
 ## 5. Data scaling — not saturated
 
@@ -126,9 +145,17 @@ face the body lands on — resting-face selection is purely geometric.
 ## 8. Next, cheapest first
 
 1. **Finish the feature cache** (1804 → 4137). Free gain, trend not saturated.
-2. **Onset dynamics features** — which basin a body topples into is set by its
-   pose and spin at the *last bounce*, not by the observed first two frames. The
-   cache is being rebuilt with the trunk's predicted spin axis and up-vector
-   sweep near rest onset; the candidate features for it are written.
+2. ~~Onset dynamics features~~ — **done, and confirmed.** Which basin a body
+   topples into is set by its pose and spin at the *last bounce*, not by the
+   observed first two frames, so the trunk's predicted spin axis and up-vector
+   sweep near rest onset were added as candidate features. Matched at 1500
+   training episodes they help on every metric:
+
+   | | error | tilt | median | acc@30 | turn/GT | top-1 |
+   |---|---|---|---|---|---|---|
+   | without | 42.65° | 30.29° | 23.24° | 56% | 0.684 | 50% |
+   | **with** | **42.23°** | **29.81°** | **21.31°** | **59%** | **0.714** | **53%** |
+
+   This is the second confirmed hypothesis of the session, against eight refuted.
 3. **Heading.** The remaining 31°. Worth re-testing at the new baseline, since
    T8 closed at 99 objects and 50.91°.
