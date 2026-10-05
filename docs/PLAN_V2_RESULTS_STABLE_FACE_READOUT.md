@@ -14,18 +14,23 @@ Resting pose, 165 validation episodes that actually come to rest, arm A trunk:
 
 | | model (arm A) | **stable-face readout** | change |
 |---|---|---|---|
-| mean error | 41.98° | **41.19°** | **−0.79°** |
+| mean error | 41.98° | **40.10°** | **−1.88°** |
 | median error | 25.03° | **21.31°** | **−3.72°** |
 | accuracy @30° | 55% | **59%** | +4pp |
-| tilt error | 28.94° | **28.83°** | −0.11° |
-| tilt median | 12.85° | **10.25°** | −2.60° |
-| **turn magnitude / GT** | 0.531 | **0.719** | **+35%** |
+| tilt error | 28.94° | **26.29°** | **−2.65°** |
+| tilt median | 12.85° | **9.95°** | −2.90° |
+| **turn magnitude / GT** | 0.531 | **0.754** | **+42%** |
 | impossible resting poses | 61% | **0%** | **by construction** |
-| top-1 face accuracy | — | 55% | chance ≈ 10% |
+| top-1 face accuracy | — | 59% | chance ≈ 10% |
 
 Best configuration: 21 geometric features (no trunk feature), 64 hidden, weight
-decay 0.01, soft-target loss at τ=10, onset-dynamics candidate features, 2000
-cached training episodes, best-validation early stopping at step 5500.
+decay 0.01, soft-target loss at τ=10, onset-dynamics candidate features, the
+full cache of **3486** resting training episodes, best-validation early stopping
+at step 12000.
+
+That step count is the real optimum, not a budget artefact: the 12 000-step run
+peaked at its own final step, so it was re-run to 40 000 and peaked at step
+12 000 again with an identical 40.10°. Training longer only overfits.
 
 The turn-magnitude row is the "more dramatic" goal, measured: `e39` found the
 trunk turning only **46.9%** as far as the truth at the final frame, with large
@@ -104,13 +109,18 @@ there, so using it would need a longer horizon.
 | 450 | 43.76° | 48% |
 | 900 | 41.84° | 50% |
 | 1350 | 42.87° | 52% |
-| **1804** | **41.31°** | **54%** |
+| 1700 | 41.78° | 54% |
+| 2000 | 41.19° | 55% |
+| **3486 (full)** | **40.10°** | **59%** |
 
-Top-1 rises monotonically; error falls with one blip at 1350. Only 1804 of the
-**4137** available rigid training episodes were cached, so the cheapest next
-gain is finishing the cache. This is the same data-limited signature stage 1
-found, and it is why my mid-session claim that "selection is not learnable" was
-wrong — at 600 episodes it looked unlearnable, at 1804 it beats the trunk.
+Top-1 rises monotonically throughout; error falls with one blip at 1350. The
+full cache covers all 4137 rigid training episodes, of which 3486 come to rest.
+
+This is the same data-limited signature stage 1 found, and it is why my
+mid-session claim that "selection is not learnable" was wrong — at 600 episodes
+the learned selector's tilt was worse than the trunk's own, and at 3486 it beats
+it by 2.65°. The curve has not visibly flattened even at the full dataset, so
+more episodes would likely still pay; that now needs more data, not more cache.
 
 ## 6. What was refuted along the way
 
@@ -144,7 +154,9 @@ face the body lands on — resting-face selection is purely geometric.
 
 ## 8. Next, cheapest first
 
-1. **Finish the feature cache** (1804 → 4137). Free gain, trend not saturated.
+1. ~~Finish the feature cache~~ — **done.** 3486 resting episodes from all 4137;
+   worth −1.88° against the trunk, and the scaling curve is still not flat, so
+   the next gain needs new episodes rather than more caching.
 2. ~~Onset dynamics features~~ — **done, and confirmed.** Which basin a body
    topples into is set by its pose and spin at the *last bounce*, not by the
    observed first two frames, so the trunk's predicted spin axis and up-vector
