@@ -80,6 +80,11 @@ from dino_mechanics_memory.model import centered_reference
 from dino_mechanics_memory.training import seed_all
 
 from experiments.angular_contact_expert_v1.support_polygon import frame_margin
+from .e37_rest_onset import rest_onset
+from .e42_cache_resting import equivariant_summaries, masked_mean
+from .e45_mode_classifier import (
+    ModeScorer, build_modes, corrected_rotation,
+)
 
 from dino_mechanics_memory.staging import freeze
 from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
@@ -126,6 +131,59 @@ def seat(com, rotation, shape, point_mask, boundaries, normal, frames):
     )
 
 
+def stable_face_pose(scorer, output, batch, shape, mask, normal, radius_value,
+                     anchor, onset, device):
+    """The E45 readout: pick a hull support face, apply the minimal rotation.
+
+    Builds the candidate features by calling E45's own `build_modes`, so the
+    rendered pipeline cannot drift from the measured one. The synthetic record's
+    `truth` is the model's own pose: build_modes uses truth only for the
+    training target and the tilt-to-truth column, neither of which is read here,
+    while the candidate features and face list are what the scorer needs.
+    """
+    normal_f = normal.float().cpu()
+    step = (batch["x1"][0] - batch["x0"][0]).cpu()
+    pooled = masked_mean(output.physical_hidden[0, anchor][None].cpu(),
+                         mask[None].cpu())[0]
+    extra = equivariant_summaries(shape[0].cpu(), step, mask.cpu(), radius_value)
+    back = max(onset - 4, 0)
+    rotation_onset = output.rotation[0, onset].cpu()
+    rotation_back = output.rotation[0, back].cpu()
+    relative = rotation_back.transpose(-1, -2) @ rotation_onset
+    axis = torch.stack((relative[2, 1] - relative[1, 2],
+                        relative[0, 2] - relative[2, 0],
+                        relative[1, 0] - relative[0, 1]))
+    angle = ((relative.diagonal().sum() - 1) / 2).clamp(-1.0, 1.0).arccos()
+    model_pose = output.rotation[0, anchor].float().cpu()
+    record = {
+        "feature": torch.cat((pooled, extra, normal_f)).float(),
+        "cloud": shape[0][mask].float().cpu(),
+        "normal": normal_f,
+        "radius": radius_value,
+        "com": output.com[0, anchor].float().cpu(),
+        "truth": model_pose,
+        "model": model_pose,
+        "onset": int(onset),
+        "up_onset": (rotation_onset @ normal_f).float(),
+        "up_back": (rotation_back @ normal_f).float(),
+        "spin_axis": (axis / axis.norm().clamp_min(1e-8)).float(),
+        "spin_angle": float(angle),
+    }
+    items = build_modes([record], 10.0, "export")
+    if not items:
+        return output.rotation[0, anchor].double().cpu()
+    item = items[0]
+    feature = item["feature"]
+    if feature.shape[0] != scorer.body[0].in_features - item["candidate"].shape[1]:
+        feature = feature[128:]          # the scorer was trained without the trunk
+    with torch.no_grad():
+        logits = scorer(feature[None], item["candidate"][None],
+                        torch.ones(1, item["candidate"].shape[0], dtype=torch.bool))
+    chosen = int(logits[0].argmax())
+    return corrected_rotation(output.rotation[0, anchor].double().cpu(),
+                              item["normal"].double(), item["up_faces"][chosen])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     for name in ("dataset", "manifest", "uid", "output"):
@@ -148,11 +206,29 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--rest-window", type=int, default=10)
-    parser.add_argument("--settle-mode", choices=("once", "per-frame"),
+    parser.add_argument("--correction", choices=("descent", "stable-face"),
+                        default="descent",
+                        help="descent: seated energy descent (E27/stage D), which "
+                        "costs +0.22 deg for 61pp of plausibility. stable-face: "
+                        "the E45 readout -- pick a hull support face with the "
+                        "trained scorer and apply the MINIMAL rotation onto it, "
+                        "which is -1.88 deg and 0% impossible poses.")
+    parser.add_argument("--scorer", default="runs/plan_v2/e45_deploy.pt")
+    parser.add_argument("--window", choices=("fixed", "derived"), default="fixed",
+                        help="fixed: the last --rest-window frames. derived: the "
+                        "measured rest onset; E37 found the fixed window holds "
+                        "moving frames in 45%% of episodes.")
+    parser.add_argument("--settle-mode", choices=("once", "per-frame", "offset"),
                         default="once",
-                        help="once: one settled pose for the whole resting segment "
-                             "(no jitter by construction). per-frame: the original, "
-                             "which basin-hops between adjacent frames.")
+                        help="once: one settled pose for the whole resting "
+                             "segment (zero jitter by construction -- but DEADER "
+                             "than the truth, which keeps drifting 0.1-0.6 deg per "
+                             "frame, so it reads as an unnatural freeze). "
+                             "per-frame: the original, which basin-hops between "
+                             "adjacent frames by up to 49 deg. offset: apply the "
+                             "SAME delta rotation to every resting frame, so the "
+                             "correction lands but the model's own micro-motion "
+                             "survives.")
     parser.add_argument("--ramp-frames", type=int, default=5,
                         help="ease the correction in over this many frames before "
                              "rest onset, as the discrete projection does; 0 to "
@@ -187,6 +263,16 @@ def main() -> None:
         model.load_state_dict(state["model"], strict=True)
         model.gradient_checkpointing = False
         model.eval()
+
+    scorer = None
+    if args.correction == "stable-face":
+        blob = torch.load(args.scorer, map_location=device, weights_only=False)
+        scorer = ModeScorer(blob["feature_dim"], blob["candidate_dim"],
+                            blob["hidden"]).to(device)
+        scorer.load_state_dict(blob["model"], strict=True)
+        scorer.eval()
+        print(f"  stable-face scorer from {args.scorer} "
+              f"(validation error {blob['best']['error']:.2f} deg)")
 
     source = dataset(args.dataset, manifest, args.split, families=("rigid",),
                      seed=args.seed,
@@ -248,7 +334,14 @@ def main() -> None:
                                 normal.numpy(), radius_value)[0]
 
         window = np.zeros(frames, dtype=bool)
-        window[max(frames - args.rest_window, 0):] = True
+        if args.window == "derived":
+            onset_measured = rest_onset(
+                targets.rotation[0].cpu(), targets.com[0].cpu(),
+                float(targets.radius[0]), torch.as_tensor(valid), 1.0, 0.01,
+            )
+            window[onset_measured:] = True
+        else:
+            window[max(frames - args.rest_window, 0):] = True
         rest = np.nonzero(valid & window)[0]
 
         best_rotation = output.rotation.clone().double()
@@ -269,21 +362,43 @@ def main() -> None:
             # that one pose to the whole segment.
             anchor = int(rest[-1])
             start = output.rotation[0, anchor].double()
-            refined = settle(cloud, start, None, normal, None,
-                             steps=args.steps, rate=args.rate)
-            if margin_at(refined, base_com[anchor].double()) > 0:
+            if scorer is not None:
+                refined = stable_face_pose(
+                    scorer, output, batch, shape, mask, normal, radius_value,
+                    anchor, int(rest[0]), device,
+                )
+            else:
                 refined = settle(cloud, start, None, normal, None,
-                                 steps=args.steps, rate=args.rate,
-                                 momentum=0.9, temperature=0.05)
-                kicked = 1
-            for frame in rest:
-                best_rotation[0, frame] = refined
+                                 steps=args.steps, rate=args.rate)
+                if margin_at(refined, base_com[anchor].double()) > 0:
+                    refined = settle(cloud, start, None, normal, None,
+                                     steps=args.steps, rate=args.rate,
+                                     momentum=0.9, temperature=0.05)
+                    kicked = 1
+            if args.settle_mode == "offset":
+                # One correction, applied as a rigid delta rather than a
+                # replacement: R_new(t) = R(t) @ (R(anchor)^T @ refined). At the
+                # anchor this is exactly `refined`, and every other resting frame
+                # keeps its own frame-to-frame motion.
+                delta = output.rotation[0, anchor].double().transpose(-1, -2) @ refined
+                for frame in rest:
+                    best_rotation[0, frame] = (
+                        output.rotation[0, frame].double() @ delta
+                    )
+            else:
+                for frame in rest:
+                    best_rotation[0, frame] = refined
             # Ease into it over the frames before rest, so the trajectory does not
             # step. Geodesic interpolation from each frame's own predicted pose to
             # the settled one, which leaves the bounce phase itself untouched at
             # fraction 0.
             if args.ramp_frames > 0:
                 onset = int(rest[0])
+                # In offset mode the first resting frame is R(onset) @ delta, not
+                # `refined` (which is the ANCHOR's corrected pose). Ramping toward
+                # `refined` therefore leaves a step at the boundary -- measured at
+                # 4.74 deg, worse than the baseline's own 1.05 deg jitter.
+                target = best_rotation[0, onset].clone()
                 span = [f for f in range(max(onset - args.ramp_frames, 0), onset)
                         if valid[f]]
                 # Reach the settled pose ON the last ramp frame, so the step into
@@ -294,7 +409,7 @@ def main() -> None:
                 for index, frame in enumerate(span):
                     fraction = (index + 1) / len(span)
                     path = slerp(output.rotation[0, frame].cpu().numpy(),
-                                 refined.numpy(), np.array([fraction]))
+                                 target.cpu().numpy(), np.array([fraction]))
                     best_rotation[0, frame] = torch.as_tensor(
                         path[0], dtype=best_rotation.dtype,
                     )

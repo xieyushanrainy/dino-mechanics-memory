@@ -37,6 +37,7 @@ from torch import nn
 
 from dino_mechanics_memory.training import seed_all
 from .e44_stable_modes import stable_support_faces, angle_between
+from experiments.angular_contact_expert_v1.support_polygon import frame_margin
 from .so3_density import geodesic_degrees
 
 MAX_MODES = 256   # e44 showed objects with up to 256 stable faces; truncating
@@ -140,7 +141,17 @@ def build_modes(records, normal_tolerance, label):
             (areas / max(areas.max(), 1e-9))[:, None],      # big faces catch objects
             np.log(areas / max(areas.sum(), 1e-9) + 1e-9)[:, None],
         ) + tuple(dynamics), -1)
+        true_margin = np.array([
+            frame_margin(
+                (record["com"].double().numpy()[None]
+                 + cloud @ corrected_rotation(
+                     record["model"].double(), record["normal"].double(),
+                     torch.tensor(up, dtype=torch.float64)).numpy()),
+                record["com"].double().numpy(),
+                np.ones(cloud.shape[0], dtype=bool), normal, record["radius"],
+            )[0] for up in up_faces])
         out.append({
+            "true_margin": torch.tensor(true_margin, dtype=torch.float64),
             "feature": record["feature"],
             "candidate": torch.tensor(candidate, dtype=torch.float32),
             "up_faces": torch.tensor(up_faces, dtype=torch.float64),
@@ -200,7 +211,8 @@ def corrected_rotation(model_rotation, normal, up_chosen):
     return model_rotation @ turn
 
 
-def evaluate(scorer, data, threshold, gate=0.0, cap=180.0):
+def evaluate(scorer, data, threshold, gate=0.0, cap=180.0,
+             require_stable=False):
     """`gate`: keep the trunk's pose unless the selector's softmax exceeds it.
 
     `cap`: also keep it when the chosen face would move the pose by more than
@@ -223,6 +235,10 @@ def evaluate(scorer, data, threshold, gate=0.0, cap=180.0):
             if scorer is not None:
                 features, candidates, mask, _, _ = collate([item])
                 logits = scorer(features, candidates, mask)[0]
+                if require_stable:
+                    allowed = item["true_margin"] <= 0
+                    if bool(allowed.any()):
+                        logits = logits.masked_fill(~allowed, -1e9)
                 probabilities = torch.softmax(logits, -1)
                 choice["learned"] = int(probabilities.argmax())
                 confidence = float(probabilities.max())
@@ -247,6 +263,8 @@ def evaluate(scorer, data, threshold, gate=0.0, cap=180.0):
                     continue
                 rotation = corrected_rotation(item["model"], item["normal"],
                                               item["up_faces"][index])
+                rows[key].setdefault("unstable", []).append(
+                    float(item["true_margin"][index]) > 0)
                 rows[key]["tilt"].append(float(item["tilt_to_truth"][index]))
                 rows[key]["error"].append(
                     float(geodesic_degrees(rotation[None], item["truth"][None])))
@@ -262,6 +280,7 @@ def evaluate(scorer, data, threshold, gate=0.0, cap=180.0):
         tilt = np.array(value["tilt"]); error = np.array(value["error"])
         turn = np.array(value["turn"])
         summary[key] = {
+            "unstable": float(np.mean(value.get("unstable", [0.0]))),
             "tilt": float(tilt.mean()), "tilt_median": float(np.median(tilt)),
             "error": float(error.mean()), "error_median": float(np.median(error)),
             "acc": float((error <= threshold).mean()),
@@ -285,6 +304,11 @@ def main() -> None:
     parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--dropout", type=float, default=0.0)
     parser.add_argument("--eval-every", type=int, default=250)
+    parser.add_argument("--require-stable", action="store_true",
+                        help="restrict the argmax to candidates that measure "
+                        "stable under frame_margin itself, so plausibility is "
+                        "guaranteed under the reported metric rather than under "
+                        "a more permissive hull test")
     parser.add_argument("--limit-train", type=int, default=0,
                         help="for the data-scaling curve")
     parser.add_argument("--loss", choices=("ce", "expected", "soft"), default="ce")
@@ -331,7 +355,8 @@ def main() -> None:
         row = base[key]
         print(f"  {label:<24}{row['tilt']:7.2f}{row['tilt_median']:8.2f}"
               f"{row['error']:8.2f}{row['error_median']:8.2f}{row['acc']:8.0%}"
-              f"{row['turn_ratio']:9.3f}{row['top1']:7.0%}")
+              f"{row['turn_ratio']:9.3f}{row['top1']:7.0%}"
+              f"{row['unstable']:8.0%}")
     identity = torch.eye(3, dtype=torch.float64)[None]
     model_error = np.array([float(geodesic_degrees(i["model"][None], i["truth"][None]))
                             for i in validation])
@@ -375,7 +400,8 @@ def main() -> None:
         loss.backward()
         optimiser.step()
         if step % args.eval_every == 0 or step == args.steps:
-            summary, _ = evaluate(scorer, validation, args.threshold)
+            summary, _ = evaluate(scorer, validation, args.threshold,
+                                  require_stable=args.require_stable)
             row = summary["learned"]
             history.append({"step": step, "loss": float(loss), **row})
             if row["error"] < best["error"]:
@@ -404,13 +430,15 @@ def main() -> None:
                   f"{row['acc']:8.0%}{row['turn_ratio']:9.3f}{row['abstained']:9.0%}",
                   flush=True)
 
-    final, _ = evaluate(scorer, validation, args.threshold)
+    final, _ = evaluate(scorer, validation, args.threshold,
+                        require_stable=args.require_stable)
     print(f"\n  FINAL")
     for key in ("learned", "snap", "nearest", "flattest", "oracle"):
         row = final[key]
         print(f"  {key:<24}{row['tilt']:7.2f}{row['tilt_median']:8.2f}"
               f"{row['error']:8.2f}{row['error_median']:8.2f}{row['acc']:8.0%}"
-              f"{row['turn_ratio']:9.3f}{row['top1']:7.0%}")
+              f"{row['turn_ratio']:9.3f}{row['top1']:7.0%}"
+              f"{row['unstable']:8.0%}")
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps({
         "args": vars(args), "feature_dim": feature_dim,
@@ -422,7 +450,13 @@ def main() -> None:
         "gt_turn": reference, "history": history, "final": final, "best": best,
         "gate_sweep": gates,
     }, indent=2))
+    checkpoint = Path(args.out).with_suffix(".pt")
+    torch.save({"model": scorer.state_dict(), "args": vars(args),
+                "feature_dim": feature_dim,
+                "candidate_dim": int(train[0]["candidate"].shape[1]),
+                "hidden": args.hidden, "best": best}, checkpoint)
     print(f"\n  wrote {args.out}")
+    print(f"  wrote {checkpoint}")
 
 
 if __name__ == "__main__":

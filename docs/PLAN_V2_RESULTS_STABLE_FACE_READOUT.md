@@ -1,4 +1,9 @@
-# Results — a structural fix for both goals
+# Stable-face readout — RECORDED AS A FALLBACK, not the chosen path
+
+> **STATUS, 2026-10-05: kept on the shelf.** This works on the mean and is the
+> best inference-time result in the project, but three measurements below make it
+> unsuitable as the headline, so the work moved to putting the correction inside
+> training instead. Read §9 before quoting any number from here.
 
 Autonomous session, 2026-10-04/05, against `PLAN_V2_MEAN_COLLAPSE.md`.
 Goals: **(1) lower rotation error, predictions closer to GT and more dramatic;
@@ -171,3 +176,77 @@ face the body lands on — resting-face selection is purely geometric.
    This is the second confirmed hypothesis of the session, against eight refuted.
 3. **Heading.** The remaining 31°. Worth re-testing at the new baseline, since
    T8 closed at 99 objects and 50.91°.
+
+---
+
+## 9. Why this is a fallback and not the answer
+
+Three findings, all from trying to render it, that the aggregate numbers hid.
+
+### 9.1 The mean improves; the median does not
+
+Over the 81 validation floor rollouts that come to rest:
+
+| | |
+|---|---|
+| mean gain | **+1.93°** |
+| **median gain** | **−0.42°** |
+| rollouts improved | 46% |
+| **rollouts made worse** | **54%** |
+
+The mean is carried by a few large corrections to badly wrong poses (+48.9, +45.1,
++33.4, +27.7). Reporting 41.98 → 40.10 without this distribution was reporting the
+favourable half of a high-variance intervention.
+
+### 9.2 There is an error floor near 8°, so it damages what was already right
+
+The correction snaps the pose exactly onto a hull support face, but a true resting
+pose sits **8.82°** off the nearest face on average. So below roughly 8° of trunk
+error the correction can only push the pose away:
+
+| rollout | error | stability |
+|---|---|---|
+| b4eaea51 r7 | 1.3° → **9.7°** | stable → **unstable** |
+| a40e516e r7 | 0.9° → **7.8°** | stable → **unstable** |
+| ec7c470b r4 | 1.3° → **9.3°** | stable → **unstable** |
+| 6865dfe0 r1 | 3.6° → **17.2°** | stable → stable |
+
+This also explains why the *oracle* face measured 47.9% unstable under
+`frame_margin` while ground truth measured 7.9%: exact face alignment plus the
+model's own centre of mass is not what a real resting pose looks like.
+
+### 9.3 The correction injects rotation the dynamics never had
+
+Per-frame rotation step for `052d0c1d` rollout 1, degrees:
+
+| frames | trunk | readout (ramp 5) | ground truth |
+|---|---|---|---|
+| 28–42 | 0.1–0.6 | 0.1–0.6 | 0.4–0.9 |
+| 43–47 | 0.3 | **15.9** | 0.5–1.1 |
+| 48–58 | 0.3–1.0 | **0.00** | 0.1–0.6 |
+
+The visible artefact — a pause then a sudden turn — is literally the construction:
+a 5-frame forced slerp, then a segment frozen to one constant pose.
+
+Both seams can be reduced. Easing over 20 frames drops the peak step 15.96 → 4.27°,
+and applying the correction as a rigid delta instead of a replacement (`--settle-mode
+offset`) restores micro-motion, 0.00 → 0.3–1.05° against ground truth's 0.1–0.6°, at
+a cost of about +1.3° error. Neither removes it, and the reason is quantitative:
+
+> **the correction is 83° of rotation, while the true trajectory contains only about
+> 20° over the same frames.** It is 4× the entire remaining real rotation.
+
+No distribution of that over the window can look physical. Spreading it converts a
+snap into an unnaturally steady 4°/frame drift.
+
+### 9.4 What that means
+
+The readout is a post-hoc pose substitution: it changes *where* the body ends up
+without changing *how* it gets there. The 8° floor, the damage to good cases, and
+the visible seam are three faces of that one fact. Calling it a "structural fix" in
+§1 was too strong — the candidate set is physically constrained, but the application
+is still inference-time.
+
+Keep it as a fallback: it is the best inference-time resting-pose result here, it
+costs no training, and §1's gains are real on the mean. The chosen direction is now
+to make the trunk's own trajectory land correctly, so that no correction is needed.
