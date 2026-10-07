@@ -21,9 +21,28 @@
 - `../scripts/train_soft_post_deformation_contact_mvp.csh`: lab launcher; the
   selected V4 stack is frozen and remains unchanged.
 
+## Rotation, plan v2/v3 (current)
+
+- `PLAN_V2_MEAN_COLLAPSE.md`: the plan these sessions work against — the
+  mean-collapse diagnosis and its measurements. Note the 2026-10-05 retraction
+  banner at the top.
+- `PLAN_V3_MAGNITUDE_TERM_RESULTS_V1.md`: **start here for the current state.**
+  Turn magnitude holds 11.62° of real headroom and is closed on four routes; the
+  blocker is not predicting magnitude but knowing *which* episodes the trunk got
+  wrong. Net error change zero. Ends by relocating the problem to the 31.5°
+  axis/heading residual.
+- `E49_SURVIVAL_SKEW_V1.md`: why no gradient statistic in this project currently
+  supports an argument about which loss terms can train — both measures tried
+  were artefacts.
+- `PLAN_V2_RESULTS_STABLE_FACE_READOUT.md`: the hull-support-face readout, the
+  best inference-time resting-pose result here, **shelved** — read §9 first.
+- `STAGE2_SETTLED_LOSS_RESULTS_V1.md`: the settled-loss null. The null stands;
+  every explanation offered for it has been withdrawn.
+
 ## Rotation investigation (concluded)
 
-- `ROTATION_CONCLUSIONS_V1.md`: **start here.** The argument and the evidence for
+- `ROTATION_CONCLUSIONS_V1.md`: **start here for that investigation.** The
+  argument and the evidence for
   why rotation is not solvable in either the physical trunk or the rigid
   correction head, with the full experiment ledger.
 - `ROTATION_BOTTLENECK_PROBE_RESULTS_V1.md`: the measurement record behind it —
