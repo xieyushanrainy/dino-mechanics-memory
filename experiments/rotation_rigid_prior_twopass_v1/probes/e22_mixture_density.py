@@ -68,6 +68,10 @@ from experiments.angular_contact_expert_v1.support_polygon import (
 )
 
 from .e15_mixture_head import build, to_device
+# voronoi_nll lives in mixture_head so that e15 can train against it: e22 imports
+# e15, so e15 importing e22 would be a cycle. Re-exported here for callers and for
+# the documents that cite this file as its home.
+from .mixture_head import voronoi_nll  # noqa: F401
 from .mixture_head import chordal_mean
 
 DEG = 180.0 / torch.pi
@@ -130,26 +134,6 @@ def cluster_representative(stack: torch.Tensor, members: list[int]) -> torch.Ten
         if total < best:
             best, choice = total, candidate
     return stack[:, choice]
-
-
-def voronoi_nll(stack: torch.Tensor, truth: torch.Tensor, valid: torch.Tensor,
-                bandwidth_degrees: float) -> float:
-    """Negative log-likelihood of the truth under a Voronoi-WTA kernel density.
-
-    A kernel sits on each hypothesis and is truncated to its own Voronoi cell, so
-    the truth is scored only by the hypothesis that owns it -- which is what makes
-    the estimator consistent with how WTA trained the heads. Uniform mixture
-    weights, since cluster mass is reported separately.
-    """
-    heads = stack.shape[1]
-    scale = bandwidth_degrees / DEG
-    distance = rotation_geodesic(stack, truth[:, None])            # [B,K,T]
-    # Truncation to the owning cell = take the nearest hypothesis per frame.
-    nearest = distance.amin(1)
-    # von Mises-Fisher-like kernel on SO(3), normalised by the cell count.
-    log_density = -0.5 * (nearest / scale) ** 2 - math.log(heads) - 3 * math.log(scale)
-    weight = valid.to(stack.dtype)
-    return float(-(log_density * weight).sum() / weight.sum().clamp_min(1))
 
 
 def plausibility(position: torch.Tensor, com: torch.Tensor, radius: torch.Tensor,
@@ -264,8 +248,8 @@ def main() -> None:
             totals["best_of_k"] += float(per_head.min())
             totals["modes"] += len(clusters)
             totals["top_weight"] += float(weights[order])
-            totals["nll"] += voronoi_nll(stack, targets.rotation, valid,
-                                         args.bandwidth)
+            totals["nll"] += float(voronoi_nll(
+                stack, targets.rotation, valid, args.bandwidth))
             if control is not None:
                 control(**model_inputs(batch))
                 totals["single_head"] += angular(

@@ -56,10 +56,15 @@ identity rotation while making them distinguishable.
 """
 from __future__ import annotations
 
+import math
+
 import torch
 from torch import Tensor, nn
 
+from dino_mechanics_memory.canonical_geometry import rotation_geodesic
 from dino_mechanics_memory.rotation_kabsch import weighted_kabsch
+
+DEG = 180.0 / math.pi
 
 
 def project_to_so3(matrix: Tensor) -> Tensor:
@@ -245,3 +250,27 @@ class MixtureDirect9DRotation(nn.Module):
             offset,
             point_mask[:, None].expand(-1, frames, -1).to(hidden.dtype),
         )
+
+
+def voronoi_nll(stack: torch.Tensor, truth: torch.Tensor, valid: torch.Tensor,
+                bandwidth_degrees: float) -> torch.Tensor:
+    """Negative log-likelihood of the truth under a Voronoi-WTA kernel density.
+
+    A kernel sits on each hypothesis and is truncated to its own Voronoi cell, so
+    the truth is scored only by the hypothesis that owns it -- which is what makes
+    the estimator consistent with how WTA trained the heads. Uniform mixture
+    weights, since cluster mass is reported separately.
+    """
+    heads = stack.shape[1]
+    scale = bandwidth_degrees / DEG
+    distance = rotation_geodesic(stack, truth[:, None])            # [B,K,T]
+    # Truncation to the owning cell = take the nearest hypothesis per frame.
+    nearest = distance.amin(1)
+    # von Mises-Fisher-like kernel on SO(3), normalised by the cell count.
+    log_density = -0.5 * (nearest / scale) ** 2 - math.log(heads) - 3 * math.log(scale)
+    weight = valid.to(stack.dtype)
+    # Returns a TENSOR, not a float. The body was always differentiable --
+    # rotation_geodesic, amin, arithmetic, no detach and no numpy -- and the
+    # float() cast was the only thing standing between this and being usable as a
+    # training loss. See e62, which trains against it.
+    return -(log_density * weight).sum() / weight.sum().clamp_min(1)

@@ -47,7 +47,7 @@ from ..losses import two_pass_physical_loss
 from ..model import RigidPriorTwoPassPhysicalModel
 from .settled_loss import magnitude_loss, settled_pose_loss
 from .mixture_head import (
-    MixtureDirect9DRotation, MixtureKabschRotation, chordal_mean,
+    MixtureDirect9DRotation, MixtureKabschRotation, chordal_mean, voronoi_nll,
 )
 
 DEG = 180.0 / torch.pi
@@ -315,6 +315,47 @@ def winner_take_all(model, output, batch, targets, frame_weights, epsilon,
     return total, None
 
 
+def density_nll(model, batch, targets, bandwidth_degrees: float):
+    """Voronoi-WTA NLL as a TRAINING loss over the K hypotheses.
+
+    Why it exists. Relaxed WTA optimises `min over k`, which IS the best-of-K
+    metric, so a WTA model scoring well on best-of-K partly restates its own
+    loss -- and E22 showed best-of-K is inflationary besides, since min-over-K can
+    only fall as K grows. NLL cannot be gamed that way: too wide wastes
+    probability mass on outcomes that did not happen, too narrow misses the one
+    that did. Under it K=5 beat K=8 (0.669 against 0.892), reversing the
+    dose-response reading. It had never been trained against.
+
+    A RISK TO WATCH, and the spread guard is load-bearing because of it. The
+    Voronoi kernel truncates each hypothesis to its own cell, which it does via
+    `distance.amin(1)` -- so only the NEAREST hypothesis receives gradient on any
+    given frame. That makes this effectively HARD winner-take-all, without the
+    epsilon that relaxed WTA uses to keep losing heads alive. `mixture_head`'s own
+    docstring records what hard WTA does: one head wins everything, the rest never
+    receive gradient and stay at initialisation. So read `mode_spread_degrees`
+    before reading any result from an NLL arm -- the trainer already refuses to
+    interpret a run whose heads collapsed, and that refusal matters more here than
+    it does for a WTA arm.
+
+    THE TRAP THIS GUARDS. A direct9d head's `stack` is projected from a DETACHED
+    raw matrix, so a loss consuming `stack` reaches the head with zero gradient --
+    it trains nothing while looking healthy, which is the fault that silenced
+    three loss terms in the R1 run (see `winner_take_all`). The Voronoi kernel
+    needs real rotations so it cannot consume `raw_stack` instead; this asserts
+    the gradient path exists rather than failing silently.
+    """
+    stack = model.final_kabsch.stack
+    if not stack.requires_grad:
+        raise ValueError(
+            "final_kabsch.stack carries no gradient, so an NLL loss on it would "
+            "train nothing -- the R1 fault, where a direct9d head projects its "
+            "stack from a detached raw matrix. Use --rotation-head kabsch with "
+            "--mixture-loss nll."
+        )
+    valid = targets.valid_rotation & batch["target_mask"].any(2)
+    return voronoi_nll(stack, targets.rotation, valid, bandwidth_degrees)
+
+
 @torch.no_grad()
 def mixture_metrics(model, batches, targets_cache, device=None, limit=None):
     """Committed error, best-of-K, spread across heads (degrees), and turn ratio.
@@ -448,6 +489,24 @@ def main() -> None:
                              "per held-out episode, so checkpointing often and "
                              "validating rarely is the cheap way to survive an "
                              "interruption.")
+    parser.add_argument("--mixture-loss", default="wta", choices=("wta", "nll"),
+                        help="wta is relaxed winner-take-all, which optimises "
+                             "min-over-k and so the best-of-K metric itself. nll "
+                             "is the Voronoi-WTA negative log-likelihood, which "
+                             "cannot be gamed by adding hypotheses. K=1 always "
+                             "uses the plain objective. See `density_nll`.")
+    parser.add_argument("--nll-bandwidth", type=float, default=20.0,
+                        help="kernel bandwidth in degrees for --mixture-loss nll. "
+                             "E22 scored at this value; it is a real "
+                             "hyperparameter and should be swept.")
+    parser.add_argument("--freeze-trunk", default="off", choices=("on", "off"),
+                        help="train only the mixture head. Isolates 'this loss "
+                             "trains the head better' from 'the trunk trained "
+                             "more', and skips the backward pass through the "
+                             "trunk. The FORWARD pass still runs: the head "
+                             "consumes per-point per-frame trunk features "
+                             "([1,59,2048,hidden], ~62 MB/episode), so caching "
+                             "them over 4137 episodes would need ~256 GB.")
     parser.add_argument("--magnitude-weight", type=float, default=0.0,
                         help="weight on the TURN-MAGNITUDE term. E39 measured the "
                         "trunk turning only 46.9%% as far as the truth, "
@@ -535,14 +594,29 @@ def main() -> None:
         seed_all(args.seed)
         model = build(config, device, heads, args.blocks, args.rotation_head)
         model.gradient_checkpointing = args.gradient_checkpointing == "on"
+        if args.freeze_trunk == "on":
+            head = {id(p) for p in model.final_kabsch.parameters()}
+            for parameter in model.parameters():
+                if id(parameter) not in head:
+                    parameter.requires_grad_(False)
+            trainable = [p for p in model.parameters() if p.requires_grad]
+            print(f"  trunk frozen: {sum(p.numel() for p in trainable):,} of "
+                  f"{sum(p.numel() for p in model.parameters()):,} parameters "
+                  f"trainable", flush=True)
+        else:
+            trainable = list(model.parameters())
         parameters = sum(p.numel() for p in model.parameters())
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+        optimizer = torch.optim.AdamW(trainable, lr=args.lr)
         model.train()
 
         interval = args.check_every or max(200, steps // 24)
         curve, best_committed, stale = [], float("inf"), 0
         learning_rate, reductions, start_step = args.lr, 0, 0
         tag = f"K{heads}_N{size}_{args.rotation_head}_{args.loss_space}"
+        if args.mixture_loss != "wta":
+            tag += f"_{args.mixture_loss}{args.nll_bandwidth:g}"
+        if args.freeze_trunk == "on":
+            tag += "_frozen"
         if args.settled_weight > 0:
             tag += f"_settled{args.settled_weight:g}"
         if args.magnitude_weight > 0:
@@ -625,10 +699,13 @@ def main() -> None:
                 }, resume_path)
             optimizer.zero_grad(set_to_none=True)
             output = model(**model_inputs(batch))
-            total, _ = winner_take_all(
-                model, output, batch, targets,
-                frame_weights, args.epsilon, args.loss_space,
-            )
+            if args.mixture_loss == "nll" and heads > 1:
+                total = density_nll(model, batch, targets, args.nll_bandwidth)
+            else:
+                total, _ = winner_take_all(
+                    model, output, batch, targets,
+                    frame_weights, args.epsilon, args.loss_space,
+                )
             if args.magnitude_weight > 0:
                 valid_frames = (targets.valid_rotation
                                 & batch["target_mask"].any(2))[0]
@@ -644,7 +721,7 @@ def main() -> None:
                     steps=args.settled_steps, softness=args.settled_softness,
                 )
             total.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(trainable, 1.0)
             optimizer.step()
             executed = step + 1
 
@@ -721,6 +798,9 @@ def main() -> None:
             "heads": heads,
             "rotation_head": args.rotation_head,
             "loss_space": args.loss_space,
+            "mixture_loss": args.mixture_loss,
+            "nll_bandwidth": args.nll_bandwidth,
+            "freeze_trunk": args.freeze_trunk,
             "curve_episodes": probe,
             "episodes": size,
             "parameters": parameters,
