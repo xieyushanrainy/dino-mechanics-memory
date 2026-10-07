@@ -191,15 +191,47 @@ What this does and does not change:
   predicted risk — it spreads them 40% wider — and it **improves the density at both
   bandwidths**, which is the gate. On error metrics it is a wash, and its per-head
   tail is worse, which is the price of the extra width.
-- So the plan's step 1 passes, and step 3 is not blocked by it.
+- But it **does not fix calibration, and makes it worse**. Both arms are
+  anti-calibrated; the density score and the honesty of the uncertainty are
+  different things, and only the first responded to training.
+- So step 1 passes its own gate while closing off the reason it was attractive. The
+  next lever is a head that **predicts its own scale**, which is a smaller change
+  than step 3 and was not in the plan.
+
+## Step 2 again, on step 1's arms — and NLL training makes calibration *worse*
+
+The natural follow-up, run on both arms with turn magnitude controlled:
+
+| arm | Voronoi NLL @bw25 | raw correlation | **controlled** | verdict |
+|---|---|---|---|---|
+| wta | 0.927 | −0.166 | **−0.162** | anti-calibrated |
+| **nll** | **0.694** (better) | −0.237 | **−0.246** (worse) | anti-calibrated |
+
+**Both mixtures are anti-calibrated** — they claim *narrower* spread where the
+outcome is *less* knowable, which is worse than being flat — and **the NLL arm is
+the worse of the two**, at 3.6 standard errors against the control's 2.3 (n=208,
+SE≈0.069).
+
+So the better density and the worse calibration come together. **This falsifies the
+assumption written into the plan and into this probe's own verdict text**, which both
+said NLL training was the indicated fix for uniform hedging. It is not.
+
+**The reason is structural, and it says what would work.** The Voronoi kernel's
+bandwidth is a **global hyperparameter**, not something the model predicts. So the
+model's only way to express "I am uncertain here" is to move its hypotheses apart —
+and nothing in the loss asks it to do that *per episode*. NLL improves **where the
+hypotheses sit**, not **how wide the claim is**. Calibration needs a model that
+**predicts its own scale**: a per-episode bandwidth, or mixture weights that are free
+to concentrate. Neither arm has one.
+
+**The confound was checked and does not explain it.** Turn magnitude plausibly drives
+both axes — a small-turn episode has an ill-conditioned axis, inflating its
+neighbours' dispersion, while its own hypotheses sit near the identity, shrinking
+their pairwise geodesic. Measured: turn drives the claimed spread (**+0.40 to
++0.48**) but has essentially **no effect on difficulty (−0.045)**. A confound needs
+both legs, so the path is broken and the correlation barely moves when controlled.
 
 ## What to do next, and what not to
-
-**Re-run step 2 on the NLL arm.** The calibration check was run on the v2-era
-N200 checkpoint because nothing better existed. There is now a model trained
-specifically to have an honest density, and whether its spread tracks knowability is
-exactly the question step 2 asks. This is ~15 minutes and it is the natural next
-command.
 
 **Do not read the error columns as a result.** Both arms' committed pose (44.2–44.6°)
 is worse than arm A's single head at 40.08°. A mixture does not give a better single

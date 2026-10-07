@@ -124,6 +124,13 @@ NLL arm's training value, or the comparison is rigged.
 **What.** Take `e57`'s near-identical input pairs, whose true outcomes sit **33.6°**
 apart. A calibrated model should report roughly that much spread *for those inputs*.
 
+> **RESULT, 2026-10-07: both arms are ANTI-calibrated, and NLL training made it
+> worse** (−0.246 against the WTA control's −0.162, turn magnitude controlled). The
+> assumption below — that step 1 would fix uniform hedging — is **falsified**. The
+> Voronoi bandwidth is a global constant, so the model cannot express per-episode
+> uncertainty at all; the next lever is a head that predicts its own scale. See
+> `STEP01_DISTRIBUTIONAL_RESULTS_V1.md`.
+
 **GATE.** Claimed spread within ~1.5× of measured → calibrated enough to proceed.
 Much wider → the model is hedging and best-of-K flattered it. Much narrower → it is
 overconfident and NLL will punish it on held-out data.

@@ -78,6 +78,21 @@ def pairwise_mean(rotations: torch.Tensor) -> float:
     return float(distance[index[0], index[1]].mean())
 
 
+def partial(xy: float, xz: float, yz: float) -> float:
+    """Correlation of x and y with z held fixed.
+
+    Needed because TURN MAGNITUDE is a plausible common cause of both axes here,
+    which would manufacture a spurious anti-correlation. A small-turn episode has
+    an ill-conditioned rotation axis, so its neighbours' axes disperse widely and
+    its measured "difficulty" is inflated by noise; the same episode's hypotheses
+    all sit near the identity, so their pairwise geodesic -- the "claimed spread"
+    -- is small. High difficulty with low claimed spread, from nothing but a small
+    rotation. This removes that path before the correlation is read.
+    """
+    denominator = math.sqrt(max((1 - xz ** 2) * (1 - yz ** 2), 1e-12))
+    return (xy - xz * yz) / denominator
+
+
 def spearman(a: np.ndarray, b: np.ndarray) -> float:
     def rank(x):
         order = np.argsort(np.argsort(x))
@@ -192,6 +207,19 @@ def main() -> None:
     print(f"    Pearson  {pearson:+.3f}")
     print(f"    Spearman {rho:+.3f}")
 
+    # the confound check: turn magnitude as a common cause of both axes
+    turn = np.array([r["total_turn"] for r in evaluate])[keep]
+    turn_difficulty = float(np.corrcoef(turn, difficulty)[0, 1])
+    turn_claimed = float(np.corrcoef(turn, claimed)[0, 1])
+    controlled = partial(pearson, turn_difficulty, turn_claimed)
+    print(f"\n  CONFOUND CHECK -- turn magnitude as a common cause")
+    print(f"    turn vs difficulty      {turn_difficulty:+.3f}")
+    print(f"    turn vs claimed spread  {turn_claimed:+.3f}")
+    print(f"    difficulty vs claimed, TURN HELD FIXED   {controlled:+.3f}")
+    if abs(pearson) > 0.05 and abs(controlled) < abs(pearson) * 0.5:
+        print(f"    -> most of the raw correlation runs THROUGH turn magnitude; "
+              f"read the\n       controlled number, not the raw one")
+
     print(f"\n  by intrinsic-difficulty quartile ({args.neighbours} nearest "
           f"neighbours, features: {args.groups})")
     print(f"  {'quartile':<12}{'n':>5}{'difficulty':>12}{'claimed':>10}"
@@ -218,15 +246,29 @@ def main() -> None:
     print(f"   than two samples from it, so a calibrated model sits above 1.0 here;")
     print(f"   the ratio is context, the correlation is the verdict)")
 
+    # the verdict reads the CONTROLLED correlation, since the raw one has a
+    # known confound path through turn magnitude
     verdict = (
+        f"CONFOUNDED -- raw {pearson:+.2f} but {controlled:+.2f} with turn "
+        f"magnitude held fixed, so most of the raw signal is the small-turn "
+        f"artefact rather than calibration either way"
+        if abs(pearson) > 0.05 and abs(controlled) < abs(pearson) * 0.5 else
         f"CALIBRATED IN SHAPE -- the claimed spread tracks what is knowable "
-        f"(Spearman {rho:+.2f}); the model is estimating uncertainty, not hedging"
-        if rho >= 0.25 else
+        f"(Spearman {rho:+.2f}, controlled {controlled:+.2f}); the model is "
+        f"estimating uncertainty, not hedging"
+        if rho >= 0.25 and controlled >= 0.15 else
+        f"ANTI-CALIBRATED -- controlled {controlled:+.2f}: the claimed spread is "
+        f"NARROWER where the outcome is less knowable, which is worse than flat"
+        if controlled <= -0.15 else
         f"WEAK -- Spearman {rho:+.2f}; some signal, but the claimed spread barely "
         f"tracks difficulty" if rho >= 0.1 else
-        f"UNIFORM HEDGING -- Spearman {rho:+.2f}. The claimed spread does not track "
-        f"what is knowable, so best-of-K was rewarding width rather than knowledge. "
-        f"NLL training (step 1) is the indicated fix")
+        f"UNIFORM HEDGING -- Spearman {rho:+.2f}, controlled {controlled:+.2f}. The "
+        f"claimed spread does not track what is knowable, so best-of-K was "
+        f"rewarding width rather than knowledge. NOTE: NLL training is NOT the fix "
+        f"-- measured on both arms, it made this WORSE (-0.25 against -0.16), "
+        f"because the Voronoi bandwidth is a global constant and nothing in the "
+        f"loss rewards being narrow per episode. A model that PREDICTS its own "
+        f"scale is what this needs.")
     print(f"\n  VERDICT: {verdict}")
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +277,8 @@ def main() -> None:
         "neighbours": args.neighbours, "groups": groups,
         "episodes": int(keep.sum()),
         "pearson": pearson, "spearman": rho, "ratio": ratio,
+        "turn_vs_difficulty": turn_difficulty, "turn_vs_claimed": turn_claimed,
+        "controlled_for_turn": controlled,
         "claimed_mean": float(claimed.mean()),
         "difficulty_mean": float(difficulty.mean()),
         "best_of_k_mean": float(best_of_k.mean()),
