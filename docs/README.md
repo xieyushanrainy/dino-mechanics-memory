@@ -31,6 +31,9 @@
   blocker is not predicting magnitude but knowing *which* episodes the trunk got
   wrong. Net error change zero. Ends by relocating the problem to the 31.5°
   axis/heading residual.
+- `EXECUTION_PLAN_DISTRIBUTIONAL_V1.md`: **the current plan.** Four steps with
+  their gates, the measured list of things not to retry, and the one untested
+  lever that could reduce the irreducible error rather than work around it.
 - `E49_SURVIVAL_SKEW_V1.md`: why no gradient statistic in this project currently
   supports an argument about which loss terms can train — both measures tried
   were artefacts.
