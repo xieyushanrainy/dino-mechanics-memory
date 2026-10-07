@@ -185,3 +185,50 @@ def settling_sensitivity(cloud: Tensor, rotation: Tensor, normal: Tensor,
         (((settled.detach() * rotation.detach()).sum() - 1) / 2).clamp(-1, 1)
     ) * 180 / math.pi)
     return {"jacobian_norm": math.sqrt(total), "settled_moved_degrees": moved}
+
+
+def turn_surrogate(rotation):
+    """4 sin^2(theta/2) = 3 - trace(R): monotone in the turn angle and smooth
+    everywhere, unlike arccos, whose gradient blows up at the ends."""
+    return 3.0 - rotation.diagonal(dim1=-2, dim2=-1).sum(-1)
+
+
+def magnitude_loss(output, targets, valid, form: str = "squared"):
+    """Match the predicted turn magnitude to the truth's, frame by frame.
+
+    E39 measured the trunk turning only 46.9% as far as the truth at the final
+    frame, over-predicting small turns by 1.308x and under-predicting large ones
+    by 0.345x -- conditional-mean shrinkage, which is a systematic and therefore
+    correctable part of the error. That measurement, not a gradient statistic, is
+    the case for this term: E48's survival ranking was retracted by E49, which
+    found the advantage was norm skew (see below).
+
+    TWO FORMS, and `huber` is the one to train with.
+
+    `squared` is the original: the raw surrogate difference, squared. Because the
+    surrogate is 2(1-cos theta), that is roughly QUARTIC in the angle error, so a
+    few large-turn episodes dominate completely -- E49 measured per-episode
+    gradient norms spanning 0.002 to 95.9, a 32x max/median against the main
+    loss's 1.7x, with one episode carrying 27.8% of the total. At weight 2.0 its
+    gradient ran 10.6x the main loss's on one episode and 0.00x on another. Kept
+    only so E48's numbers reproduce.
+
+    `huber` applies this file's surrounding convention -- the same one
+    `two_pass_physical_loss` uses for every one of its own terms: normalise to
+    O(1) (the surrogate's range is [0, 4]) and pass it through a smooth L1, which
+    is quadratic for small errors and linear beyond, so the large-turn episodes
+    still pull hardest but cannot swamp the batch.
+    """
+    predicted = turn_surrogate(output.rotation[0])
+    truth = turn_surrogate(targets.rotation[0])
+    weight = valid.to(predicted.dtype)
+    if form == "huber":
+        difference = (predicted - truth) / 4.0
+        raw = torch.nn.functional.smooth_l1_loss(
+            difference, torch.zeros_like(difference), reduction="none", beta=0.1,
+        )
+    elif form == "squared":
+        raw = (predicted - truth) ** 2
+    else:
+        raise ValueError(f"unknown magnitude form {form!r}")
+    return (raw * weight).sum() / weight.sum().clamp_min(1)

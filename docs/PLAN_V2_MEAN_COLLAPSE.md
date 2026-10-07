@@ -11,6 +11,15 @@ take priority over deterministic ones.
 
 Two probes this session changed the diagnosis. Neither needed training.
 
+> **Note, 2026-10-05.** §0's original justification for preferring a structural
+> change over a loss term rested on a gradient-consensus argument that E48
+> retracted — and E49 then retracted E48's replacement measure as well, so no
+> gradient statistic in this project currently supports an argument about which
+> loss terms can train (`E49_SURVIVAL_SKEW_V1.md`). The structural case now rests
+> on its own merits, and a weight sweep of stage 2 is back on the table. The
+> chosen path — a turn-magnitude term inside training — is justified by §1.1's
+> measured shrinkage and nothing else.
+
 ### 1.1 The model under-rotates, systematically (`e39`)
 
 Turn magnitude from the observed pose, arm A, 208 validation episodes:
@@ -128,7 +137,7 @@ candidate rotation R ───────────────────�
 | E16 learned selection at 0.96× chance | learned to pick among K heads from features | the physics prior does the picking; learning only has to *rank within* the plausible set |
 | E28/E31 physics selection beat chance but lost to averaging | reweighted **5–8 already-unstable heads** — e40 shows only 52.7% of episodes even contain a stable head | a dense grid **guarantees** stable candidates exist |
 | k7 flow matching lost to mixture (50.76° vs 41.57°) | changed the **generator**, then still committed via chordal mean of samples | this changes the **readout**. The collapse was never in the generator |
-| stage 2 settled loss: null | a penalty needing cross-episode gradient consensus (49%, a coin flip) | a prior at readout needs no gradient consensus — it is not learned |
+| stage 2 settled loss: null | a learned penalty whose null has **no established mechanism** (both consensus measurements retracted 2026-10-05 — see `STAGE2_SETTLED_LOSS_RESULTS_V1.md` and `E49_SURVIVAL_SKEW_V1.md`) | a prior at readout is not learned at all, so it cannot fail the same way |
 | stage 3 one-pose constraint: −0.04° | removed 0.43° of jitter | attacks the 49° error, not the 0.43° |
 
 ### 3.4 The metric question, stated honestly

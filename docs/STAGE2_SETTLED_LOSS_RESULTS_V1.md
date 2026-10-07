@@ -60,7 +60,40 @@ Cost of the term: **+0.45° validation, +14% step time, −1pp of impossible pos
 > closer to truth (−3.30°). On the 84 episodes that genuinely rest, descent **costs
 > +0.22°**. See `STAGE3_PROBE_RESULTS_V1.md` §6.
 
-## Why it failed — measured, not guessed
+## RETRACTED, 2026-10-05 — the consensus explanation was wrong
+
+> Everything in the section below about "no cross-episode gradient consensus" is
+> **withdrawn**. E48 measured gradient *survival* — `‖mean gradient‖ / mean‖gradient‖`,
+> which is what actually decides whether a minibatch cancels — over 23 episodes:
+>
+> | signal | survival | vs random | |
+> |---|---|---|---|
+> | **main loss** | 0.206 | **0.99×** | and it trains fine |
+> | settled loss | 0.222 | 1.07× | *better* than the main loss |
+>
+> The main loss's per-episode gradients cancel at about the random-direction rate
+> and it trains anyway: near-orthogonal per-example gradients are the normal
+> condition in deep learning, not a pathology. So "49% of pairs positive is a coin
+> flip, therefore untrainable" had no discriminating power — the main loss scores
+> no better.
+>
+> The pairwise cosine I built the argument on is also too noisy to read at this
+> sample size: the main loss measured **+0.060** in E36 and **−0.052** in E48 on the
+> same checkpoint, so its sign is not stable.
+>
+> **Second retraction, same day — E49.** The survival figures in the table above
+> should not be quoted either. Raw survival is not scale-invariant: it rises when a
+> single episode's gradient dominates, and the main loss's own figure moved from
+> 0.99× to **1.73×** between two subsets of this one validation pool. The measure
+> without that defect normalises each episode to unit length first, and the settled
+> term **was never re-measured that way**. See `E49_SURVIVAL_SKEW_V1.md`.
+>
+> Two consequences, and they survive both retractions. The stage-2 null **still has
+> no established mechanism** — now because every measurement of it has been
+> withdrawn, not because one came out null. And **a weight sweep is back on the
+> table** — I ruled it out on this reasoning, and that reasoning does not hold.
+
+## Why it failed — superseded, see the retraction above
 
 The gradient did reach the trunk — that was gated before the run, finite with norm
 11.2, and the gate itself was fixed after a first version used an objective that is

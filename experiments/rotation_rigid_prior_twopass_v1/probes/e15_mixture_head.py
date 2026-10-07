@@ -45,7 +45,7 @@ from dino_mechanics_memory.training import seed_all
 
 from ..losses import two_pass_physical_loss
 from ..model import RigidPriorTwoPassPhysicalModel
-from .settled_loss import settled_pose_loss
+from .settled_loss import magnitude_loss, settled_pose_loss
 from .mixture_head import (
     MixtureDirect9DRotation, MixtureKabschRotation, chordal_mean,
 )
@@ -317,15 +317,23 @@ def winner_take_all(model, output, batch, targets, frame_weights, epsilon,
 
 @torch.no_grad()
 def mixture_metrics(model, batches, targets_cache, device=None, limit=None):
-    """Committed-pose error, best-of-K error, and spread across heads (degrees).
+    """Committed error, best-of-K, spread across heads (degrees), and turn ratio.
 
     The spread is the guard against a silent collapse: without it, a flat
     best-of-K is ambiguous between "the hypothesis is wrong" and "the heads
     never separated, so nothing was tested".
+
+    The turn ratio is the second goal made visible. E39 measured the trunk
+    turning only 46.9% as far as the truth, and error alone cannot distinguish a
+    run that fixed that from one that merely got safer: shrinking every
+    prediction toward the conditional mean LOWERS error while making the motion
+    less dramatic. Reporting predicted turn / true turn next to the error means a
+    weight that buys error by flattening the motion is visible as it happens.
     """
     was_training = model.training
     model.eval()
     committed = best = spread = 0.0
+    predicted_turn = truth_turn = 0.0
     # E17 found the five heads spanning 36.8 to 72.5 deg: a couple of good ones
     # and several far worse than the single-head baseline. A rising best-of-K
     # could therefore come from ADDING BAD HEADS rather than from covering the
@@ -349,6 +357,17 @@ def mixture_metrics(model, batches, targets_cache, device=None, limit=None):
         divisor = valid.sum().clamp_min(1)
         committed += float(
             (rotation_geodesic(output.rotation, targets.rotation) * DEG * valid
+             ).sum() / divisor
+        )
+        identity = torch.eye(
+            3, dtype=output.rotation.dtype, device=output.rotation.device,
+        ).expand_as(output.rotation)
+        predicted_turn += float(
+            (rotation_geodesic(output.rotation, identity) * DEG * valid
+             ).sum() / divisor
+        )
+        truth_turn += float(
+            (rotation_geodesic(targets.rotation, identity) * DEG * valid
              ).sum() / divisor
         )
         errors = per_head_error(stack, targets, batch) * DEG
@@ -377,7 +396,7 @@ def mixture_metrics(model, batches, targets_cache, device=None, limit=None):
     )
     return (
         committed / denominator, best / denominator, spread / denominator,
-        ranked,
+        ranked, predicted_turn / max(truth_turn, 1e-6),
     )
 
 
@@ -429,6 +448,21 @@ def main() -> None:
                              "per held-out episode, so checkpointing often and "
                              "validating rarely is the cheap way to survive an "
                              "interruption.")
+    parser.add_argument("--magnitude-weight", type=float, default=0.0,
+                        help="weight on the TURN-MAGNITUDE term. E39 measured the "
+                        "trunk turning only 46.9%% as far as the truth, "
+                        "over-predicting small turns 1.308x and under-predicting "
+                        "large ones 0.345x -- conditional-mean shrinkage, which is "
+                        "systematic and therefore correctable. That measurement is "
+                        "the case for this term; E48's gradient-survival ranking of "
+                        "it was retracted by E49 as a norm-skew artefact.")
+    parser.add_argument("--magnitude-form", default="huber",
+                        choices=("huber", "squared"),
+                        help="huber normalises the surrogate and applies a smooth "
+                             "L1, as every term of the main loss already does. "
+                             "squared is the original raw form, whose per-episode "
+                             "gradient norms span 32x (E49) and which is kept only "
+                             "to reproduce E48.")
     parser.add_argument("--settled-weight", type=float, default=0.0,
                         help="weight on the differentiable settled-pose term. 0 is "
                              "the plain objective; >0 trains the model to emit poses "
@@ -511,6 +545,8 @@ def main() -> None:
         tag = f"K{heads}_N{size}_{args.rotation_head}_{args.loss_space}"
         if args.settled_weight > 0:
             tag += f"_settled{args.settled_weight:g}"
+        if args.magnitude_weight > 0:
+            tag += f"_mag{args.magnitude_weight:g}{args.magnitude_form[0]}"
         resume_path = checkpoint_dir / f"resume_{tag}.pt"
         state = None
         if args.resume == "auto" and resume_path.exists():
@@ -527,6 +563,11 @@ def main() -> None:
             and state.get("rotation_head", "kabsch") == args.rotation_head
             and state.get("loss_space", "geodesic") == args.loss_space
             and float(state.get("settled_weight", 0.0)) == args.settled_weight
+            and float(state.get("magnitude_weight", 0.0)) == args.magnitude_weight
+            # The form only exists when the term is on, so an arm at weight 0
+            # must stay compatible with a checkpoint written before the flag.
+            and (args.magnitude_weight == 0.0
+                 or state.get("magnitude_form", "squared") == args.magnitude_form)
         )
         if compatible:
             model.load_state_dict(state["model"])
@@ -576,6 +617,8 @@ def main() -> None:
                     "rotation_head": args.rotation_head,
                     "loss_space": args.loss_space,
                     "settled_weight": args.settled_weight,
+                    "magnitude_weight": args.magnitude_weight,
+                    "magnitude_form": args.magnitude_form,
                     "curve": curve, "best_committed": best_committed,
                     "stale": stale, "lr_reductions": reductions,
                     "lr": learning_rate,
@@ -586,6 +629,12 @@ def main() -> None:
                 model, output, batch, targets,
                 frame_weights, args.epsilon, args.loss_space,
             )
+            if args.magnitude_weight > 0:
+                valid_frames = (targets.valid_rotation
+                                & batch["target_mask"].any(2))[0]
+                total = total + args.magnitude_weight * magnitude_loss(
+                    output, targets, valid_frames, args.magnitude_form,
+                )
             if args.settled_weight > 0:
                 # Differentiate THROUGH the settling: the gradient says which way to
                 # nudge the raw pose so that where it SETTLES is right. Not a
@@ -600,14 +649,15 @@ def main() -> None:
             executed = step + 1
 
             if (step + 1) % interval == 0 or _INTERRUPTED["flag"]:
-                fit, fit_best, fit_spread, _ = mixture_metrics(
+                fit, fit_best, fit_spread, _, fit_turn = mixture_metrics(
                     model,
                     batches if isinstance(batches, StreamingEpisodes) else batches[:probe],
                     None if isinstance(batches, StreamingEpisodes) else targets_cache[:probe],
                     None if cache_device == device else device,
                     limit=probe,
                 )
-                held, held_best, held_spread, held_profile = mixture_metrics(
+                (held, held_best, held_spread, held_profile,
+                 held_turn) = mixture_metrics(
                     model, validation_batches, validation_targets,
                 )
                 curve.append({
@@ -619,11 +669,14 @@ def main() -> None:
                     "validation_min_error_degrees": held_best,
                     "mode_spread_degrees": held_spread,
                     "per_head_degrees": held_profile,
+                    "turn_ratio": held_turn,
+                    "fit_turn_ratio": fit_turn,
                     "lr": learning_rate,
                     "elapsed_minutes": (time.time() - start) / 60.0,
                 })
                 print(f"    step {step + 1:>6}  fit {fit:6.2f}  "
                       f"val {held:6.2f}  val-best {held_best:6.2f}  "
+                      f"turn {held_turn:5.3f}  "
                       f"spread {held_spread:6.2f}  lr {learning_rate:.1e}  "
                       f"[{(time.time() - start) / 60.0:5.1f}m]", flush=True)
 
@@ -644,6 +697,8 @@ def main() -> None:
                     "rotation_head": args.rotation_head,
                     "loss_space": args.loss_space,
                     "settled_weight": args.settled_weight,
+                    "magnitude_weight": args.magnitude_weight,
+                    "magnitude_form": args.magnitude_form,
                     "curve": curve, "best_committed": best_committed,
                     "stale": stale, "lr_reductions": reductions,
                     "lr": learning_rate,
@@ -652,14 +707,14 @@ def main() -> None:
                     stop_reason = "interrupted"
                     break
 
-        fit, fit_best, fit_spread, _ = mixture_metrics(
+        fit, fit_best, fit_spread, _, fit_turn = mixture_metrics(
             model,
             batches if isinstance(batches, StreamingEpisodes) else batches[:probe],
             None if isinstance(batches, StreamingEpisodes) else targets_cache[:probe],
             None if cache_device == device else device,
             limit=probe,
         )
-        held, held_best, held_spread, held_profile = mixture_metrics(
+        held, held_best, held_spread, held_profile, held_turn = mixture_metrics(
             model, validation_batches, validation_targets,
         )
         return {
@@ -674,11 +729,19 @@ def main() -> None:
             "passes_per_episode": executed / max(size, 1),
             "stop_reason": stop_reason,
             "epsilon": args.epsilon,
+            "settled_weight": args.settled_weight,
+            "magnitude_weight": args.magnitude_weight,
+            "magnitude_form": args.magnitude_form,
             "fit_error_degrees": fit,
             "fit_min_error_degrees": fit_best,
             "validation_error_degrees": held,
             "validation_min_error_degrees": held_best,
             "mode_spread_degrees": held_spread,
+            # Predicted turn / true turn. 1.0 is as dramatic as the truth; E39
+            # measured the trunk at 0.469 on the final frame. Read it WITH the
+            # error: shrinking predictions lowers error and this ratio together.
+            "turn_ratio": held_turn,
+            "fit_turn_ratio": fit_turn,
             # Sorted best-to-worst mean error of each head. A wide profile with
             # a good minimum means the mixture is winning by breadth, not by
             # covering outcomes -- read this before believing a dose-response.
