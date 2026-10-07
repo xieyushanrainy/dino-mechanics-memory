@@ -31,6 +31,10 @@
   blocker is not predicting magnitude but knowing *which* episodes the trunk got
   wrong. Net error change zero. Ends by relocating the problem to the 31.5°
   axis/heading residual.
+- `STEP01_DISTRIBUTIONAL_RESULTS_V1.md`: steps 0–2 of that plan, run. A motion
+  metric that the shipped pipeline fails, a mixture that hedges uniformly, and NLL
+  training passing its gate. Also records that E22's NLL figures cannot be
+  attributed to any checkpoint on disk.
 - `EXECUTION_PLAN_DISTRIBUTIONAL_V1.md`: **the current plan.** Four steps with
   their gates, the measured list of things not to retry, and the one untested
   lever that could reduce the irreducible error rather than work around it.

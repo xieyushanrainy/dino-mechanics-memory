@@ -36,7 +36,7 @@ target, and to build the missing plausibility ruler before anything else.
 
 ---
 
-## 1. Step 0 — a motion-plausibility metric
+## 1. Step 0 — a motion-plausibility metric · **DONE**, see `STEP01_DISTRIBUTIONAL_RESULTS_V1.md`
 
 **Why.** Every number in this project scores a *pose*. Nothing scores whether the
 *motion* looks real. That is the gap the stable-face readout fell into: it injects
@@ -63,7 +63,7 @@ Local is fine.
 
 ---
 
-## 2. Step 1 — train the mixture on NLL instead of relaxed WTA
+## 2. Step 1 — train the mixture on NLL instead of relaxed WTA · **DONE, GATE PASSED**
 
 **Why.** `voronoi_nll` already exists in `e22_mixture_density.py` and its body is
 **fully differentiable** — `rotation_geodesic`, `amin`, arithmetic, no `detach`, no
@@ -85,13 +85,38 @@ best-of-K to *degrade* — that is the honest trade, not a failure, because best
 rewards hedging and NLL does not. Report both. If NLL does not improve, the mixture
 is already at its density ceiling and step 3 should be reconsidered.
 
-**Cost.** Feature cache ≈ **1.5–2 h** one-off, unattended, local. Then **minutes per
-arm**. A fine-tuned-trunk version, if wanted later, is ~2 s/step × 3000 steps ≈
-**100 min/arm** on MPS and roughly 4–6× faster on a lab GPU.
+**Cost — corrected after reading the architecture.** The feature cache is **not
+feasible**: the head consumes per-point per-frame trunk features,
+`[1, 59, 2048, hidden]` at ~62 MB per episode, so 4137 episodes would need **~256
+GB**. `--freeze-trunk` still skips the backward pass (36,770 of 1,326,570 parameters
+trainable) but the forward pass still runs. Measured shapes: **~25 min/arm** at 400
+episodes, **~55 min/arm** at the full pool, roughly 4–6× faster on a lab GPU.
+
+**A risk specific to this arm.** The Voronoi kernel truncates each hypothesis to its
+own cell via `amin(1)`, so only the nearest hypothesis receives gradient — this is
+effectively **hard** WTA, with no epsilon keeping losing heads alive.
+`mixture_head`'s docstring records the consequence: one head wins everything and the
+rest stay at initialisation. Read `mode_spread_degrees` before anything else; the
+trainer already refuses to interpret a collapsed run.
+
+### Pre-registered reading, written before the run
+
+Recorded in advance because this session has misread loose curves more than once.
+
+| observation | reading |
+|---|---|
+| either arm's `mode_spread_degrees` < 1° | **no comparison.** That arm never ran as a mixture. For the NLL arm this is the predicted failure above, and the fix is a *relaxed* density (a floor share of mass for every hypothesis), not a different bandwidth |
+| NLL arm scores better on **Voronoi NLL** at *both* bandwidths 20 and 25 | **the gate passes.** Training on the honest metric improves it |
+| NLL arm wins at bandwidth 20 only | **weak.** It won at its own training bandwidth; report as such, do not generalise |
+| NLL arm scores worse on **best-of-K** | **expected, not a failure.** `min over k` is WTA's own loss, so WTA is trained directly on that metric |
+| NLL arm scores worse on NLL too | **the gate fails.** The mixture is at its density ceiling and step 3 needs reconsidering |
+
+Both arms must be scored at the **same** bandwidths, including one that is not the
+NLL arm's training value, or the comparison is rigged.
 
 ---
 
-## 3. Step 2 — the calibration check
+## 3. Step 2 — the calibration check · **DONE** (on the old checkpoint; re-run on step 1's NLL arm)
 
 **Why.** This is the only test that distinguishes "learned the distribution" from
 "emitted a wide spread". Nobody has run it.

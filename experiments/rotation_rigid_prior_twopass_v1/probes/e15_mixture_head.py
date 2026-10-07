@@ -489,6 +489,12 @@ def main() -> None:
                              "per held-out episode, so checkpointing often and "
                              "validating rarely is the cheap way to survive an "
                              "interruption.")
+    parser.add_argument("--trunk-checkpoint", default=None,
+                        help="load TRUNK weights from a trained checkpoint, "
+                             "skipping the mixture head whose K differs. Required "
+                             "in practice with --freeze-trunk on: a frozen RANDOM "
+                             "trunk leaves the head learning on noise, which looks "
+                             "like a training run and measures nothing.")
     parser.add_argument("--mixture-loss", default="wta", choices=("wta", "nll"),
                         help="wta is relaxed winner-take-all, which optimises "
                              "min-over-k and so the best-of-K metric itself. nll "
@@ -594,6 +600,25 @@ def main() -> None:
         seed_all(args.seed)
         model = build(config, device, heads, args.blocks, args.rotation_head)
         model.gradient_checkpointing = args.gradient_checkpointing == "on"
+        if args.trunk_checkpoint:
+            source = torch.load(args.trunk_checkpoint, map_location=device,
+                                weights_only=False)["model"]
+            own = model.state_dict()
+            copied = {
+                key: value for key, value in source.items()
+                if key in own and own[key].shape == value.shape
+                and not key.startswith("final_kabsch")
+            }
+            missing = model.load_state_dict(copied, strict=False)
+            print(f"  trunk loaded: {len(copied)} tensors from "
+                  f"{Path(args.trunk_checkpoint).name}, "
+                  f"{len(missing.missing_keys)} left at initialisation "
+                  f"(the K={heads} head)", flush=True)
+        elif args.freeze_trunk == "on":
+            print("  WARNING: --freeze-trunk with no --trunk-checkpoint freezes a "
+                  "RANDOM trunk;\n           the head would train on noise.",
+                  flush=True)
+
         if args.freeze_trunk == "on":
             head = {id(p) for p in model.final_kabsch.parameters()}
             for parameter in model.parameters():
@@ -801,6 +826,7 @@ def main() -> None:
             "mixture_loss": args.mixture_loss,
             "nll_bandwidth": args.nll_bandwidth,
             "freeze_trunk": args.freeze_trunk,
+            "trunk_checkpoint": args.trunk_checkpoint,
             "curve_episodes": probe,
             "episodes": size,
             "parameters": parameters,

@@ -303,6 +303,10 @@ def main() -> None:
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps({
         "probe": "e22_mixture_density",
+        # Without this, a score cannot be attributed to a model: E22's
+        # own saved run records none, and its numbers do not reproduce
+        # against any checkpoint still on disk.
+        "checkpoint": args.checkpoint,
         "heads": heads, "episodes": scored,
         "merge_degrees": args.merge_degrees, "bandwidth": args.bandwidth,
         "means": mean, "sealed_test_used": False,
