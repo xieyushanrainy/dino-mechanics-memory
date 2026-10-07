@@ -1,10 +1,11 @@
-# Turn magnitude: 11.62° of real headroom, closed on four routes
+# Turn magnitude: 11.62° of headroom, closed on four routes — because the input does not determine the outcome
 
 Sessions of 2026-10-05 and 2026-10-07, against `PLAN_V2_MEAN_COLLAPSE.md` §1.1 and
 the retractions in `E49_SURVIVAL_SKEW_V1.md`. Goals unchanged: **(1) lower rotation
 error, predictions closer to GT and more dramatic; (2) no impossible resting
 poses.** This work is entirely on goal (1), and **the net error change is zero** —
-the result is a closed direction and a relocated problem, not a gain.
+the result is a closed direction, a mechanism for why it closed, and an estimated
+error floor that reframes the target.
 
 ## 1. The headline
 
@@ -29,7 +30,15 @@ Three results, in the order they should be read.
 **So the magnitude direction is closed**, on four routes: the loss term (§2–3),
 more plain training (§3.1), a global rescale and a per-episode regression (§5.1).
 What remains of the 40° is the axis/heading error, 31.50° at oracle magnitude —
-where T8 and E45 already placed it. What follows is the evidence.
+where T8 and E45 already placed it.
+
+**And §5.2 answers why, on the complete dataset.** The trunk's shrinkage is the
+error-optimal response to an outcome its input does not determine: nearly
+identical inputs still give final poses **~34°** apart, the true turn is only ~44%
+predictable, and the trunk already extracts essentially all of that — a kNN on 13
+hand-made scalars scores 0.446 against the trunk's 0.419. So the 11.62° is
+unreachable in principle, not merely unreached, and the implied error floor of
+~24° sits against a current 40.08°. What follows is the evidence.
 
 A note on sequencing, since it is the main process lesson here: an earlier version
 of this document recommended building the regressor, and §5.1 is the 15-minute
@@ -356,6 +365,78 @@ precisely the self-error signal §5 measured the trunk as lacking (+0.178).
 to turn further, the correct ones included. That is why it cost 1.24° against its
 control instead of gaining, and no weight could have fixed it.
 
+### 5.2 Why it failed: the input does not determine the outcome (`e57`)
+
+Run on the **complete dataset** — all 4137 train and 208 validation rigid
+episodes — and it answers §6's open question directly.
+
+### A. Nearly identical inputs give different outcomes
+
+`episode_id` is `uid__environment__panel_rollout`, so 8 rollouts share an object
+*and* a boundary configuration and differ only in initial conditions: geometry is
+held exactly fixed for free. 15 186 rollout pairs from 544 groups, each pair
+scored by input distance (initial velocity, the angular velocity implied by
+x0 → x1, COM height, initial tilt — all standardised) against outcome distance:
+
+| closest pairs | max input distance | turn difference | final-pose geodesic | vs unrelated |
+|---|---|---|---|---|
+| 0.2% (30 pairs) | 0.089 | 11.7° | **33.6°** | **37%** |
+| 0.5% (75) | 0.134 | 15.5° | 39.6° | 44% |
+| 1.0% (151) | 0.187 | 23.9° | 48.1° | 53% |
+| 5.0% (759) | 0.421 | 25.6° | 52.6° | 58% |
+| **two unrelated episodes** | — | 58.7° | **90.4°** | 100% |
+
+The trend across all eight quantile bins is monotone (55° → 112° as inputs
+separate), so the input genuinely carries information. But the limit is the
+finding: **as input distance → 0 the outcome difference flattens at ~34°, not at
+0.** Knowing the input narrows the outcome from 90° to 34°; it does not determine
+it.
+
+### B. The trunk already extracts essentially all of the available signal
+
+Predicting the **true** total turn on the 208 validation episodes, fitted on all
+4137 train episodes:
+
+| predictor | R² | mean abs. error |
+|---|---|---|
+| train mean (no information) | 0.000 | 43.5° |
+| **13 hand-made input features, kNN** | **0.446** | 28.9° |
+| **trunk's own predicted turn, calibrated** | **0.419** | 30.7° |
+
+The trunk is given the full point clouds and DINO features and extracts **no more
+than 13 hand-made scalars**. Its raw turn is 29.2° against the truth's 62.2° —
+the shrinkage — but calibrated away, the information content is the same.
+
+### What this explains
+
+The oracle scale is θ_true / θ_pred, i.e. **the trunk's own residual**. Chain the
+two halves:
+
+1. the true turn is ~44% predictable from the input (§B, two independent routes
+   agreeing);
+2. the trunk extracts essentially all of that;
+3. so its residual is the irreducible ~56%;
+4. so no feature-based correction can recover it — and `e55` measured exactly
+   that, R² 0.10 for the scale against 0.42–0.45 for the turn itself;
+5. so the shrinkage is the **error-optimal response to irreducible uncertainty**,
+   not a defect. Which is why `e56` found the correction damaging the episodes the
+   trunk got right: those are the ones where the outcome *was* determined.
+
+**An approximate floor.** A predictor seeing an input emits one pose, so its error
+is the spread of that input's outcome distribution. Pairwise 33.6° implies a
+single-prediction error of roughly **24°** (via E|X−Y| ≈ √2·E|X−μ|, which holds
+for a concentrated distribution and is approximate on SO(3)). Against the trunk's
+40.08°. And three unrelated routes now put the floor in the same band: this
+~24–34°, T8's held-out heading at 26.79°, and E45's 31.03° remaining under perfect
+tilt.
+
+**The honest caveat.** These input features carry initial *tilt* but not full
+initial orientation, so a pair called "nearly identical" could still differ in
+azimuth — which would make §A overstate irreducibility. §B is the reason I do not
+think that is the explanation: the trunk has the complete clouds, hence complete
+orientation, and gains nothing over 13 scalars. If anything beats both, this
+conclusion needs revisiting.
+
 ## 6. What this closes, and where the problem actually is
 
 **Closed: a weight sweep of this term.** I proposed one when the arm first looked
@@ -363,11 +444,34 @@ expensive, and §1 retires it — a sweep explores uniform strength, and the bes
 uniform strength is worth 0.72° even chosen with oracle hindsight. No weight
 reaches the 11.62°.
 
-**Closed: the conditional-mean objection to §1.1.** Before `e51` I argued the
-shrinkage might be error-optimal under uncertainty and so not correctable at all.
-The oracle row refutes it: with the axis held fixed, 11.62° is available. §1.1's
-"systematic and therefore correctable" reading is right and my objection was
-wrong as stated.
+**NOT closed, and this was a reasoning error: the conditional-mean objection to
+§1.1.** An earlier version of this section claimed `e51`'s oracle row refuted it.
+It does not. The oracle uses the **truth**, so it establishes that 11.62° of the
+error is *attributable* to magnitude — an error decomposition — and says nothing
+about whether magnitude is *predictable*. "The error lives here" and "the error is
+reducible" are different claims and I conflated them.
+
+The objection itself: conditional-mean shrinkage is what an error-optimal
+predictor does when the outcome is genuinely uncertain, because under a geodesic
+loss the conditional mean minimises expected error *by* being less dramatic than
+any individual outcome. That is compatible with every number in this document,
+and after §5.1 it is the **best single explanation for all four failures**:
+
+- a converged conditional-mean estimator's residual is, by construction, not
+  predictable from the information it already used — and 11 of my 13 features are
+  derived from the trunk's own output or from its input geometry (`e55`);
+- which is why the correction damages the episodes the trunk got right (`e56`): a
+  calibrated estimator is correct where the outcome is determined, and a uniform
+  push can only move those away;
+- and why the gain appears only on badly-wrong episodes: those are where the
+  outcome was not determined, the trunk hedged to the mean, and scaling up
+  sometimes lands closer by luck.
+
+`e57` (§5.2) then tested this on the complete dataset and **confirmed it
+quantitatively**: the true turn is ~44% predictable from the input, the trunk
+already extracts all of that, and nearly identical inputs still produce final
+poses ~34° apart. The 11.62° is real and largely **unreachable in principle**,
+because it requires information the input does not contain.
 
 **Closed: this term, in this form, as a route to the gain.** §3 measured it
 costing 1.24° against its paired control, and §4 says why that was the likely
@@ -396,9 +500,20 @@ and nothing in this plan addresses it.
 **What is left of the 40°.** With magnitude closed, the residual is the
 **axis/heading error: 31.50°** at oracle magnitude on these 150 episodes (28.46°
 on the 64-episode set in §1). T8 measured held-out heading at 26.79° and E45
-showed perfect tilt still leaves 31.03°, essentially all heading. So the project's
-remaining error is where it has always been, and three independent probes now
-agree on its size.
+showed perfect tilt still leaves 31.03°, essentially all heading.
+
+**And §5.2 raises a question larger than this plan: how much of that is a floor?**
+Nearly identical inputs give final poses ~34° apart, implying a single-prediction
+error floor near **24°**. T8's 26.79° and E45's 31.03° sit in the same band. Four
+estimates from unrelated routes now cluster at ~24–31° against a current 40.08°,
+which would mean roughly **9–16° is addressable and the rest is not**.
+
+That should be measured properly rather than inferred from this probe, because it
+changes what success means for the project. The clean version: for groups of
+episodes with near-identical inputs, compute the error of the best single pose
+prediction directly, instead of converting a pairwise distance. `e57` already
+isolates the groups; it needs ≥3 members per tight group, so it wants the full
+pool and a tighter input metric including full initial orientation.
 
 **Also available, and nearly free: the 1.25× calibration.** One scalar on the
 frozen trunk, −0.72°, no training. Small, and an inference-time patch of the kind
@@ -451,6 +566,13 @@ PYTHONPATH=src:. python -m \
 # the distribution behind the mean (reads e55's cache, instant)
 PYTHONPATH=src:. python \
   experiments/rotation_rigid_prior_twopass_v1/probes/e56_scale_distribution.py
+
+# WHY it failed: does the input determine the outcome? (complete dataset, ~25 min)
+PYTHONPATH=src:. python -m \
+  experiments.rotation_rigid_prior_twopass_v1.probes.e57_outcome_determinacy
+                           # -> runs/plan_v3/e57_determinacy.json
+# --trunk off skips Part B's control and the forward passes
+# --train-limit N for a quick pass; 0 (the default) is all 4137 train episodes
 ```
 
 `e55`'s output caches every episode's features, oracle scale and full 151-point
