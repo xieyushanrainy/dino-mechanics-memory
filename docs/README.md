@@ -31,6 +31,8 @@
   blocker is not predicting magnitude but knowing *which* episodes the trunk got
   wrong. Net error change zero. Ends by relocating the problem to the 31.5°
   axis/heading residual.
+- `STEP3_THREE_VERSIONS_RUNBOOK.md`: three versions of step 3 for three hosts —
+  what each tests, the commands, and the reading pre-registered before any ran.
 - `STEP01_DISTRIBUTIONAL_RESULTS_V1.md`: steps 0–2 of that plan, run. A motion
   metric that the shipped pipeline fails, a mixture that hedges uniformly, and NLL
   training passing its gate. Also records that E22's NLL figures cannot be
