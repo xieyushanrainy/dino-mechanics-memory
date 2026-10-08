@@ -38,7 +38,15 @@ which is exactly why a sampler does not collapse to the conditional mean the way
 regressor does. 3.5 is the average of die faces and is not a die face; a sample from
 a learned die is always a face.
 
-RESUMABLE, because it is the long one. `--resume auto` picks up field weights,
+A COST NOTE, measured rather than assumed. The field trains at **1.4 ms/step** on
+CPU, so the training loop is seconds and the whole version is dominated by
+`prepare()` -- one trunk forward per episode, cached. That makes the training budget
+nearly free, which is why the step default is 150000 rather than the 12000 a
+first version used: 12000 steps over 800 episodes is 15 passes, which is not enough
+to fit a distribution and would have been read as "flow matching does not work".
+
+RESUMABLE anyway, because an interrupted prepare is expensive even if the training is
+not. `--resume auto` picks up field weights,
 optimiser state, step count and the RNG state (which matters: training draws noise,
 so without it a resumed run is a different experiment). The prepared trajectories
 are cached separately since they cost a trunk forward per episode. Checkpoints are
@@ -130,8 +138,13 @@ def main() -> None:
     parser.add_argument("--trunk-checkpoint", default="runs/plan_v3/seed_armA.pt")
     parser.add_argument("--device", default="mps")
     parser.add_argument("--episodes", type=int, default=800)
-    parser.add_argument("--max-steps", type=int, default=12000)
-    parser.add_argument("--check-every", type=int, default=1000)
+    parser.add_argument("--max-steps", type=int, default=150000,
+                        help="the field trains at ~1.4 ms/step (measured, CPU), so "
+                             "12000 steps was 17 seconds and 15 passes over 800 "
+                             "episodes -- far too few for a generative model. "
+                             "150000 is ~3.5 min and ~190 passes. The cost of this "
+                             "version is the one-off prepare, not the training")
+    parser.add_argument("--check-every", type=int, default=10000)
     parser.add_argument("--lr", type=float, default=0.0005)
     parser.add_argument("--hidden", type=int, default=256)
     parser.add_argument("--sigma", type=float, default=0.5,
@@ -147,7 +160,7 @@ def main() -> None:
                         help="resume checkpoint: field weights, optimiser, step "
                              "and RNG state. Written atomically every "
                              "--save-every steps")
-    parser.add_argument("--save-every", type=int, default=500)
+    parser.add_argument("--save-every", type=int, default=10000)
     parser.add_argument("--cache", default="runs/plan_v3/step3_c_cache.pt",
                         help="prepared trajectories and trunk conditions. These "
                              "cost a forward pass per episode, so a resume must "

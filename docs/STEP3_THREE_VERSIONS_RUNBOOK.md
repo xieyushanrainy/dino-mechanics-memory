@@ -4,6 +4,19 @@ Each version tests a **different hypothesis**, not a different hyperparameter, s
 null on one does not waste the others. All three write the same artifact and are
 scored by the same command, which is what makes three machines comparable.
 
+> **Where the time actually goes, measured.** All three are dominated by trunk
+> forward passes at ~1.5 s/episode, not by training:
+>
+> | | trunk forwards | training | total |
+> |---|---|---|---|
+> | A | 1408 (harvest, cached) + hull enumeration | seconds | **~45 min** |
+> | B | **one per step**, 3200 steps | — | **~32 min** |
+> | C | 1008 (prepare, cached) | 3.5 min | **~30 min** |
+>
+> So **B is the one that benefits most from a GPU**: it runs the trunk inside its
+> training loop, while A and C pay for it once and cache. If you have one fast host,
+> give it B.
+>
 > **Before anything else, on whichever host builds it first:** the two caches below
 > are properties of the DATA, not of any version, and every scoring run reads them.
 > Build once, copy to the other hosts or to a shared path.
@@ -24,7 +37,7 @@ scored by the same command, which is what makes three machines comparable.
 |---|---|---|---|---|
 | **A** `e64_version_a_face_tilt` | plausibility is a property of the output space, and the readout failed only as a *correction* | resting plausibility; the 47.9% instability caveat | the path (83° injection) | **minutes** after a ~40 min harvest |
 | **B** `e65_version_b_scale_head` | the mixture is anti-calibrated because it has no channel to express uncertainty | anti-calibration, measured at −0.246 | plausibility; the path | **~40 min** |
-| **C** `e66_version_c_trajectory_flow` | the path problem and the distribution problem are one problem | the path; distributional output | committed error, which sampling is penalised on | **hours** |
+| **C** `e66_version_c_trajectory_flow` | the path problem and the distribution problem are one problem | the path; distributional output | committed error, which sampling is penalised on | **~30 min** |
 
 ---
 
@@ -82,7 +95,7 @@ use it — try a larger `--lr` on the scale head or a wider `--base-bandwidth`.
 
 ---
 
-## Host 3 — version C, the long one
+## Host 3 — version C
 
 Flow matching over whole trajectories in the Lie algebra.
 
@@ -100,7 +113,16 @@ PYTHONPATH=src:. python -m \
   --samples 5 --out runs/plan_v3/step3_c_predictions.npz
 ```
 
-**This one is built to be interrupted.** `--resume auto` restores field weights,
+**A corrected cost estimate.** An earlier version of this runbook called C "hours".
+Measured, the velocity field trains at **1.4 ms/step**, so the whole training loop is
+seconds and the version is dominated by `prepare()` — one trunk forward per episode,
+cached. That is why `--max-steps` defaults to **150000** rather than 12000: at 12000
+steps over 800 episodes the field sees 15 passes, which is not enough to fit a
+distribution and would have been read as "flow matching does not work" when it only
+meant "undertrained". 150000 steps is ~3.5 minutes.
+
+**It is still built to be interrupted,** because an interrupted `prepare()` is
+expensive even when the training is not. `--resume auto` restores field weights,
 optimiser state, step count **and the RNG generator state** — that last matters here
 specifically, because training draws fresh noise every step, so resuming without it
 would silently continue a different experiment. Checkpoints are written atomically
