@@ -20,6 +20,22 @@ rate near the readout's is the expected outcome, not a surprise.
 
 Trains a head on the FROZEN trunk, so it is cheap and the trunk is not a confound.
 Writes e63's shared artifact.
+
+DEVICE NOTES, both learned the hard way, and each on a DIFFERENT accelerator.
+
+`--device` selects where the TRUNK runs during the harvest, which is the only
+expensive part. Harvested tensors are stored on the CPU and the head trains there:
+it is 51k parameters over cached features and takes seconds, so there is nothing to
+gain from the device and two ways to get hurt by it.
+
+  1. A device feature concatenated with a numpy-built CPU candidate. Ran fine on a
+     CPU-only box, crashed on CUDA at the first `torch.cat`.
+  2. `.double()` on a device tensor. Fine on CUDA, which supports float64, and a
+     hard error on MPS, which does not -- so every cast now happens AFTER the move
+     to CPU: `.cpu().double()`, never `.double().cpu()`.
+
+Neither accelerator catches both, and a CPU smoke test catches neither. Any change
+to this file's tensor plumbing wants a run on a real device before it is trusted.
 """
 from __future__ import annotations
 
@@ -87,18 +103,18 @@ def episode_candidates(batch, output, normal, tolerance: float):
     """The exact stable-face set, plus per-candidate features, plus the GT target."""
     shape, _, _ = centered_reference(batch["x1"], batch["input_mask"])
     mask = batch["input_mask"][0].bool()
-    cloud = shape[0][mask].double().cpu().numpy()
+    cloud = shape[0][mask].cpu().double().numpy()
     faces, margins = stable_support_faces(cloud, tolerance)
     if faces.shape[0] == 0:
         return None
     faces, margins = faces[:MAX_FACES], margins[:MAX_FACES]
     up_faces = -faces
-    normal_np = normal.double().cpu().numpy()
+    normal_np = normal.cpu().double().numpy()
 
     points = cloud / max(np.abs(cloud).max(), 1e-9)
     moment = points.T @ points / max(points.shape[0], 1)
     _, axes = np.linalg.eigh(moment)
-    model_up = (output.rotation[0, -1].double().cpu().numpy() @ normal_np)
+    model_up = (output.rotation[0, -1].cpu().double().numpy() @ normal_np)
     candidate = np.concatenate((
         up_faces,
         (up_faces @ normal_np)[:, None],
@@ -191,21 +207,27 @@ def main() -> None:
             if built is None:
                 continue
             final = int(valid.nonzero()[-1])
-            truth = targets.rotation[0, final].double()
-            up_truth = (truth @ normal.double()).cpu().numpy()
+            truth = targets.rotation[0, final].cpu().double()
+            up_truth = (truth @ normal.cpu().double()).numpy()
             tilts = angle_between(built["up_faces"], up_truth)
+            # EVERYTHING IS STORED ON THE CPU, deliberately. The GPU is only
+            # needed for the trunk forwards above; the head is 51k parameters and
+            # trains on these cached features in seconds, so there is nothing to
+            # gain from keeping them on the device -- and mixing a device feature
+            # with a numpy-built candidate is exactly the crash this had on CUDA.
+            # It also makes the cache portable between hosts.
             rows.append({
                 "feature": output.physical_hidden[0, final][
-                    batch["input_mask"][0].bool()].mean(0).detach(),
+                    batch["input_mask"][0].bool()].mean(0).detach().float().cpu(),
                 "candidate": torch.tensor(built["candidate"],
                                           dtype=torch.float32),
                 "up_faces": torch.tensor(built["up_faces"], dtype=torch.float64),
                 "target": int(tilts.argmin()),
                 "true_tilt": float(tilts.min()),
-                "model_rotation": output.rotation[0].detach().double(),
-                "com": output.com[0].detach(),
-                "normal": normal.double(),
-                "valid": valid,
+                "model_rotation": output.rotation[0].detach().cpu().double(),
+                "com": output.com[0].detach().float().cpu(),
+                "normal": normal.cpu().double(),
+                "valid": valid.cpu(),
                 "uid": sample["uid"], "rollout": sample["episode_id"],
                 "environment": sample["environment"],
             })
@@ -215,6 +237,8 @@ def main() -> None:
 
     cache = Path(args.cache)
     if cache.exists():
+        # map_location="cpu" also rescues a cache written by an earlier version
+        # that stored device tensors, so a harvest already paid for is not lost.
         print(f"  reusing {cache}")
         blob = torch.load(cache, map_location="cpu", weights_only=False)
         train_rows, eval_rows = blob["train"], blob["eval"]
@@ -226,7 +250,11 @@ def main() -> None:
           f"with a stable face")
     true_tilts = np.array([r["true_tilt"] for r in train_rows])
     print(f"  true tilt off the nearest face: mean {true_tilts.mean():.2f} deg, "
-          f"median {np.median(true_tilts):.2f} (the 8.82 deg prior)")
+          f"median {np.median(true_tilts):.2f}, p90 "
+          f"{np.percentile(true_tilts, 90):.2f}")
+    print(f"  (8.82 was the figure from 165 validation resting episodes; a median "
+          f"below it\n   with a mean above means a right-skewed target, and the "
+          f"tilt head predicts a mean)")
 
     feature_dim = train_rows[0]["feature"].shape[0]
     candidate_dim = train_rows[0]["candidate"].shape[1]
@@ -285,11 +313,12 @@ def main() -> None:
             top1 += int(choice == row["target"])
             chance += 1.0 / row["candidate"].shape[0]
             tilt_error.append(abs(predicted_tilt - row["true_tilt"]))
-            target_up = torch.tensor(row["up_faces"][choice].numpy()
-                                     if torch.is_tensor(row["up_faces"])
-                                     else row["up_faces"][choice])
+            # up_faces is stored as a CPU float64 tensor by harvest(), so this
+            # needs no conversion -- an earlier version round-tripped it through
+            # numpy for no reason.
+            target_up = row["up_faces"][choice]
             rotation = row["model_rotation"].clone()
-            corrected = minimal_rotation(rotation[-1], target_up.double(),
+            corrected = minimal_rotation(rotation[-1], target_up,
                                          row["normal"], predicted_tilt)
             delta = corrected @ rotation[-1].transpose(-1, -2)
             # apply the same rigid delta to every frame, so the trajectory keeps
