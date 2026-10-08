@@ -105,8 +105,24 @@ def main() -> None:
     parser.add_argument("--trunk-checkpoint", default="runs/plan_v3/seed_armA.pt")
     parser.add_argument("--device", default="mps")
     parser.add_argument("--heads", type=int, default=5)
-    parser.add_argument("--episodes", type=int, default=400)
-    parser.add_argument("--max-steps", type=int, default=3200)
+    parser.add_argument("--episodes", type=int, default=0,
+                        help="0 = the complete train split (4137). Stage 1's "
+                             "biggest win in this project, -10.55 deg, came from "
+                             "noticing four fifths of the data was unused, and "
+                             "selection was separately measured as data-limited "
+                             "rather than unlearnable (top-1 48%% -> 54%% from 225 "
+                             "to 1804 episodes, unsaturated). Do not shrink this "
+                             "without a reason.")
+    parser.add_argument("--max-steps", type=int, default=33000,
+                        help="~8 passes over the full pool. Batch size is 1, so "
+                             "steps ARE episode visits: 3200 steps over 4137 "
+                             "episodes is three quarters of a single pass.")
+    parser.add_argument("--cache", default="stream",
+                        choices=("stream", "memory"),
+                        help="stream loads each episode from disk per step. "
+                             "memory is faster but caching the full pool needs "
+                             "~27 GB (4137 x 6.68 MB), which is why e15 has the "
+                             "same flag.")
     parser.add_argument("--check-every", type=int, default=400)
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--base-bandwidth", type=float, default=20.0)
@@ -138,10 +154,19 @@ def main() -> None:
                          families=("rigid",), seed=42)
     validation_pool = dataset("new_datasets", manifest, "validation",
                               families=("rigid",), seed=42)
-    size = min(args.episodes, len(train_pool))
+    size = min(args.episodes, len(train_pool)) if args.episodes else len(train_pool)
     stride = len(train_pool) / size
-    batches = [to_device(train_pool[int(i * stride)], device) for i in range(size)]
-    print(f"  cached {len(batches)} train episodes", flush=True)
+    indices = [int(i * stride) for i in range(size)]
+    cached = ([to_device(train_pool[i], device) for i in indices]
+              if args.cache == "memory" else None)
+    print(f"  {size} train episodes, {args.cache}"
+          + (f" ({size * 6.68 / 1024:.1f} GB resident)" if cached else ""),
+          flush=True)
+
+    def episode_at(step):
+        position = step % size
+        return (cached[position] if cached
+                else to_device(train_pool[indices[position]], device))
 
     probe = to_device(train_pool[0], device)
     with torch.no_grad():
@@ -178,7 +203,7 @@ def main() -> None:
 
     model.train()
     for step in range(start_step, args.max_steps):
-        batch = batches[step % len(batches)]
+        batch = episode_at(step)
         targets, _ = targets_and_stages(batch)
         valid = targets.valid_rotation & batch["target_mask"].any(2)
         output = model(**model_inputs(batch))

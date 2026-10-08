@@ -145,7 +145,12 @@ def main() -> None:
                         default="experiments/rotation_rigid_prior_twopass_v1/config.json")
     parser.add_argument("--trunk-checkpoint", default="runs/plan_v3/seed_armA.pt")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--train-episodes", type=int, default=1200)
+    parser.add_argument("--train-episodes", type=int, default=0,
+                        help="0 = the complete train split (4137). Face selection "
+                             "was measured as DATA-LIMITED and unsaturated -- top-1 "
+                             "48%% -> 54%% from 225 to 1804 episodes -- so this is "
+                             "the one version where more data is known to help the "
+                             "thing being tested. Harvest is one-off and cached.")
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--hidden", type=int, default=128)

@@ -4,18 +4,33 @@ Each version tests a **different hypothesis**, not a different hyperparameter, s
 null on one does not waste the others. All three write the same artifact and are
 scored by the same command, which is what makes three machines comparable.
 
-> **Where the time actually goes, measured.** All three are dominated by trunk
-> forward passes at ~1.5 s/episode, not by training:
+> **ALL THREE NOW USE THE COMPLETE TRAIN SPLIT (4137 episodes), and an earlier
+> version of this runbook did not.** The first draft set A to 1200 episodes, B to 400
+> and C to 800 — 29%, 10% and 19% of the pool. That is precisely the mistake stage 1
+> was about: this project's single largest win, **−10.55°**, came from noticing four
+> fifths of the available data was unused, and face selection was separately measured
+> as **data-limited rather than unlearnable** (top-1 48% → 54% from 225 to 1804
+> episodes, unsaturated). Running step 3 on a tenth of the data would have risked
+> three nulls that meant "undertrained" and read as "does not work".
+>
+> **Where the time goes, measured.** All three are dominated by trunk forward passes
+> at ~1.5 s/episode, not by training:
 >
 > | | trunk forwards | training | total |
 > |---|---|---|---|
-> | A | 1408 (harvest, cached) + hull enumeration | seconds | **~45 min** |
-> | B | **one per step**, 3200 steps | — | **~32 min** |
-> | C | 1008 (prepare, cached) | 3.5 min | **~30 min** |
+> | A | 4345 harvest + hull enumeration, **cached** | seconds | **~2.5 h**, then minutes |
+> | B | **one per step**, 33 000 steps | — | **~4.5 h** |
+> | C | 4345 prepare, **cached** | 3.5 min | **~1.8 h**, then minutes |
 >
-> So **B is the one that benefits most from a GPU**: it runs the trunk inside its
-> training loop, while A and C pay for it once and cache. If you have one fast host,
-> give it B.
+> Batch size is 1, so **steps ARE episode visits**: B's 33 000 steps is ~8 passes
+> over the full pool, where the old 3200 would have been three quarters of one pass.
+>
+> **B is the one that needs the GPU** — it runs the trunk inside its training loop,
+> while A and C pay for it once and cache. Give B your fastest host. A and C re-run
+> in minutes once their caches exist, so they are the ones worth sweeping.
+>
+> If a host is time-limited, `--episodes N` still works on all three, but say so when
+> reporting, because a small-pool null is not evidence.
 >
 > **Before anything else, on whichever host builds it first:** the two caches below
 > are properties of the DATA, not of any version, and every scoring run reads them.
@@ -53,11 +68,11 @@ the truth's own tilt as the target.
 ```
 PYTHONPATH=src:. python -m \
   experiments.rotation_rigid_prior_twopass_v1.probes.e64_version_a_face_tilt \
-  --device cpu --train-episodes 1200 --epochs 25 \
+  --device cuda --epochs 25 \
   --out runs/plan_v3/step3_a_predictions.npz
 ```
 
-The first run harvests stable faces for 1200 train + 208 validation episodes and
+The first run harvests stable faces for all 4137 train + 208 validation episodes and
 caches them to `step3_a_cache.pt`; re-runs reuse it and take minutes, so sweeping
 `--epochs`, `--hidden` and `--tilt-weight` is cheap.
 
@@ -80,12 +95,14 @@ missing channel.
 ```
 PYTHONPATH=src:. python -m \
   experiments.rotation_rigid_prior_twopass_v1.probes.e65_version_b_scale_head \
-  --device mps --heads 5 --episodes 400 --max-steps 3200 \
+  --device cuda --heads 5 --max-steps 33000 \
   --base-bandwidth 20 --out runs/plan_v3/step3_b_predictions.npz
 ```
 
-Resumable: `--resume auto`, state every 400 steps. Use `--device cuda` on the lab
-host.
+Resumable: `--resume auto`, state every 400 steps. **This is the version that wants
+the fast host** — it streams one episode from disk per step and runs the trunk every
+step, so 33 000 steps is ~4.5 h on MPS. `--cache memory` is faster but needs ~27 GB
+for the full pool, which is why the flag exists.
 
 **Success:** the controlled calibration correlation turns **positive**. That would
 make "the model knows when it does not know" true for the first time here.
@@ -109,7 +126,7 @@ point predictor can represent.
 ```
 PYTHONPATH=src:. python -m \
   experiments.rotation_rigid_prior_twopass_v1.probes.e66_version_c_trajectory_flow \
-  --device cuda --episodes 800 --max-steps 12000 \
+  --device cuda --max-steps 150000 \
   --samples 5 --out runs/plan_v3/step3_c_predictions.npz
 ```
 

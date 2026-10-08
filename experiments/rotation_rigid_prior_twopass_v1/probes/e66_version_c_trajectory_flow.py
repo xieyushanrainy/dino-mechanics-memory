@@ -137,7 +137,11 @@ def main() -> None:
                         default="experiments/rotation_rigid_prior_twopass_v1/config.json")
     parser.add_argument("--trunk-checkpoint", default="runs/plan_v3/seed_armA.pt")
     parser.add_argument("--device", default="mps")
-    parser.add_argument("--episodes", type=int, default=800)
+    parser.add_argument("--episodes", type=int, default=0,
+                        help="0 = the complete train split (4137). The prepared "
+                             "rows are tiny (~2.4 KB each, so ~10 MB for the whole "
+                             "pool) and cached, so there is no reason to use less "
+                             "-- the one-off cost is the trunk forwards, ~1.7 h.")
     parser.add_argument("--max-steps", type=int, default=150000,
                         help="the field trains at ~1.4 ms/step (measured, CPU), so "
                              "12000 steps was 17 seconds and 15 passes over 800 "
