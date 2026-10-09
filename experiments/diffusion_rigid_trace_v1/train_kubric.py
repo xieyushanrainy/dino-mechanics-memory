@@ -308,6 +308,8 @@ def main():
     beta, abar = cosine_schedule(args.diffusion_steps, device)
     generator = torch.Generator(device=device).manual_seed(42)
     index_generator = torch.Generator().manual_seed(42)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
     curve, running, started = [], 0.0, time.time()
     running_physics = {"physics_total": 0.0, "penetration_loss": 0.0,
                        "penetration_tail_loss": 0.0, "support_gap_loss": 0.0,
@@ -380,6 +382,17 @@ def main():
                 })
             curve.append(metrics)
             print(json.dumps(metrics), flush=True)
+            checkpoint_report = {
+                "diffusion_steps": args.diffusion_steps, "curve": curve,
+                "step": step + 1, "physics_weight": args.physics_weight,
+                "penetration_mode": args.penetration_mode,
+                "rest_pose_weight": args.rest_pose_weight,
+            }
+            checkpoint = output.with_name(f"{output.stem}_step{step + 1}.pt")
+            torch.save({"model": model.state_dict(), "report": checkpoint_report,
+                        "token_mean": token_mean.cpu(), "token_scale": token_scale.cpu(),
+                        "condition_mean": condition_mean.cpu(),
+                        "condition_scale": condition_scale.cpu()}, checkpoint)
             running = 0.0
             running_physics = {key: 0.0 for key in running_physics}
             physics_batches = 0
@@ -395,8 +408,6 @@ def main():
         "rest_pose_weight": args.rest_pose_weight,
         "elapsed_minutes": (time.time() - started) / 60,
     }
-    output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n")
     torch.save({"model": model.state_dict(), "report": report,
                 "token_mean": token_mean.cpu(), "token_scale": token_scale.cpu(),
