@@ -87,12 +87,56 @@ def stack(rows, se3):
                                      s("observed_com"), s("com"), s("radius"), se3)
     prior_token = encode_increments(s("observed_rotation"), s("prior_rotation"),
                                     s("observed_com"), s("prior_com"), s("radius"), se3)
-    return {
+    output = {
         "token": target_token - prior_token, "prior_token": prior_token,
         "condition": s("condition"), "rotation": s("rotation"),
         "com": s("com"), "observed_rotation": s("observed_rotation"),
         "observed_com": s("observed_com"), "radius": s("radius"), "valid": s("valid"),
     }
+    optional = (
+        "physics_reference", "physics_boundary_point", "physics_boundary_normal",
+        "physics_boundary_mask", "physics_contact", "physics_rest",
+    )
+    for key in optional:
+        if key in rows[0]:
+            output[key] = s(key)
+    return output
+
+
+def physics_loss(com, rotation, batch):
+    """Differentiable contact/rest auxiliaries on reconstructed rigid points."""
+    reference = batch["physics_reference"]
+    position = com[:, :, None] + torch.einsum("bni,btij->btnj", reference, rotation)
+    normal = torch.nn.functional.normalize(batch["physics_boundary_normal"], dim=-1)
+    relative = position[:, :, :, None] - batch["physics_boundary_point"][:, None, None]
+    distance = (relative * normal[:, None, None]).sum(-1) / batch["radius"][:, None, None, None]
+    plane_minimum = distance.amin(2)
+    boundary = batch["physics_boundary_mask"][:, None]
+    penetration = (torch.relu(-plane_minimum).square() * boundary).sum()
+    penetration = penetration / (boundary.sum() * com.shape[1]).clamp_min(1)
+    minimum = plane_minimum.masked_fill(~boundary, torch.inf).amin(-1)
+    contact = batch["physics_contact"] & batch["valid"]
+    support_gap = (torch.relu(minimum - 0.02).square() * contact).sum() / contact.sum().clamp_min(1)
+    previous_com = torch.cat((batch["observed_com"][:, None], com[:, :-1]), 1)
+    target_previous = torch.cat((batch["observed_com"][:, None], batch["com"][:, :-1]), 1)
+    velocity = (com - previous_com) / batch["radius"][:, None, None]
+    target_velocity = (batch["com"] - target_previous) / batch["radius"][:, None, None]
+    rest = batch["physics_rest"] & batch["valid"]
+    rest_velocity = (
+        (velocity - target_velocity).square().sum(-1) * rest
+    ).sum() / rest.sum().clamp_min(1)
+    previous_rotation = torch.cat((batch["observed_rotation"][:, None], rotation[:, :-1]), 1)
+    target_previous_rotation = torch.cat((
+        batch["observed_rotation"][:, None], batch["rotation"][:, :-1],
+    ), 1)
+    predicted_step = rotation_geodesic(previous_rotation, rotation)
+    target_step = rotation_geodesic(target_previous_rotation, batch["rotation"])
+    rest_angular = (
+        (predicted_step - target_step).square() * rest
+    ).sum() / rest.sum().clamp_min(1)
+    total = 10.0 * penetration + 15.0 * support_gap + 7.5 * rest_velocity + rest_angular
+    return total, {"penetration_loss": penetration, "support_gap_loss": support_gap,
+                   "rest_velocity_loss": rest_velocity, "rest_angular_loss": rest_angular}
 
 
 @torch.no_grad()
@@ -100,7 +144,12 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
              args, device, generator):
     model.eval()
     totals = {"best_rotation": 0.0, "committed_rotation": 0.0,
-              "com_rmse": 0.0, "spread": 0.0, "spike": 0.0}
+              "com_rmse": 0.0, "spread": 0.0, "spike": 0.0,
+              "invalid_path_fraction": 0.0, "max_penetration": 0.0,
+              "false_floating": 0.0, "rest_speed": 0.0,
+              "episode_has_valid_sample": 0.0,
+              "physics_selected_rotation": 0.0,
+              "physics_selected_invalid": 0.0}
     count = 0
     for start in range(0, len(data["token"]), args.eval_batch):
         end = min(start + args.eval_batch, len(data["token"]))
@@ -146,6 +195,50 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
         truth_step = rotation_geodesic(batch["rotation"][:, 1:], batch["rotation"][:, :-1]) * DEG
         ratio = predicted_step.max(-1).values / truth_step.max(-1).values.clamp_min(1e-3)
         totals["spike"] += float((ratio > 3).sum())
+        if "physics_reference" in batch:
+            position = com[:, :, :, None] + torch.einsum(
+                "bni,bstij->bstnj", batch["physics_reference"], rotation,
+            )
+            normal = torch.nn.functional.normalize(batch["physics_boundary_normal"], dim=-1)
+            relative = position[:, :, :, :, None] - batch["physics_boundary_point"][:, None, None, None]
+            distance = (relative * normal[:, None, None, None]).sum(-1)
+            distance = distance / batch["radius"][:, None, None, None, None]
+            plane_minimum = distance.amin(3)
+            boundary = batch["physics_boundary_mask"][:, None, None]
+            minimum = plane_minimum.masked_fill(~boundary, torch.inf).amin(-1)
+            maximum_penetration = torch.relu(-minimum).amax(-1)
+            invalid = maximum_penetration > 0.01
+            totals["invalid_path_fraction"] += float(invalid.float().mean(1).sum())
+            totals["episode_has_valid_sample"] += float((~invalid).any(1).sum())
+            totals["max_penetration"] += float(maximum_penetration.mean(1).sum())
+            contact = batch["physics_contact"][:, None] & batch["valid"][:, None]
+            floating = (minimum > 0.02) & contact
+            floating_rate = floating.sum(-1) / contact.sum(-1).clamp_min(1)
+            totals["false_floating"] += float(floating_rate.mean(1).sum())
+            previous_com = torch.cat((
+                batch["observed_com"][:, None, None].expand(-1, args.samples, -1, -1),
+                com[:, :, :-1],
+            ), 2)
+            speed = torch.linalg.vector_norm(com - previous_com, dim=-1) / batch["radius"][:, None, None]
+            rest = batch["physics_rest"][:, None] & batch["valid"][:, None]
+            rest_speed = (speed * rest).sum(-1) / rest.sum(-1).clamp_min(1)
+            totals["rest_speed"] += float(rest_speed.mean(1).sum())
+            tail = max(1, args.frames // 4)
+            predicted_tail_gap = torch.relu(minimum[:, :, -tail:] - 0.02).mean(-1)
+            predicted_tail_speed = speed[:, :, -tail:].mean(-1)
+            # This selector is label-free: it uses scene geometry and predicted
+            # paths only. Ground-truth contact/rest masks above are metrics, not
+            # inputs to selection.
+            physical_score = (
+                10.0 * maximum_penetration
+                + 2.0 * predicted_tail_gap
+                + predicted_tail_speed
+            )
+            selected_index = physical_score.argmin(1)
+            selected_error = per_sample.gather(1, selected_index[:, None]).squeeze(1)
+            selected_invalid = invalid.gather(1, selected_index[:, None]).squeeze(1)
+            totals["physics_selected_rotation"] += float(selected_error.sum())
+            totals["physics_selected_invalid"] += float(selected_invalid.float().sum())
         count += size
     model.train()
     return {k: value / max(count, 1) for k, value in totals.items()}
@@ -174,6 +267,7 @@ def main():
     parser.add_argument("--width", type=int, default=192)
     parser.add_argument("--blocks", type=int, default=6)
     parser.add_argument("--check-every", type=int, default=5000)
+    parser.add_argument("--physics-weight", type=float, default=0.0)
     parser.add_argument("--rebuild-cache", action="store_true")
     args = parser.parse_args()
 
@@ -199,6 +293,10 @@ def main():
     generator = torch.Generator(device=device).manual_seed(42)
     index_generator = torch.Generator().manual_seed(42)
     curve, running, started = [], 0.0, time.time()
+    running_physics = {"physics_total": 0.0, "penetration_loss": 0.0,
+                       "support_gap_loss": 0.0, "rest_velocity_loss": 0.0,
+                       "rest_angular_loss": 0.0}
+    physics_batches = 0
     model.train()
     for step in range(args.steps):
         index = torch.randint(len(train["token"]), (args.batch,), generator=index_generator)
@@ -211,12 +309,41 @@ def main():
         a = abar[t][:, None, None]
         noisy = torch.sqrt(a) * clean + torch.sqrt(1 - a) * noise
         prediction = model(noisy, t, condition)
-        loss = (prediction - noise).square().mean()
+        diffusion_loss = (prediction - noise).square().mean()
+        loss = diffusion_loss
+        physics_values = {}
+        if args.physics_weight and "physics_reference" in train:
+            selected = t < args.diffusion_steps // 2
+            if bool(selected.any()):
+                clean_prediction = (
+                    noisy[selected] - torch.sqrt(1 - a[selected]) * prediction[selected]
+                ) / torch.sqrt(a[selected])
+                clean_prediction = clean_prediction.clamp(-6, 6)
+                token = clean_prediction * token_scale + token_mean + train["prior_token"][index].to(device)[selected]
+                com_prediction, rotation_prediction = decode_increments(
+                    token, train["observed_rotation"][index].to(device)[selected],
+                    train["observed_com"][index].to(device)[selected],
+                    train["radius"][index].to(device)[selected], True,
+                )
+                physics_batch = {
+                    key: value[index].to(device)[selected] for key, value in train.items()
+                    if key.startswith("physics_") or key in (
+                        "valid", "com", "rotation", "observed_com", "observed_rotation", "radius"
+                    )
+                }
+                physical, physics_values = physics_loss(
+                    com_prediction, rotation_prediction, physics_batch,
+                )
+                loss = loss + args.physics_weight * physical
+                running_physics["physics_total"] += float(physical.detach())
+                for key, value in physics_values.items():
+                    running_physics[key] += float(value.detach())
+                physics_batches += 1
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
-        running += float(loss.detach())
+        running += float(diffusion_loss.detach())
         if (step + 1) % args.check_every == 0 or step + 1 == args.steps:
             # Evaluation must not advance the training RNG: doing so makes the
             # subsequent optimisation path depend on check_every. Resetting this
@@ -228,9 +355,16 @@ def main():
                                eval_generator)
             metrics.update(step=step + 1, loss=running / min(args.check_every, step + 1),
                            elapsed_minutes=(time.time() - started) / 60)
+            if physics_batches:
+                metrics.update({
+                    f"train_{key}": value / physics_batches
+                    for key, value in running_physics.items()
+                })
             curve.append(metrics)
             print(json.dumps(metrics), flush=True)
             running = 0.0
+            running_physics = {key: 0.0 for key in running_physics}
+            physics_batches = 0
     report = {
         "probe": "conditional_ddpm_incremental_rigid_trace_v1", "dataset": args.dataset_label,
         "arm": args.arm, "train_episodes": len(train["token"]),
@@ -238,7 +372,8 @@ def main():
         "validation_assets": payload["validation_assets"], "sealed_test_used": False,
         "parameters": sum(p.numel() for p in model.parameters()), "curve": curve,
         "final": curve[-1], "diffusion_steps": args.diffusion_steps,
-        "samples": args.samples, "elapsed_minutes": (time.time() - started) / 60,
+        "samples": args.samples, "physics_weight": args.physics_weight,
+        "elapsed_minutes": (time.time() - started) / 60,
     }
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
