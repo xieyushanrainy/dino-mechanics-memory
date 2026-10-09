@@ -134,9 +134,13 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
         off = ~torch.eye(args.samples, dtype=torch.bool, device=device)
         totals["spread"] += float(pair[:, :, :, -1][:, off].mean(-1).sum())
         if args.arm == "se3":
-            com_error = torch.linalg.vector_norm(com - batch["com"][:, None], dim=-1)
+            # Committed sample, matching committed_rotation. Averaging all S
+            # samples here without also multiplying the denominator by S inflated
+            # the original smoke metric by sqrt(S).
+            com_error = torch.linalg.vector_norm(com[:, 0] - batch["com"], dim=-1)
             totals["com_rmse"] += float(
-                torch.sqrt((com_error.square() * valid).sum((1, 2)) / valid.sum((1, 2)).clamp_min(1)).sum()
+                torch.sqrt((com_error.square() * batch["valid"]).sum(1)
+                           / batch["valid"].sum(1).clamp_min(1)).sum()
             )
         predicted_step = rotation_geodesic(rotation[:, 0, 1:], rotation[:, 0, :-1]) * DEG
         truth_step = rotation_geodesic(batch["rotation"][:, 1:], batch["rotation"][:, :-1]) * DEG
@@ -214,8 +218,14 @@ def main():
         optimizer.step()
         running += float(loss.detach())
         if (step + 1) % args.check_every == 0 or step + 1 == args.steps:
+            # Evaluation must not advance the training RNG: doing so makes the
+            # subsequent optimisation path depend on check_every. Resetting this
+            # stream also makes checkpoint-to-checkpoint changes attributable to
+            # the model rather than to a new set of sampled futures.
+            eval_generator = torch.Generator(device=device).manual_seed(1042)
             metrics = evaluate(model, validation, token_mean, token_scale,
-                               condition_mean, condition_scale, args, device, generator)
+                               condition_mean, condition_scale, args, device,
+                               eval_generator)
             metrics.update(step=step + 1, loss=running / min(args.check_every, step + 1),
                            elapsed_minutes=(time.time() - started) / 60)
             curve.append(metrics)
