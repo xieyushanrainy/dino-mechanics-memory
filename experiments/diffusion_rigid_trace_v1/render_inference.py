@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import subprocess
 from pathlib import Path
 
 import cv2
@@ -115,10 +116,11 @@ def main() -> None:
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    staging = output.with_name(output.stem + ".mpeg4.tmp.mp4")
     width, height = 1280, 800
-    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*"mp4v"), 4, (width, height))
+    writer = cv2.VideoWriter(str(staging), cv2.VideoWriter_fourcc(*"mp4v"), 4, (width, height))
     if not writer.isOpened():
-        raise RuntimeError(f"could not open video writer for {output}")
+        raise RuntimeError(f"could not open video writer for {staging}")
     colours = [(50, 180, 250), (80, 220, 130), (230, 150, 50), (190, 80, 220),
                (40, 220, 220), (220, 100, 100), (110, 220, 80), (220, 220, 80),
                (120, 120, 240), (240, 120, 180), (180, 220, 220)]
@@ -161,6 +163,15 @@ def main() -> None:
                         cv2.FONT_HERSHEY_SIMPLEX, .39, (80, 80, 80), 1, cv2.LINE_AA)
         writer.write(canvas)
     writer.release()
+    # OpenCV's portable fallback is MPEG-4 Part 2 (mp4v), which some browser
+    # decoders display as corrupt/noisy frames. Deliver H.264 High/yuv420p with
+    # the metadata moved to the front of the file for reliable inline playback.
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-i", str(staging), "-c:v", "libx264",
+        "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", "-an", str(output),
+    ], check=True)
+    staging.unlink()
     print(f"wrote {output}; sample errors: {[round(float(x), 2) for x in error]}")
 
 
