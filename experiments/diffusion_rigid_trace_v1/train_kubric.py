@@ -164,7 +164,11 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
               "false_floating": 0.0, "rest_speed": 0.0,
               "episode_has_valid_sample": 0.0,
               "physics_selected_rotation": 0.0,
-              "physics_selected_invalid": 0.0}
+              "physics_selected_invalid": 0.0,
+              "valid_prior_selected_rotation": 0.0,
+              "valid_prior_selected_invalid": 0.0,
+              "valid_medoid_selected_rotation": 0.0,
+              "valid_medoid_selected_invalid": 0.0}
     count = 0
     for start in range(0, len(data["token"]), args.eval_batch):
         end = min(start + args.eval_batch, len(data["token"]))
@@ -254,6 +258,20 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
             selected_invalid = invalid.gather(1, selected_index[:, None]).squeeze(1)
             totals["physics_selected_rotation"] += float(selected_error.sum())
             totals["physics_selected_invalid"] += float(selected_invalid.float().sum())
+            has_valid = (~invalid).any(1)
+            residual_distance = normalized.reshape(
+                size, args.samples, args.frames, model.channels
+            ).square().mean((-1, -2))
+            prior_index = residual_distance.masked_fill(invalid, torch.inf).argmin(1)
+            medoid_distance = pair[:, :, :, -1].mean(-1)
+            medoid_index = medoid_distance.masked_fill(invalid, torch.inf).argmin(1)
+            prior_index = torch.where(has_valid, prior_index, selected_index)
+            medoid_index = torch.where(has_valid, medoid_index, selected_index)
+            for prefix, choice in (("valid_prior", prior_index), ("valid_medoid", medoid_index)):
+                chosen_error = per_sample.gather(1, choice[:, None]).squeeze(1)
+                chosen_invalid = invalid.gather(1, choice[:, None]).squeeze(1)
+                totals[f"{prefix}_selected_rotation"] += float(chosen_error.sum())
+                totals[f"{prefix}_selected_invalid"] += float(chosen_invalid.float().sum())
         count += size
     model.train()
     return {k: value / max(count, 1) for k, value in totals.items()}
