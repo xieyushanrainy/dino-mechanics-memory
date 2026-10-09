@@ -1,0 +1,82 @@
+{
+  "probe": "matched_spread_random_jitter_null_v1",
+  "dataset": "kubric",
+  "validation_episodes": 1193,
+  "heads": 8,
+  "seed": 42,
+  "sealed_test_used": false,
+  "rows": [
+    {
+      "jitter_degrees": 0.0,
+      "spread_degrees": 0.0,
+      "best_of_k_degrees": 64.24267578125,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 30.0,
+      "spread_degrees": 39.858131408691406,
+      "best_of_k_degrees": 56.44765853881836,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 45.0,
+      "spread_degrees": 59.433963775634766,
+      "best_of_k_degrees": 58.18233871459961,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 60.0,
+      "spread_degrees": 78.56584930419922,
+      "best_of_k_degrees": 62.33323287963867,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 75.0,
+      "spread_degrees": 97.07009887695312,
+      "best_of_k_degrees": 68.33082580566406,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 90.0,
+      "spread_degrees": 114.72770690917969,
+      "best_of_k_degrees": 75.71205139160156,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 105.0,
+      "spread_degrees": 125.06297302246094,
+      "best_of_k_degrees": 84.15766143798828,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 120.0,
+      "spread_degrees": 126.6585922241211,
+      "best_of_k_degrees": 93.44271087646484,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 135.0,
+      "spread_degrees": 124.02757263183594,
+      "best_of_k_degrees": 103.35003662109375,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 150.0,
+      "spread_degrees": 119.8789291381836,
+      "best_of_k_degrees": 113.60014343261719,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 165.0,
+      "spread_degrees": 116.12015533447266,
+      "best_of_k_degrees": 123.51019287109375,
+      "single_head_degrees": 64.24267578125
+    },
+    {
+      "jitter_degrees": 180.0,
+      "spread_degrees": 114.46678161621094,
+      "best_of_k_degrees": 129.930419921875,
+      "single_head_degrees": 64.24267578125
+    }
+  ]
+}

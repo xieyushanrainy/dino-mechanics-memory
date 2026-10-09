@@ -23,6 +23,11 @@
 
 ## Rotation, plan v2/v3 (current)
 
+- `DIFFUSION_RIGID_TRACE_RESULTS_V1.md`: five-hour conditional diffusion probe
+  on full single-object Kubric and complete non-test realistic rigid v3. Joint
+  incremental SE(3) is feasible and improves best-of-8 coverage, with a
+  matched-spread Kubric null; committed prediction remains worse on realistic
+  data, so this is a research direction rather than a selected runtime path.
 - `PLAN_V2_MEAN_COLLAPSE.md`: the plan these sessions work against — the
   mean-collapse diagnosis and its measurements. Note the 2026-10-05 retraction
   banner at the top.

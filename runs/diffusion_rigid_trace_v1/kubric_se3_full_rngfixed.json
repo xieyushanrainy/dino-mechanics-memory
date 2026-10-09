@@ -1,0 +1,86 @@
+{
+  "probe": "conditional_ddpm_incremental_rigid_trace_v1",
+  "dataset": "kubric",
+  "arm": "se3",
+  "train_episodes": 4289,
+  "validation_episodes": 1193,
+  "train_assets": 620,
+  "validation_assets": 164,
+  "sealed_test_used": false,
+  "parameters": 1887942,
+  "curve": [
+    {
+      "best_rotation": 60.24023565402675,
+      "committed_rotation": 96.94087228191468,
+      "com_rmse": 0.6059049201031642,
+      "spread": 121.4622768968069,
+      "spike": 0.2942162615255658,
+      "step": 5000,
+      "loss": 0.16562652817964554,
+      "elapsed_minutes": 1.3386361996332805
+    },
+    {
+      "best_rotation": 56.54962306570227,
+      "committed_rotation": 89.92694608523679,
+      "com_rmse": 0.5153283489320024,
+      "spread": 113.83990770133722,
+      "spike": 0.16932103939647947,
+      "step": 10000,
+      "loss": 0.14527058554142713,
+      "elapsed_minutes": 2.681205900510152
+    },
+    {
+      "best_rotation": 54.10096611540955,
+      "committed_rotation": 85.76069112875236,
+      "com_rmse": 0.508545795210449,
+      "spread": 106.92605071535455,
+      "spike": 0.1399832355406538,
+      "step": 15000,
+      "loss": 0.13729225986003876,
+      "elapsed_minutes": 4.0188220302263895
+    },
+    {
+      "best_rotation": 60.183567402049064,
+      "committed_rotation": 93.72542099421102,
+      "com_rmse": 0.5198530539283209,
+      "spread": 118.19760318573842,
+      "spike": 0.1994970662196144,
+      "step": 20000,
+      "loss": 0.1299463915348053,
+      "elapsed_minutes": 5.3616383989652
+    },
+    {
+      "best_rotation": 56.07393370609971,
+      "committed_rotation": 89.43361871660206,
+      "com_rmse": 0.4674329198116229,
+      "spread": 114.32312758670369,
+      "spike": 0.14249790444258173,
+      "step": 25000,
+      "loss": 0.1227501373410225,
+      "elapsed_minutes": 6.703642996152242
+    },
+    {
+      "best_rotation": 56.70119955313875,
+      "committed_rotation": 88.51578861310117,
+      "com_rmse": 0.44737316117202747,
+      "spread": 111.2821197381863,
+      "spike": 0.11567476948868399,
+      "step": 30000,
+      "loss": 0.11494951349645853,
+      "elapsed_minutes": 8.047131764888764
+    }
+  ],
+  "final": {
+    "best_rotation": 56.70119955313875,
+    "committed_rotation": 88.51578861310117,
+    "com_rmse": 0.44737316117202747,
+    "spread": 111.2821197381863,
+    "spike": 0.11567476948868399,
+    "step": 30000,
+    "loss": 0.11494951349645853,
+    "elapsed_minutes": 8.047131764888764
+  },
+  "diffusion_steps": 30,
+  "samples": 8,
+  "elapsed_minutes": 8.047133282820385
+}
