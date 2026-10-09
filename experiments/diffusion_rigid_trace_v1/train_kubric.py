@@ -13,9 +13,6 @@ from dino_mechanics_memory.canonical_geometry import rotation_geodesic
 from dino_mechanics_memory.config import V5Config
 from dino_mechanics_memory.model import centered_reference
 from dino_mechanics_memory.training import seed_all
-from experiments.kubric_multiobject_v1.history_model import build_history_model
-from experiments.kubric_multiobject_v1.k5_budget_and_dino import collate, exact_rotation, model_feed
-from experiments.kubric_multiobject_v1.kubric_data import KubricObjects, quaternion_to_matrix
 
 from .core import TemporalDenoiser, cosine_schedule, decode_increments, encode_increments, sample_ddpm
 
@@ -24,6 +21,7 @@ DEG = 180.0 / math.pi
 
 @torch.no_grad()
 def prepare_split(pool, trunk, device, label):
+    from experiments.kubric_multiobject_v1.k5_budget_and_dino import collate, exact_rotation, model_feed
     rows = []
     for position in range(len(pool)):
         sample = pool[position]
@@ -53,6 +51,8 @@ def prepare_split(pool, trunk, device, label):
 
 
 def build_cache(args, device):
+    from experiments.kubric_multiobject_v1.history_model import build_history_model
+    from experiments.kubric_multiobject_v1.kubric_data import KubricObjects
     config = V5Config.from_dict(json.loads(Path(args.config).read_text()))
     train_pool = KubricObjects(args.root, "train", observed_frames=2,
                                predict_from=args.predict_from, limit=args.episodes)
