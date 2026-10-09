@@ -103,7 +103,8 @@ def stack(rows, se3):
     return output
 
 
-def physics_loss(com, rotation, batch, penetration_mode="mean", rest_pose_weight=0.0):
+def physics_loss(com, rotation, batch, penetration_mode="mean", rest_pose_weight=0.0,
+                 penetration_tail_weight=10.0):
     """Differentiable contact/rest auxiliaries on reconstructed rigid points."""
     reference = batch["physics_reference"]
     position = com[:, :, None] + torch.einsum("bni,btij->btnj", reference, rotation)
@@ -145,7 +146,7 @@ def physics_loss(com, rotation, batch, penetration_mode="mean", rest_pose_weight
     rest_pose = (
         rotation_geodesic(rotation, batch["rotation"]).square() * rest
     ).sum() / rest.sum().clamp_min(1)
-    total = (10.0 * penetration + 10.0 * penetration_tail + 15.0 * support_gap
+    total = (10.0 * penetration + penetration_tail_weight * penetration_tail + 15.0 * support_gap
              + 7.5 * rest_velocity + rest_angular + rest_pose_weight * rest_pose)
     return total, {"penetration_loss": penetration, "support_gap_loss": support_gap,
                    "penetration_tail_loss": penetration_tail,
@@ -284,6 +285,7 @@ def main():
     parser.add_argument("--physics-weight", type=float, default=0.0)
     parser.add_argument("--penetration-mode", choices=("mean", "tail"), default="mean")
     parser.add_argument("--rest-pose-weight", type=float, default=0.0)
+    parser.add_argument("--penetration-tail-weight", type=float, default=10.0)
     parser.add_argument("--rebuild-cache", action="store_true")
     args = parser.parse_args()
 
@@ -353,6 +355,7 @@ def main():
                 physical, physics_values = physics_loss(
                     com_prediction, rotation_prediction, physics_batch,
                     args.penetration_mode, args.rest_pose_weight,
+                    args.penetration_tail_weight,
                 )
                 loss = loss + args.physics_weight * physical
                 running_physics["physics_total"] += float(physical.detach())
@@ -387,6 +390,7 @@ def main():
                 "step": step + 1, "physics_weight": args.physics_weight,
                 "penetration_mode": args.penetration_mode,
                 "rest_pose_weight": args.rest_pose_weight,
+                "penetration_tail_weight": args.penetration_tail_weight,
             }
             checkpoint = output.with_name(f"{output.stem}_step{step + 1}.pt")
             torch.save({"model": model.state_dict(), "report": checkpoint_report,
@@ -406,6 +410,7 @@ def main():
         "samples": args.samples, "physics_weight": args.physics_weight,
         "penetration_mode": args.penetration_mode,
         "rest_pose_weight": args.rest_pose_weight,
+        "penetration_tail_weight": args.penetration_tail_weight,
         "elapsed_minutes": (time.time() - started) / 60,
     }
     output.write_text(json.dumps(report, indent=2) + "\n")
