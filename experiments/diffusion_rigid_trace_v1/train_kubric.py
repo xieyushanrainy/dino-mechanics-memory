@@ -103,7 +103,7 @@ def stack(rows, se3):
     return output
 
 
-def physics_loss(com, rotation, batch):
+def physics_loss(com, rotation, batch, penetration_mode="mean", rest_pose_weight=0.0):
     """Differentiable contact/rest auxiliaries on reconstructed rigid points."""
     reference = batch["physics_reference"]
     position = com[:, :, None] + torch.einsum("bni,btij->btnj", reference, rotation)
@@ -112,8 +112,16 @@ def physics_loss(com, rotation, batch):
     distance = (relative * normal[:, None, None]).sum(-1) / batch["radius"][:, None, None, None]
     plane_minimum = distance.amin(2)
     boundary = batch["physics_boundary_mask"][:, None]
-    penetration = (torch.relu(-plane_minimum).square() * boundary).sum()
+    violation = torch.relu(-plane_minimum)
+    penetration = (violation.square() * boundary).sum()
     penetration = penetration / (boundary.sum() * com.shape[1]).clamp_min(1)
+    penetration_tail = torch.zeros((), device=com.device)
+    if penetration_mode == "tail":
+        # Penalise the worst 5% of frames in each path. This directly targets
+        # rare deep violations that are diluted by a trajectory-wide mean.
+        frame_violation = violation.masked_fill(~boundary, 0).amax(-1)
+        count = max(1, com.shape[1] // 20)
+        penetration_tail = frame_violation.topk(count, dim=-1).values.square().mean()
     minimum = plane_minimum.masked_fill(~boundary, torch.inf).amin(-1)
     contact = batch["physics_contact"] & batch["valid"]
     support_gap = (torch.relu(minimum - 0.02).square() * contact).sum() / contact.sum().clamp_min(1)
@@ -134,9 +142,15 @@ def physics_loss(com, rotation, batch):
     rest_angular = (
         (predicted_step - target_step).square() * rest
     ).sum() / rest.sum().clamp_min(1)
-    total = 10.0 * penetration + 15.0 * support_gap + 7.5 * rest_velocity + rest_angular
+    rest_pose = (
+        rotation_geodesic(rotation, batch["rotation"]).square() * rest
+    ).sum() / rest.sum().clamp_min(1)
+    total = (10.0 * penetration + 10.0 * penetration_tail + 15.0 * support_gap
+             + 7.5 * rest_velocity + rest_angular + rest_pose_weight * rest_pose)
     return total, {"penetration_loss": penetration, "support_gap_loss": support_gap,
-                   "rest_velocity_loss": rest_velocity, "rest_angular_loss": rest_angular}
+                   "penetration_tail_loss": penetration_tail,
+                   "rest_velocity_loss": rest_velocity, "rest_angular_loss": rest_angular,
+                   "rest_pose_loss": rest_pose}
 
 
 @torch.no_grad()
@@ -268,6 +282,8 @@ def main():
     parser.add_argument("--blocks", type=int, default=6)
     parser.add_argument("--check-every", type=int, default=5000)
     parser.add_argument("--physics-weight", type=float, default=0.0)
+    parser.add_argument("--penetration-mode", choices=("mean", "tail"), default="mean")
+    parser.add_argument("--rest-pose-weight", type=float, default=0.0)
     parser.add_argument("--rebuild-cache", action="store_true")
     args = parser.parse_args()
 
@@ -294,8 +310,9 @@ def main():
     index_generator = torch.Generator().manual_seed(42)
     curve, running, started = [], 0.0, time.time()
     running_physics = {"physics_total": 0.0, "penetration_loss": 0.0,
-                       "support_gap_loss": 0.0, "rest_velocity_loss": 0.0,
-                       "rest_angular_loss": 0.0}
+                       "penetration_tail_loss": 0.0, "support_gap_loss": 0.0,
+                       "rest_velocity_loss": 0.0, "rest_angular_loss": 0.0,
+                       "rest_pose_loss": 0.0}
     physics_batches = 0
     model.train()
     for step in range(args.steps):
@@ -333,6 +350,7 @@ def main():
                 }
                 physical, physics_values = physics_loss(
                     com_prediction, rotation_prediction, physics_batch,
+                    args.penetration_mode, args.rest_pose_weight,
                 )
                 loss = loss + args.physics_weight * physical
                 running_physics["physics_total"] += float(physical.detach())
@@ -373,6 +391,8 @@ def main():
         "parameters": sum(p.numel() for p in model.parameters()), "curve": curve,
         "final": curve[-1], "diffusion_steps": args.diffusion_steps,
         "samples": args.samples, "physics_weight": args.physics_weight,
+        "penetration_mode": args.penetration_mode,
+        "rest_pose_weight": args.rest_pose_weight,
         "elapsed_minutes": (time.time() - started) / 60,
     }
     output = Path(args.output)
