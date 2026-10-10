@@ -20,11 +20,11 @@ def main() -> None:
     parser.add_argument("--device", default="mps")
     parser.add_argument("--samples", type=int, default=32)
     parser.add_argument("--eval-batch", type=int, default=4)
+    parser.add_argument("--arm", choices=("rotation", "se3"), default="se3")
     args = parser.parse_args()
-    args.arm = "se3"
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    validation = stack(payload["validation"], True)
+    validation = stack(payload["validation"], args.arm == "se3")
     state = checkpoint["model"]
     width = state["frame"].shape[1]
     blocks = len({key.split(".")[1] for key in state if key.startswith("blocks.")})

@@ -91,7 +91,8 @@ def stack(rows, se3):
         "token": target_token - prior_token, "prior_token": prior_token,
         "condition": s("condition"), "rotation": s("rotation"),
         "com": s("com"), "observed_rotation": s("observed_rotation"),
-        "observed_com": s("observed_com"), "radius": s("radius"), "valid": s("valid"),
+        "observed_com": s("observed_com"), "prior_com": s("prior_com"),
+        "prior_rotation": s("prior_rotation"), "radius": s("radius"), "valid": s("valid"),
     }
     optional = (
         "physics_reference", "physics_boundary_point", "physics_boundary_normal",
@@ -165,10 +166,21 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
               "episode_has_valid_sample": 0.0,
               "physics_selected_rotation": 0.0,
               "physics_selected_invalid": 0.0,
+              "physics_selected_false_floating": 0.0,
+              "physics_selected_rest_speed": 0.0,
               "valid_prior_selected_rotation": 0.0,
               "valid_prior_selected_invalid": 0.0,
+              "valid_prior_selected_false_floating": 0.0,
+              "valid_prior_selected_rest_speed": 0.0,
               "valid_medoid_selected_rotation": 0.0,
-              "valid_medoid_selected_invalid": 0.0}
+              "valid_medoid_selected_invalid": 0.0,
+              "valid_medoid_selected_false_floating": 0.0,
+              "valid_medoid_selected_rest_speed": 0.0,
+              "valid_contact_selected_rotation": 0.0,
+              "valid_contact_selected_invalid": 0.0,
+              "valid_contact_selected_false_floating": 0.0,
+              "valid_contact_selected_rest_speed": 0.0,
+              "episode_has_joint_plausible_sample": 0.0}
     count = 0
     for start in range(0, len(data["token"]), args.eval_batch):
         end = min(start + args.eval_batch, len(data["token"]))
@@ -192,6 +204,8 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
         )
         rotation = rotation.reshape(size, args.samples, args.frames, 3, 3)
         com = com.reshape(size, args.samples, args.frames, 3)
+        if args.arm == "rotation":
+            com = batch["prior_com"][:, None].expand(-1, args.samples, -1, -1)
         truth_r = batch["rotation"][:, None]
         valid = batch["valid"][:, None]
         error = rotation_geodesic(rotation, truth_r) * DEG
@@ -245,6 +259,27 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
             tail = max(1, args.frames // 4)
             predicted_tail_gap = torch.relu(minimum[:, :, -tail:] - 0.02).mean(-1)
             predicted_tail_speed = speed[:, :, -tail:].mean(-1)
+            prior_com, prior_rotation = decode_increments(
+                batch["prior_token"], batch["observed_rotation"],
+                batch["observed_com"], batch["radius"], args.arm == "se3",
+            )
+            prior_position = prior_com[:, :, None] + torch.einsum(
+                "bni,btij->btnj", batch["physics_reference"], prior_rotation,
+            )
+            prior_relative = (
+                prior_position[:, :, :, None]
+                - batch["physics_boundary_point"][:, None, None]
+            )
+            prior_distance = (prior_relative * normal[:, None, None]).sum(-1)
+            prior_distance = prior_distance / batch["radius"][:, None, None, None]
+            prior_plane_minimum = prior_distance.amin(2)
+            prior_minimum = prior_plane_minimum.masked_fill(
+                ~batch["physics_boundary_mask"][:, None], torch.inf,
+            ).amin(-1)
+            prior_contact = (prior_minimum <= 0.02) & batch["valid"]
+            predicted_contact_gap = (
+                torch.relu(minimum - 0.02) * prior_contact[:, None]
+            ).sum(-1) / prior_contact.sum(-1)[:, None].clamp_min(1)
             # This selector is label-free: it uses scene geometry and predicted
             # paths only. Ground-truth contact/rest masks above are metrics, not
             # inputs to selection.
@@ -258,6 +293,12 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
             selected_invalid = invalid.gather(1, selected_index[:, None]).squeeze(1)
             totals["physics_selected_rotation"] += float(selected_error.sum())
             totals["physics_selected_invalid"] += float(selected_invalid.float().sum())
+            totals["physics_selected_false_floating"] += float(
+                floating_rate.gather(1, selected_index[:, None]).sum()
+            )
+            totals["physics_selected_rest_speed"] += float(
+                rest_speed.gather(1, selected_index[:, None]).sum()
+            )
             has_valid = (~invalid).any(1)
             residual_distance = normalized.reshape(
                 size, args.samples, args.frames, model.channels
@@ -265,13 +306,31 @@ def evaluate(model, data, mean, scale, condition_mean, condition_scale,
             prior_index = residual_distance.masked_fill(invalid, torch.inf).argmin(1)
             medoid_distance = pair[:, :, :, -1].mean(-1)
             medoid_index = medoid_distance.masked_fill(invalid, torch.inf).argmin(1)
+            contact_distance = (
+                3.0 * predicted_contact_gap
+                + 2.0 * predicted_tail_gap
+                + predicted_tail_speed
+            )
+            contact_index = contact_distance.masked_fill(invalid, torch.inf).argmin(1)
             prior_index = torch.where(has_valid, prior_index, selected_index)
             medoid_index = torch.where(has_valid, medoid_index, selected_index)
-            for prefix, choice in (("valid_prior", prior_index), ("valid_medoid", medoid_index)):
+            contact_index = torch.where(has_valid, contact_index, selected_index)
+            joint_plausible = (~invalid) & (floating_rate <= 0.1) & (rest_speed <= 0.02)
+            totals["episode_has_joint_plausible_sample"] += float(joint_plausible.any(1).sum())
+            for prefix, choice in (
+                ("valid_prior", prior_index), ("valid_medoid", medoid_index),
+                ("valid_contact", contact_index),
+            ):
                 chosen_error = per_sample.gather(1, choice[:, None]).squeeze(1)
                 chosen_invalid = invalid.gather(1, choice[:, None]).squeeze(1)
                 totals[f"{prefix}_selected_rotation"] += float(chosen_error.sum())
                 totals[f"{prefix}_selected_invalid"] += float(chosen_invalid.float().sum())
+                totals[f"{prefix}_selected_false_floating"] += float(
+                    floating_rate.gather(1, choice[:, None]).sum()
+                )
+                totals[f"{prefix}_selected_rest_speed"] += float(
+                    rest_speed.gather(1, choice[:, None]).sum()
+                )
         count += size
     model.train()
     return {k: value / max(count, 1) for k, value in totals.items()}
@@ -367,8 +426,10 @@ def main():
                 com_prediction, rotation_prediction = decode_increments(
                     token, train["observed_rotation"][index].to(device)[selected],
                     train["observed_com"][index].to(device)[selected],
-                    train["radius"][index].to(device)[selected], True,
+                    train["radius"][index].to(device)[selected], args.arm == "se3",
                 )
+                if args.arm == "rotation":
+                    com_prediction = train["prior_com"][index].to(device)[selected]
                 physics_batch = {
                     key: value[index].to(device)[selected] for key, value in train.items()
                     if key.startswith("physics_") or key in (
