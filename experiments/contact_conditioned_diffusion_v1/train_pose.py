@@ -11,7 +11,11 @@ import torch
 
 from dino_mechanics_memory.canonical_geometry import rotation_geodesic
 from dino_mechanics_memory.training import seed_all
-from experiments.diffusion_rigid_trace_v1.core import cosine_schedule, decode_increments
+from experiments.diffusion_rigid_trace_v1.core import (
+    TemporalDenoiser,
+    cosine_schedule,
+    decode_increments,
+)
 from experiments.diffusion_rigid_trace_v1.train_kubric import stack
 
 from .core import (
@@ -22,6 +26,50 @@ from .core import (
 )
 
 DEG = 180.0 / math.pi
+
+
+class SplitClearanceDenoiser(torch.nn.Module):
+    """Frozen pose diffusion plus a contact/geometry-conditioned clearance head."""
+
+    channels = 7
+
+    def __init__(self, pose: TemporalDenoiser, clearance: ContextDenoiser):
+        super().__init__()
+        self.pose = pose
+        self.clearance = clearance
+        for parameter in self.pose.parameters():
+            parameter.requires_grad_(False)
+
+    def forward(self, noisy, step, condition, planes, plane_mask, contact):
+        with torch.no_grad():
+            pose_noise = self.pose(noisy[..., :6], step, condition)
+        clearance_contact = torch.cat((contact, noisy[..., :6]), -1)
+        clearance_noise = self.clearance(
+            noisy[..., 6:], step, condition, planes, plane_mask, clearance_contact
+        )
+        return torch.cat((pose_noise, clearance_noise), -1)
+
+
+class MultiClearanceDenoiser(torch.nn.Module):
+    """Frozen pose diffusion plus six coupled per-plane clearance channels."""
+
+    channels = 12
+
+    def __init__(self, pose: TemporalDenoiser, clearance: ContextDenoiser):
+        super().__init__()
+        self.pose = pose
+        self.clearance = clearance
+        for parameter in self.pose.parameters():
+            parameter.requires_grad_(False)
+
+    def forward(self, noisy, step, condition, planes, plane_mask, contact):
+        with torch.no_grad():
+            pose_noise = self.pose(noisy[..., :6], step, condition)
+        clearance_contact = torch.cat((contact, noisy[..., :6]), -1)
+        clearance_noise = self.clearance(
+            noisy[..., 6:], step, condition, planes, plane_mask, clearance_contact
+        )
+        return torch.cat((pose_noise, clearance_noise), -1)
 
 
 def geometry_minimum(
@@ -76,6 +124,25 @@ def apply_single_plane_clearance(
     return torch.where((labels > 0)[..., None], com + shift[..., None] * chosen_normal, com)
 
 
+def apply_multi_plane_clearance(
+    com: torch.Tensor,
+    rotation: torch.Tensor,
+    clearance: torch.Tensor,
+    selected: torch.Tensor,
+    batch: dict[str, torch.Tensor],
+) -> torch.Tensor:
+    """Decode COM by simultaneously satisfying all selected plane clearances."""
+    plane, _ = geometry_minimum(com, rotation, batch)
+    normal = torch.nn.functional.normalize(batch["physics_boundary_normal"], dim=-1)
+    sample_count = com.shape[1]
+    matrix = normal[:, None].expand(-1, sample_count, -1, -1)
+    matrix = matrix * selected[..., None].to(matrix.dtype)
+    inverse = torch.linalg.pinv(matrix)
+    rhs = torch.where(selected[:, :, None], clearance - plane, torch.zeros_like(clearance))
+    delta = torch.einsum("bsik,bstk->bsti", inverse, rhs)
+    return com + delta * batch["radius"][:, None, None, None]
+
+
 def prepare(data: dict[str, torch.Tensor], clearance: bool,
             clearance_all_frames: bool) -> dict[str, torch.Tensor]:
     data["contact_label"] = contact_labels(data)
@@ -94,6 +161,30 @@ def prepare(data: dict[str, torch.Tensor], clearance: bool,
             data["clearance_label"] = data["contact_label"]
         data["clearance_latent"] = clearance_latent(data, clearance_all_frames)
         data["token"] = torch.cat((data["token"], data["clearance_latent"][..., None]), -1)
+    return data
+
+
+def prepare_multi(data: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    data = prepare(data, False, False)
+    position = data["com"][:, :, None] + torch.einsum(
+        "bni,btij->btnj", data["physics_reference"], data["rotation"]
+    )
+    normal = torch.nn.functional.normalize(data["physics_boundary_normal"], dim=-1)
+    relative = position[:, :, :, None] - data["physics_boundary_point"][:, None, None]
+    plane = (relative * normal[:, None, None]).sum(-1).amin(2)
+    plane = plane / data["radius"][:, None, None].clamp_min(1e-6)
+    active = ((plane <= 0.02) & data["physics_boundary_mask"][:, None]
+              & data["valid"][:, :, None])
+    selected = active.any(1) & data["physics_boundary_mask"]
+    no_selection = ~selected.any(1)
+    first_valid = data["physics_boundary_mask"].to(torch.int64).argmax(1)
+    selected[no_selection, first_valid[no_selection]] = True
+    fraction = (plane.clamp(0, 2.0) / 2.0).clamp(1e-3, 1 - 1e-3)
+    latent = torch.logit(fraction)
+    latent = torch.where(selected[:, None], latent, torch.zeros_like(latent))
+    data["multi_contact_token"] = active.to(torch.float32) * 2 - 1
+    data["clearance_plane_mask"] = selected
+    data["token"] = torch.cat((data["token"], latent), -1)
     return data
 
 
@@ -120,8 +211,10 @@ def evaluate(model, data, token_mean, token_scale, condition_mean, condition_sca
         plane_mask = batch["boundary_mask"][:, None].expand(-1, args.samples, -1).reshape(
             size * args.samples, 6
         )
-        contact = batch["contact_token"][:, None].expand(-1, args.samples, -1, -1).reshape(
-            size * args.samples, args.frames, 7
+        contact_key = "multi_contact_token" if args.multi_clearance else "contact_token"
+        contact_channels = 6 if args.multi_clearance else 7
+        contact = batch[contact_key][:, None].expand(-1, args.samples, -1, -1).reshape(
+            size * args.samples, args.frames, contact_channels
         )
         normalized = sample_context_ddim(
             model, condition, (size * args.samples, args.frames, model.channels),
@@ -139,7 +232,15 @@ def evaluate(model, data, token_mean, token_scale, condition_mean, condition_sca
         )
         com = com.reshape(size, args.samples, args.frames, 3)
         rotation = rotation.reshape(size, args.samples, args.frames, 3, 3)
-        if args.clearance:
+        if args.multi_clearance:
+            desired = 2.0 * torch.sigmoid(
+                token[..., 6:].reshape(size, args.samples, args.frames, 6)
+            )
+            selected = batch["clearance_plane_mask"][:, None].expand(
+                -1, args.samples, -1
+            )
+            com = apply_multi_plane_clearance(com, rotation, desired, selected, batch)
+        elif args.clearance:
             latent = token[..., 6].reshape(size, args.samples, args.frames)
             maximum = 2.0 if args.clearance_all_frames else 0.02
             desired = maximum * torch.sigmoid(latent)
@@ -205,27 +306,65 @@ def main():
     parser.add_argument("--clearance", action="store_true")
     parser.add_argument("--clearance-all-frames", action="store_true")
     parser.add_argument("--initialize-pose", default="")
+    parser.add_argument("--split-clearance", action="store_true")
+    parser.add_argument("--multi-clearance", action="store_true")
     args = parser.parse_args()
 
     seed_all(42)
     device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
-    if args.clearance_all_frames:
+    if args.multi_clearance:
         args.clearance = True
-    train = prepare(stack(payload["train"], True), args.clearance, args.clearance_all_frames)
-    validation = prepare(
-        stack(payload["validation"], True), args.clearance, args.clearance_all_frames
-    )
+        args.clearance_all_frames = True
+    elif args.clearance_all_frames:
+        args.clearance = True
+    if args.multi_clearance:
+        train = prepare_multi(stack(payload["train"], True))
+        validation = prepare_multi(stack(payload["validation"], True))
+    else:
+        train = prepare(stack(payload["train"], True), args.clearance, args.clearance_all_frames)
+        validation = prepare(
+            stack(payload["validation"], True), args.clearance, args.clearance_all_frames
+        )
     args.frames = train["token"].shape[1]
     token_mean = train["token"].mean((0, 1), keepdim=True).to(device)
     token_scale = train["token"].std((0, 1), keepdim=True).clamp_min(1e-3).to(device)
     condition_mean = train["condition"].mean(0, keepdim=True).to(device)
     condition_scale = train["condition"].std(0, keepdim=True).clamp_min(1e-3).to(device)
-    model = ContextDenoiser(
-        train["token"].shape[-1], train["condition"].shape[-1], args.frames,
-        args.width, args.blocks, contact_channels=7, use_boundary_attention=True,
-    ).to(device)
-    if args.initialize_pose:
+    if args.multi_clearance:
+        if not args.initialize_pose:
+            raise ValueError("multi clearance requires --initialize-pose")
+        pose = TemporalDenoiser(6, train["condition"].shape[-1], args.frames,
+                                args.width, args.blocks).to(device)
+        source_payload = torch.load(args.initialize_pose, map_location=device, weights_only=False)
+        pose.load_state_dict(source_payload["model"], strict=True)
+        clearance_model = ContextDenoiser(
+            6, train["condition"].shape[-1], args.frames,
+            max(64, args.width // 2), max(3, args.blocks // 2),
+            contact_channels=12, use_boundary_attention=True,
+        ).to(device)
+        model = MultiClearanceDenoiser(pose, clearance_model).to(device)
+        print(f"loaded frozen pose denoiser from {args.initialize_pose}")
+    elif args.split_clearance:
+        if not args.clearance_all_frames or not args.initialize_pose:
+            raise ValueError("split clearance requires --clearance-all-frames and --initialize-pose")
+        pose = TemporalDenoiser(6, train["condition"].shape[-1], args.frames,
+                                args.width, args.blocks).to(device)
+        source_payload = torch.load(args.initialize_pose, map_location=device, weights_only=False)
+        pose.load_state_dict(source_payload["model"], strict=True)
+        clearance_model = ContextDenoiser(
+            1, train["condition"].shape[-1], args.frames,
+            max(64, args.width // 2), max(3, args.blocks // 2),
+            contact_channels=13, use_boundary_attention=True,
+        ).to(device)
+        model = SplitClearanceDenoiser(pose, clearance_model).to(device)
+        print(f"loaded frozen pose denoiser from {args.initialize_pose}")
+    else:
+        model = ContextDenoiser(
+            train["token"].shape[-1], train["condition"].shape[-1], args.frames,
+            args.width, args.blocks, contact_channels=7, use_boundary_attention=True,
+        ).to(device)
+    if args.initialize_pose and not args.split_clearance and not args.multi_clearance:
         source = torch.load(args.initialize_pose, map_location=device, weights_only=False)["model"]
         target = model.state_dict()
         copied = []
@@ -237,13 +376,16 @@ def main():
         # and output channels exactly.
         if model.channels == 7:
             target["input.weight"][:, :6] = source["input.weight"]
+            target["input.weight"][:, 6].zero_()
             target["output.2.weight"][:6] = source["output.2.weight"]
             target["output.2.bias"][:6] = source["output.2.bias"]
         model.load_state_dict(target)
         torch.nn.init.zeros_(model.contact.weight)
         torch.nn.init.zeros_(model.contact.bias)
         print(f"initialized {len(copied)} exact tensors from {args.initialize_pose}")
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    optimizer = torch.optim.AdamW(
+        [parameter for parameter in model.parameters() if parameter.requires_grad], lr=args.lr
+    )
     _, abar = cosine_schedule(args.diffusion_steps, device)
     generator = torch.Generator(device=device).manual_seed(42)
     index_generator = torch.Generator().manual_seed(42)
@@ -254,7 +396,8 @@ def main():
         index = torch.randint(len(train["token"]), (args.batch,), generator=index_generator)
         clean = (train["token"][index].to(device) - token_mean) / token_scale
         condition = (train["condition"][index].to(device) - condition_mean) / condition_scale
-        contact = train["contact_token"][index].to(device)
+        contact_key = "multi_contact_token" if args.multi_clearance else "contact_token"
+        contact = train[contact_key][index].to(device)
         planes = train["boundary_token"][index].to(device)
         plane_mask = train["boundary_mask"][index].to(device)
         t = torch.randint(args.diffusion_steps, (args.batch,), device=device, generator=generator)
@@ -262,7 +405,12 @@ def main():
         a = abar[t][:, None, None]
         noisy = torch.sqrt(a) * clean + torch.sqrt(1 - a) * noise
         prediction = model(noisy, t, condition, planes, plane_mask, contact)
-        loss = (prediction - noise).square().mean()
+        if args.multi_clearance:
+            loss = (prediction[..., 6:] - noise[..., 6:]).square().mean()
+        elif args.split_clearance:
+            loss = (prediction[..., 6] - noise[..., 6]).square().mean()
+        else:
+            loss = (prediction - noise).square().mean()
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -279,6 +427,8 @@ def main():
     report = {
         "probe": "oracle_contact_pose_diffusion_v1", "clearance": args.clearance,
         "clearance_all_frames": args.clearance_all_frames,
+        "split_clearance": args.split_clearance,
+        "multi_clearance": args.multi_clearance,
         "train_episodes": len(train["token"]), "validation_episodes": len(validation["token"]),
         "sealed_test_used": False, "parameters": sum(p.numel() for p in model.parameters()),
         "curve": curve, "final": curve[-1], "elapsed_minutes": (time.time() - started) / 60,

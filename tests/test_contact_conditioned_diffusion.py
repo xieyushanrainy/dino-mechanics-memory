@@ -1,7 +1,10 @@
 import torch
 
 from experiments.contact_conditioned_diffusion_v1.core import ContextDenoiser, contact_labels
-from experiments.contact_conditioned_diffusion_v1.train_pose import apply_single_plane_clearance
+from experiments.contact_conditioned_diffusion_v1.train_pose import (
+    apply_multi_plane_clearance,
+    apply_single_plane_clearance,
+)
 
 
 def test_contact_labels_choose_closest_plane():
@@ -43,3 +46,20 @@ def test_single_plane_clearance_sets_requested_gap():
         com, rotation, torch.tensor([[[0.01]]]), torch.tensor([[[1]]]), batch
     )
     assert torch.allclose(corrected[..., 1], torch.tensor([[[0.01]]]), atol=1e-6)
+
+
+def test_multi_plane_clearance_satisfies_corner():
+    batch = {
+        "physics_reference": torch.zeros(1, 1, 3),
+        "physics_boundary_point": torch.zeros(1, 2, 3),
+        "physics_boundary_normal": torch.tensor([[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]]),
+        "physics_boundary_mask": torch.tensor([[True, True]]),
+        "radius": torch.ones(1),
+    }
+    com = torch.tensor([[[[-0.3, -0.2, 1.0]]]])
+    rotation = torch.eye(3).reshape(1, 1, 1, 3, 3)
+    corrected = apply_multi_plane_clearance(
+        com, rotation, torch.tensor([[[[0.01, 0.02]]]]),
+        torch.tensor([[[True, True]]]), batch,
+    )
+    assert torch.allclose(corrected[..., :2], torch.tensor([[[[0.01, 0.02]]]]), atol=1e-6)
