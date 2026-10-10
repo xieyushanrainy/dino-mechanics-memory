@@ -39,8 +39,8 @@ def geometry_minimum(
     return plane, plane.amin(-1)
 
 
-def clearance_latent(data: dict[str, torch.Tensor]) -> torch.Tensor:
-    """Bounded-logit GT clearance for contact frames; ignored for free frames."""
+def clearance_latent(data: dict[str, torch.Tensor], all_frames: bool) -> torch.Tensor:
+    """Bounded-logit GT clearance in the selected one-plane coordinate chart."""
     position = data["com"][:, :, None] + torch.einsum(
         "bni,btij->btnj", data["physics_reference"], data["rotation"]
     )
@@ -48,11 +48,12 @@ def clearance_latent(data: dict[str, torch.Tensor]) -> torch.Tensor:
     relative = position[:, :, :, None] - data["physics_boundary_point"][:, None, None]
     plane = (relative * normal[:, None, None]).sum(-1).amin(2)
     plane = plane / data["radius"][:, None, None].clamp_min(1e-6)
-    index = (data["contact_label"] - 1).clamp_min(0)
+    index = (data["clearance_label"] - 1).clamp_min(0)
     chosen = plane.gather(-1, index[..., None]).squeeze(-1)
-    fraction = (chosen.clamp(0, 0.02) / 0.02).clamp(1e-3, 1 - 1e-3)
+    maximum = 2.0 if all_frames else 0.02
+    fraction = (chosen.clamp(0, maximum) / maximum).clamp(1e-3, 1 - 1e-3)
     latent = torch.logit(fraction)
-    return torch.where(data["contact_label"] > 0, latent, torch.zeros_like(latent))
+    return torch.where(data["clearance_label"] > 0, latent, torch.zeros_like(latent))
 
 
 def apply_single_plane_clearance(
@@ -75,14 +76,23 @@ def apply_single_plane_clearance(
     return torch.where((labels > 0)[..., None], com + shift[..., None] * chosen_normal, com)
 
 
-def prepare(data: dict[str, torch.Tensor], clearance: bool) -> dict[str, torch.Tensor]:
+def prepare(data: dict[str, torch.Tensor], clearance: bool,
+            clearance_all_frames: bool) -> dict[str, torch.Tensor]:
     data["contact_label"] = contact_labels(data)
     data["contact_token"] = torch.nn.functional.one_hot(
         data["contact_label"], 7
     ).to(torch.float32) * 2 - 1
     data["boundary_token"], data["boundary_mask"] = boundary_tokens(data)
     if clearance:
-        data["clearance_latent"] = clearance_latent(data)
+        if clearance_all_frames:
+            counts = torch.stack(
+                [(data["contact_label"] == index).sum(1) for index in range(1, 7)], 1
+            )
+            dominant = counts.argmax(1) + 1
+            data["clearance_label"] = dominant[:, None].expand_as(data["contact_label"])
+        else:
+            data["clearance_label"] = data["contact_label"]
+        data["clearance_latent"] = clearance_latent(data, clearance_all_frames)
         data["token"] = torch.cat((data["token"], data["clearance_latent"][..., None]), -1)
     return data
 
@@ -131,8 +141,9 @@ def evaluate(model, data, token_mean, token_scale, condition_mean, condition_sca
         rotation = rotation.reshape(size, args.samples, args.frames, 3, 3)
         if args.clearance:
             latent = token[..., 6].reshape(size, args.samples, args.frames)
-            desired = 0.02 * torch.sigmoid(latent)
-            labels = batch["contact_label"][:, None].expand(-1, args.samples, -1)
+            maximum = 2.0 if args.clearance_all_frames else 0.02
+            desired = maximum * torch.sigmoid(latent)
+            labels = batch["clearance_label"][:, None].expand(-1, args.samples, -1)
             com = apply_single_plane_clearance(com, rotation, desired, labels, batch)
         valid = batch["valid"][:, None]
         error = rotation_geodesic(rotation, batch["rotation"][:, None]) * DEG
@@ -192,13 +203,18 @@ def main():
     parser.add_argument("--blocks", type=int, default=6)
     parser.add_argument("--check-every", type=int, default=5000)
     parser.add_argument("--clearance", action="store_true")
+    parser.add_argument("--clearance-all-frames", action="store_true")
     args = parser.parse_args()
 
     seed_all(42)
     device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
-    train = prepare(stack(payload["train"], True), args.clearance)
-    validation = prepare(stack(payload["validation"], True), args.clearance)
+    if args.clearance_all_frames:
+        args.clearance = True
+    train = prepare(stack(payload["train"], True), args.clearance, args.clearance_all_frames)
+    validation = prepare(
+        stack(payload["validation"], True), args.clearance, args.clearance_all_frames
+    )
     args.frames = train["token"].shape[1]
     token_mean = train["token"].mean((0, 1), keepdim=True).to(device)
     token_scale = train["token"].std((0, 1), keepdim=True).clamp_min(1e-3).to(device)
@@ -243,6 +259,7 @@ def main():
             running = 0.0
     report = {
         "probe": "oracle_contact_pose_diffusion_v1", "clearance": args.clearance,
+        "clearance_all_frames": args.clearance_all_frames,
         "train_episodes": len(train["token"]), "validation_episodes": len(validation["token"]),
         "sealed_test_used": False, "parameters": sum(p.numel() for p in model.parameters()),
         "curve": curve, "final": curve[-1], "elapsed_minutes": (time.time() - started) / 60,
