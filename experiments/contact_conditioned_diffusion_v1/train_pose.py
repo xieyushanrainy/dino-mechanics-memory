@@ -204,6 +204,7 @@ def main():
     parser.add_argument("--check-every", type=int, default=5000)
     parser.add_argument("--clearance", action="store_true")
     parser.add_argument("--clearance-all-frames", action="store_true")
+    parser.add_argument("--initialize-pose", default="")
     args = parser.parse_args()
 
     seed_all(42)
@@ -224,6 +225,24 @@ def main():
         train["token"].shape[-1], train["condition"].shape[-1], args.frames,
         args.width, args.blocks, contact_channels=7, use_boundary_attention=True,
     ).to(device)
+    if args.initialize_pose:
+        source = torch.load(args.initialize_pose, map_location=device, weights_only=False)["model"]
+        target = model.state_dict()
+        copied = []
+        for key, value in source.items():
+            if key in target and value.shape == target[key].shape:
+                target[key] = value
+                copied.append(key)
+        # Seven-channel clearance models can still inherit the six pose input
+        # and output channels exactly.
+        if model.channels == 7:
+            target["input.weight"][:, :6] = source["input.weight"]
+            target["output.2.weight"][:6] = source["output.2.weight"]
+            target["output.2.bias"][:6] = source["output.2.bias"]
+        model.load_state_dict(target)
+        torch.nn.init.zeros_(model.contact.weight)
+        torch.nn.init.zeros_(model.contact.bias)
+        print(f"initialized {len(copied)} exact tensors from {args.initialize_pose}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     _, abar = cosine_schedule(args.diffusion_steps, device)
     generator = torch.Generator(device=device).manual_seed(42)

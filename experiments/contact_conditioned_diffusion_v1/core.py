@@ -66,7 +66,9 @@ class ContextDenoiser(nn.Module):
         if use_boundary_attention:
             self.boundary = nn.Sequential(nn.Linear(7, width), nn.SiLU(), nn.Linear(width, width))
             self.cross_attention = nn.MultiheadAttention(width, 4, batch_first=True)
-            self.cross_norm = nn.LayerNorm(width)
+            # A zero gate makes this an exact no-op when adding the module to a
+            # pretrained unconditional denoiser; geometry is learned gradually.
+            self.cross_gate = nn.Parameter(torch.zeros(()))
         self.blocks = nn.ModuleList(ResidualBlock(width, width) for _ in range(blocks))
         self.output = nn.Sequential(
             nn.GroupNorm(8, width), nn.SiLU(), nn.Conv1d(width, channels, 3, padding=1)
@@ -96,7 +98,7 @@ class ContextDenoiser(nn.Module):
             attended, _ = self.cross_attention(
                 query, key, key, key_padding_mask=~plane_mask, need_weights=False
             )
-            x = self.cross_norm(query + attended).transpose(1, 2)
+            x = (query + torch.tanh(self.cross_gate) * attended).transpose(1, 2)
         for block in self.blocks:
             x = block(x, context)
         return self.output(x).transpose(1, 2)
