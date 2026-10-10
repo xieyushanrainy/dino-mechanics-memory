@@ -304,6 +304,7 @@ def main():
     parser.add_argument("--penetration-mode", choices=("mean", "tail"), default="mean")
     parser.add_argument("--rest-pose-weight", type=float, default=0.0)
     parser.add_argument("--penetration-tail-weight", type=float, default=10.0)
+    parser.add_argument("--resume", default="")
     parser.add_argument("--rebuild-cache", action="store_true")
     args = parser.parse_args()
 
@@ -324,6 +325,10 @@ def main():
     condition_scale = train["condition"].std(0, keepdim=True).clamp_min(1e-3).to(device)
     model = TemporalDenoiser(train["token"].shape[-1], train["condition"].shape[-1],
                              args.frames, args.width, args.blocks).to(device)
+    if args.resume:
+        resumed = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(resumed["model"], strict=True)
+        print(f"  resumed model weights from {args.resume}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     beta, abar = cosine_schedule(args.diffusion_steps, device)
     generator = torch.Generator(device=device).manual_seed(42)
@@ -409,6 +414,7 @@ def main():
                 "penetration_mode": args.penetration_mode,
                 "rest_pose_weight": args.rest_pose_weight,
                 "penetration_tail_weight": args.penetration_tail_weight,
+                "resume": args.resume,
             }
             checkpoint = output.with_name(f"{output.stem}_step{step + 1}.pt")
             torch.save({"model": model.state_dict(), "report": checkpoint_report,
@@ -429,6 +435,7 @@ def main():
         "penetration_mode": args.penetration_mode,
         "rest_pose_weight": args.rest_pose_weight,
         "penetration_tail_weight": args.penetration_tail_weight,
+        "resume": args.resume,
         "elapsed_minutes": (time.time() - started) / 60,
     }
     output.write_text(json.dumps(report, indent=2) + "\n")
