@@ -1,7 +1,7 @@
 # Net-wrench boundary-aware diffusion results v1
 
 **Date:** 2026-10-11  
-**Status:** active iterative probe; N1 and N2 rejected  
+**Status:** active iterative probe; N1--N3 rejected  
 **Dataset:** realistic rigid v3, 4,137 train / 208 validation  
 **Sealed test:** not used
 
@@ -52,6 +52,25 @@ sample audit found sustained, deep penetration: 60.86% of valid frames were belo
 boundary-dominant signed-distance and contact-normal-velocity objective. N3 must
 improve penetration and floating jointly; predicted contact remains gated off.
 
+## N3 — asymmetric boundary-dominant continuation
+
+N3 resumed N2 with a 0.01-radius margin, 5x active-side penetration cost,
+contact-normal-velocity loss, 10x overall physics weight, and a lower learning
+rate. It found the expected but unacceptable opposite extreme:
+
+| Continuation step | Best rotation | Invalid | Floating | Spike | Rest speed | Joint success |
+|---:|---:|---:|---:|---:|---:|---:|
+| 250 | 103.87 deg | 96.39% | 79.33% | 32.69% | 0.034 | 0% |
+| 500 | 91.17 deg | **65.87%** | 91.74% | 24.52% | 0.021 | 0% |
+
+N3 crossed the invalidity gate by moving objects away from oracle-active planes;
+it did not learn seated contact. This demonstrates the floating/penetration
+tradeoff directly and rejects scalar penalty escalation as the solution.
+
+**Decision:** reject N3. N4 will address diffusion-timestep exposure: x0 physics
+losses will be applied at all noisy timesteps rather than only the cleaner half,
+using a symmetric zero-gap target and moderate weights.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
@@ -59,3 +78,4 @@ improve penetration and floating jointly; predicted contact remains gated off.
 - `runs/net_wrench_diffusion_v1/N1_epsilon_oracle_2500_step1000.pt`
 - `runs/net_wrench_diffusion_v1/N2_x0_oracle_2500_step1000.pt`
 - `runs/net_wrench_diffusion_v1/N2_x0_oracle_gap_diagnostic.json`
+- `runs/net_wrench_diffusion_v1/N3_x0_boundary_1000_step500.pt`

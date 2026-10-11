@@ -47,7 +47,9 @@ def decode_clean(clean, batch, mean, scale, gravity):
     return physical, probability, com, rotation, velocity, omega
 
 
-def physical_losses(clean, batch, mean, scale, gravity, contact_mode):
+def physical_losses(clean, batch, mean, scale, gravity, contact_mode,
+                    clearance_margin=0.0, active_penetration_weight=1.0,
+                    contact_velocity_weight=0.0):
     physical, probability, com, rotation, velocity, omega = decode_clean(
         clean, batch, mean, scale, gravity
     )
@@ -56,7 +58,9 @@ def physical_losses(clean, batch, mean, scale, gravity, contact_mode):
     gap = plane[:, 0]
     valid_plane = batch["physics_boundary_mask"][:, None] & batch["valid"][:, :, None]
     inactive = valid_plane.to(clean.dtype) * (1 - active)
-    attraction = ((gap.clamp(-0.2, 0.2) / 0.02).square() * active).sum()
+    below = (torch.relu(clearance_margin - gap).clamp_max(0.2) / 0.02).square()
+    above = (torch.relu(gap - clearance_margin).clamp_max(0.2) / 0.02).square()
+    attraction = ((active_penetration_weight * below + above) * active).sum()
     attraction = attraction / active.sum().clamp_min(1)
     penetration = ((torch.relu(-gap).clamp_max(0.1) / 0.01).square() * inactive).sum()
     penetration = penetration / inactive.sum().clamp_min(1)
@@ -65,6 +69,7 @@ def physical_losses(clean, batch, mean, scale, gravity, contact_mode):
     normal_velocity = torch.einsum("bti,bmi->btm", velocity, normal)
     near = valid_plane.to(clean.dtype) * (gap < 0.05).to(clean.dtype)
     inward = (torch.relu(-normal_velocity).square() * near).sum() / near.sum().clamp_min(1)
+    contact_velocity = (normal_velocity.square() * active).sum() / active.sum().clamp_min(1)
     support = torch.einsum("bti,bmi->btm", physical[..., NET_LINEAR], normal)
     attractive_force = (torch.relu(-support).square() * active).sum() / active.sum().clamp_min(1)
 
@@ -89,11 +94,13 @@ def physical_losses(clean, batch, mean, scale, gravity, contact_mode):
     trajectory = com_path + rotation_path + 0.25 * velocity_path + 0.25 * omega_path
     physics = (
         0.15 * attraction + 0.2 * penetration + 0.1 * inward
+        + contact_velocity_weight * contact_velocity
         + 0.05 * attractive_force + 0.1 * rest_force + 0.05 * rest_torque
         + 0.05 * rest_speed + 0.025 * rest_omega
     )
     return physics, trajectory, {
         "active_gap": attraction, "penetration": penetration, "inward": inward,
+        "contact_velocity": contact_velocity,
         "attractive_force": attractive_force, "rest_force": rest_force,
         "rest_torque": rest_torque, "rest_speed_loss": rest_speed,
         "rest_omega_loss": rest_omega, "trajectory": trajectory,
@@ -214,6 +221,9 @@ def main():
     parser.add_argument("--refinement-blocks", type=int, default=2)
     parser.add_argument("--physics-weight", type=float, default=0.01)
     parser.add_argument("--trajectory-weight", type=float, default=0.1)
+    parser.add_argument("--clearance-margin", type=float, default=0.0)
+    parser.add_argument("--active-penetration-weight", type=float, default=1.0)
+    parser.add_argument("--contact-velocity-weight", type=float, default=0.0)
     parser.add_argument("--check-every", type=int, default=500)
     args = parser.parse_args()
 
@@ -248,7 +258,7 @@ def main():
     keys = (
         "loss", "prediction_initial", "prediction_contact", "prediction_force",
         "prediction_torque", "physics", "trajectory", "active_gap", "penetration",
-        "inward", "attractive_force", "rest_force", "rest_torque", "rest_speed_loss",
+        "inward", "contact_velocity", "attractive_force", "rest_force", "rest_torque", "rest_speed_loss",
         "rest_omega_loss", "trajectory_com", "trajectory_rotation",
     )
     running = {key: 0.0 for key in keys}
@@ -274,7 +284,8 @@ def main():
             selected_batch = {key: value[selected] for key, value in batch.items()}
             physics, trajectory, values = physical_losses(
                 clean_prediction[selected], selected_batch, mean, scale, gravity,
-                args.contact_mode,
+                args.contact_mode, args.clearance_margin,
+                args.active_penetration_weight, args.contact_velocity_weight,
             )
         else:
             physics = trajectory = torch.zeros((), device=device)
