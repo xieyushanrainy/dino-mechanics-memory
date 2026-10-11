@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--device", default="mps")
     parser.add_argument("--samples", type=int, default=8)
     parser.add_argument("--eval-batch", type=int, default=16)
+    parser.add_argument("--seed", type=int, default=1042)
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = make_targets(stack(payload["validation"], True)); frames = validation["token"].shape[1]
@@ -42,7 +43,7 @@ def main():
         "best_rotation", "committed_rotation", "com_rmse", "invalid", "floating",
         "rest_speed", "rest_angular", "joint_sample", "spike",
     )}; count = 0
-    generator = torch.Generator(device=device).manual_seed(1042)
+    generator = torch.Generator(device=device).manual_seed(args.seed)
     with torch.no_grad():
         for start in range(0, len(validation["token"]), args.eval_batch):
             source = {key: value[start:start + args.eval_batch].to(device) for key, value in validation.items()}
@@ -83,7 +84,8 @@ def main():
             totals["spike"] += float((angle[:, 0].amax(-1) / truth_step.amax(-1).clamp_min(1e-3) > 3).sum()); count += size
     result = {key: value / count for key, value in totals.items()}
     Path(args.output).write_text(json.dumps({"probe": "hybrid_rotation_clearance_v1", "final": result,
-        "sealed_test_used": False, "base": args.base, "motion": args.motion}, indent=2) + "\n")
+        "sealed_test_used": False, "base": args.base, "motion": args.motion,
+        "seed": args.seed}, indent=2) + "\n")
     print(json.dumps(result))
 
 

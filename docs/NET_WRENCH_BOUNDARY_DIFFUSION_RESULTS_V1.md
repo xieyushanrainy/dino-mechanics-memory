@@ -206,6 +206,14 @@ It solves the stated penetration/floating/rest objective on single-object
 Kubric, but does not solve committed orientation accuracy (88.54 degrees) or the
 original full-trajectory rotation gate.
 
+### Seed robustness
+
+Full 1,193-episode validation was repeated with sampling seeds 7, 99 and 2026 in
+addition to 1042. Across the four seeds, penetration was always 0%, floating was
+3.53--3.68%, joint coverage 92.37--92.88%, best-of-8 rotation 56.41--57.30
+degrees, COM RMSE 1.406--1.424 radii, and rest speed 0.0068--0.0072. The selected
+physical result is therefore not a favorable-seed artefact.
+
 ## K6 — independent tangential adapter
 
 K6 froze rotation and clearance and trained a separate two-channel x0 tangential
@@ -244,4 +252,7 @@ stream then prevents contact learning from degrading multimodal rotation.
 - `runs/kubric_clearance_diffusion_v1/K5_hybrid_rotation_clearance.json`
 - `runs/kubric_clearance_diffusion_v1/K5b_hybrid_k2motion.json`
 - `runs/kubric_clearance_diffusion_v1/K5b_hybrid_k2motion_reproduction.json`
+- `runs/kubric_clearance_diffusion_v1/K5b_seed7.json`
+- `runs/kubric_clearance_diffusion_v1/K5b_seed99.json`
+- `runs/kubric_clearance_diffusion_v1/K5b_seed2026.json`
 - `runs/kubric_clearance_diffusion_v1/K6_tangent_adapter_5000_step4000.pt`
