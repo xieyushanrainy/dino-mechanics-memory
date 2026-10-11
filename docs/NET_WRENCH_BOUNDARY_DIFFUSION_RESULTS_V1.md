@@ -1,7 +1,7 @@
 # Net-wrench boundary-aware diffusion results v1
 
 **Date:** 2026-10-11  
-**Status:** active iterative probe; N1--N4 rejected  
+**Status:** active iterative probe; N1--N5 rejected  
 **Dataset:** realistic rigid v3, 4,137 train / 208 validation  
 **Sealed test:** not used
 
@@ -89,6 +89,25 @@ the active plane even when oracle identity enters cross-attention.
 It must first reconstruct plausible trajectories from oracle net wrench; only a
 passing allocator may be inserted into diffusion.
 
+## N5 — learned plane allocator oracle-wrench gate
+
+The allocator received ground-truth net force/torque, oracle-active planes and
+current recurrent geometry. It parameterized nonnegative normal plus tangential
+plane impulse; angular change used `r(q) x J` plus a penalized learned contact
+correction. Only allocated wrench drove contacted frames.
+
+| Step | COM RMSE | Rotation | Invalid | Floating | Rest angular |
+|---:|---:|---:|---:|---:|---:|
+| 500 | 1.56 radii | 87.99 deg | 97.12% | 29.79% | 164.74 deg/frame |
+| 1,000 | 1.18 radii | 86.79 deg | 99.52% | **14.97%** | 247.71 deg/frame |
+
+N5 learned to place objects near active planes, but could not reconstruct the
+known body wrench or stable rotation. It fails the pre-diffusion decoder gate;
+putting it inside diffusion would confound allocator and generator errors.
+
+**Decision:** reject N5 without diffusion training. Use single-object Kubric as
+a control for whether the observed failure is realistic-data-specific.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
@@ -98,3 +117,4 @@ passing allocator may be inserted into diffusion.
 - `runs/net_wrench_diffusion_v1/N2_x0_oracle_gap_diagnostic.json`
 - `runs/net_wrench_diffusion_v1/N3_x0_boundary_1000_step500.pt`
 - `runs/net_wrench_diffusion_v1/N4_x0_all_steps_750_step500.pt`
+- `runs/net_wrench_diffusion_v1/N5_allocator_3000_step1000.pt`
