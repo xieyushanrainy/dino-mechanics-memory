@@ -211,8 +211,9 @@ def evaluate(model, data, token_mean, token_scale, condition_mean, condition_sca
         plane_mask = batch["boundary_mask"][:, None].expand(-1, args.samples, -1).reshape(
             size * args.samples, 6
         )
-        contact_key = "multi_contact_token" if args.multi_clearance else "contact_token"
-        contact_channels = 6 if args.multi_clearance else 7
+        is_multi = getattr(args, "multi_clearance", False)
+        contact_key = "multi_contact_token" if is_multi else "contact_token"
+        contact_channels = 6 if is_multi else 7
         contact = batch[contact_key][:, None].expand(-1, args.samples, -1, -1).reshape(
             size * args.samples, args.frames, contact_channels
         )
@@ -232,7 +233,7 @@ def evaluate(model, data, token_mean, token_scale, condition_mean, condition_sca
         )
         com = com.reshape(size, args.samples, args.frames, 3)
         rotation = rotation.reshape(size, args.samples, args.frames, 3, 3)
-        if args.multi_clearance:
+        if getattr(args, "multi_clearance", False):
             desired = 2.0 * torch.sigmoid(
                 token[..., 6:].reshape(size, args.samples, args.frames, 6)
             )
@@ -260,8 +261,20 @@ def evaluate(model, data, token_mean, token_scale, condition_mean, condition_sca
         invalid = maximum_penetration > 0.01
         totals["invalid_path_fraction"] += float(invalid.float().mean(1).sum())
         totals["episode_has_valid_sample"] += float((~invalid).any(1).sum())
-        gt_contact = batch["physics_contact"][:, None] & valid
-        floating_rate = ((minimum > 0.02) & gt_contact).sum(-1) / gt_contact.sum(-1).clamp_min(1)
+        if is_multi:
+            # Every oracle-active plane must be seated. Taking the minimum over
+            # planes lets floor contact hide a missed wall/corner contact.
+            gt_multi = (batch["multi_contact_token"] > 0)[:, None] & valid[..., None]
+            floating_rate = (
+                ((plane > 0.02) & gt_multi).sum((-1, -2))
+                / gt_multi.sum((-1, -2)).clamp_min(1)
+            )
+        else:
+            gt_contact = batch["physics_contact"][:, None] & valid
+            floating_rate = (
+                ((minimum > 0.02) & gt_contact).sum(-1)
+                / gt_contact.sum(-1).clamp_min(1)
+            )
         totals["false_floating"] += float(floating_rate.mean(1).sum())
         previous = torch.cat((batch["observed_com"][:, None, None].expand(-1, args.samples, -1, -1),
                               com[:, :, :-1]), 2)
