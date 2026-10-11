@@ -33,6 +33,11 @@
   joint-plausibility gates; predicted contact is therefore not run.
 - `IMPULSE_RECURRENCE_DIFFUSION_PLAN_V1.md`: preregistered recurrence,
   evaluation gates and adaptive path-loss/lever-arm ablations for that probe.
+- `NET_WRENCH_BOUNDARY_DIFFUSION_RESULTS_V1.md`: active eight-hour iterative
+  probe. Compact net-wrench reconstruction passes, while the first oracle-contact
+  epsilon branch converges to penetration-heavy raw rollouts and is rejected.
+- `NET_WRENCH_BOUNDARY_DIFFUSION_PLAN_V1.md`: compact causal wrench design,
+  boundary-aware losses, raw-rollout gates and registered epsilon/x0 sequence.
 - `MECHANICS_DIFFUSION_PLAN_V1.md`: preregistered sequence, controls and gates for
   that probe.
 - `DIFFUSION_RIGID_TRACE_RESULTS_V1.md`: five-hour conditional diffusion probe
