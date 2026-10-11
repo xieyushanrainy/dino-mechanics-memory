@@ -1,7 +1,7 @@
 # Net-wrench boundary-aware diffusion results v1
 
 **Date:** 2026-10-11  
-**Status:** active iterative probe; N1 rejected  
+**Status:** active iterative probe; N1 and N2 rejected  
 **Dataset:** realistic rigid v3, 4,137 train / 208 validation  
 **Sealed test:** not used
 
@@ -32,8 +32,30 @@ checkpoints without joint improvement.
 **Decision:** reject N1 and run the preregistered N2 clean-wrench (`x0`)
 prediction branch. Predicted contact remains gated off.
 
+## N2 — oracle-contact clean-wrench diffusion
+
+Changing only the prediction target from epsilon to clean normalized wrench
+substantially improved learnability:
+
+| Step | Best rotation | COM RMSE | Invalid | Floating | Rest speed | Rest angular | Joint success |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 93.67 deg | 0.376 radii | 99.52% | 39.08% | 0.028 | 24.17 deg/frame | 0% |
+| 1,000 | 87.20 deg | 0.319 radii | 100.0% | 37.83% | 0.024 | 20.68 deg/frame | 0% |
+
+Contact F1 reached 0.873, so the model learned oracle-correlated contact timing and
+coarse dynamics. It nevertheless failed boundary validity. A fixed committed-
+sample audit found sustained, deep penetration: 60.86% of valid frames were below
+-0.01 radii, median minimum gap was -0.086 radii, and the 5th percentile was
+-0.779 radii. This is not a threshold artefact.
+
+**Decision:** reject N2 and test N3 by resuming its checkpoint with an asymmetric,
+boundary-dominant signed-distance and contact-normal-velocity objective. N3 must
+improve penetration and floating jointly; predicted contact remains gated off.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
 - `runs/net_wrench_diffusion_v1/N1_epsilon_oracle_2500.json`
 - `runs/net_wrench_diffusion_v1/N1_epsilon_oracle_2500_step1000.pt`
+- `runs/net_wrench_diffusion_v1/N2_x0_oracle_2500_step1000.pt`
+- `runs/net_wrench_diffusion_v1/N2_x0_oracle_gap_diagnostic.json`
