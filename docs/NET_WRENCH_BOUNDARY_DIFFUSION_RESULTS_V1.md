@@ -181,6 +181,32 @@ K4b tested deterministic conversion from padded absolute COM using observed
 active-point fraction. It did not help (3.20 radii COM; rest speed 0.021) and is
 rejected. The mismatch is not a scalar occupancy rescaling.
 
+## K5/K5b — hybrid frozen rotation and learned motion/clearance
+
+The final hybrid uses frozen original SE(3) diffusion for rotation and the
+clearance-coordinate model for tangential motion and clearance. The streams are
+combined before native coordinate decoding; no pose is projected afterward.
+
+| Motion/clearance stream | Best rotation | COM RMSE | Invalid | Floating | Joint coverage | Rest speed |
+|---|---:|---:|---:|---:|---:|---:|
+| K3 step 1,500 | 56.67 deg | **1.33** | **0%** | 6.59% | 91.37% | 0.0067 |
+| K2 step 2,500 | 56.67 deg | 1.42 | **0%** | **3.68%** | **92.54%** | 0.0069 |
+
+K5b is the selected physical model because it gives the strongest boundary/rest
+result while preserving the original diffusion model's rotation distribution.
+It solves the stated penetration/floating/rest objective on single-object
+Kubric, but does not solve committed orientation accuracy (88.54 degrees) or the
+original full-trajectory rotation gate.
+
+## Main conclusion
+
+Penalty-only boundary learning failed repeatedly on realistic and Kubric data,
+even with oracle contact and dynamic geometry. The deciding factor was making
+signed clearance a native generative coordinate whose decoder jointly uses
+predicted rotation and object support. This removes the unstable need for a
+global learned wrench to discover an exact boundary manifold. A separate motion
+stream then prevents contact learning from degrading multimodal rotation.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
@@ -197,3 +223,7 @@ rejected. The mismatch is not a scalar occupancy rescaling.
 - `runs/net_wrench_diffusion_v1/K0b_kubric_active_com_audit.json`
 - `runs/kubric_clearance_diffusion_v1/K2_clearance_3000.json`
 - `runs/kubric_clearance_diffusion_v1/K2_clearance_3000_step2500.pt`
+- `runs/kubric_clearance_diffusion_v1/K3_trajectory_finetune_2000_step1500.pt`
+- `runs/kubric_clearance_diffusion_v1/K4_frozen_motion_adapter_3000_step2000.pt`
+- `runs/kubric_clearance_diffusion_v1/K5_hybrid_rotation_clearance.json`
+- `runs/kubric_clearance_diffusion_v1/K5b_hybrid_k2motion.json`
