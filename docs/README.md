@@ -38,6 +38,10 @@
   epsilon branch converges to penetration-heavy raw rollouts and is rejected.
 - `NET_WRENCH_BOUNDARY_DIFFUSION_PLAN_V1.md`: compact causal wrench design,
   boundary-aware losses, raw-rollout gates and registered epsilon/x0 sequence.
+- `NET_WRENCH_BOUNDARY_DIFFUSION_RESULTS_V1.md`: now includes the corrected
+  single-object Kubric clearance-coordinate result: 0% penetration, under 5%
+  floating and about 91% joint-plausible coverage without projection. K1's
+  legacy padded-COM control is explicitly retracted.
 - `MECHANICS_DIFFUSION_PLAN_V1.md`: preregistered sequence, controls and gates for
   that probe.
 - `DIFFUSION_RIGID_TRACE_RESULTS_V1.md`: five-hour conditional diffusion probe

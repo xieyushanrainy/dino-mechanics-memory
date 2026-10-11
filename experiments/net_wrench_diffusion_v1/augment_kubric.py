@@ -18,6 +18,13 @@ def augment(rows, pool, points, label):
         selected = active[torch.linspace(0, len(active) - 1, points).round().long()]
         reference, _, _ = centered_reference(sample["x1"][None], sample["input_mask"][None])
         reference = reference[0, selected]
+        # The legacy Kubric diffusion cache averaged all 2,048 padded target
+        # slots.  Geometry, observed COM and radius use active points, so use
+        # the same convention for future COM in physics-aware experiments.
+        target_count = sample["target_mask"].sum(1, keepdim=True).clamp_min(1)
+        row["com"] = (
+            sample["target"] * sample["target_mask"][..., None]
+        ).sum(1) / target_count
         boundary_point = torch.zeros(6, 3)
         boundary_normal = torch.zeros(6, 3)
         boundary_mask = torch.zeros(6, dtype=torch.bool)

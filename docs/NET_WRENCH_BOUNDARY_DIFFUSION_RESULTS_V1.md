@@ -108,7 +108,7 @@ putting it inside diffusion would confound allocator and generator errors.
 **Decision:** reject N5 without diffusion training. Use single-object Kubric as
 a control for whether the observed failure is realistic-data-specific.
 
-## K0/K1 — single-object Kubric control
+## K0/K1 — single-object Kubric control (K1 retracted)
 
 A Kubric-specific cache adapter added exact floor geometry, 512 persistent
 surface samples, and contact/rest labels to 4,289 train and 1,193 validation
@@ -124,13 +124,40 @@ all-timestep boundary supervision:
 | 1,000 | **66.68 deg** | 1.19 | 80.22% | 79.13% | 0.67% | 0% |
 | 1,500 | 68.57 deg | **0.933** | 93.42% | **45.40%** | 0.34% | 0% |
 
-The shorter, single-plane domain makes smoothness and angular rest learnable,
-but still does not balance penetration and floating. Contact F1 was 0.9996, so
-discrete timing was not the blocker.
+**Retraction:** K1 used the legacy cache's future COM, which averaged all 2,048
+padded target slots, while observed COM, radius and surface geometry used active
+points. The mismatch was 1.22 radii in an audited example. K1's optimization
+numbers are retained above for provenance but do not support a boundary-learning
+conclusion.
 
 **Decision:** reject K1. K2 will generate nonnegative floor clearance as a
 native diffusion coordinate together with rotation and tangential motion. This
 is a decoder parameterization, not inference-time pose correction.
+
+## K0b/K2 — corrected Kubric clearance-coordinate diffusion
+
+The cache adapter was corrected to compute future COM over active target points.
+K0b then reconstructed COM to 6.57e-8 radii and rotation to 0.082 degrees. A
+clearance-coordinate decoder that clamps penetrative labels to a safe chart
+reconstructed COM within 0.047 radii and rotation to 0.082 degrees.
+
+K2 diffused rotation increments, tangential COM increments and a softplus
+clearance latent. Rotation-dependent object support determines normal COM height
+inside the decoder; there is no post-hoc projection, guidance or rejection.
+
+| Step | Best rotation | COM RMSE | Invalid | Floating | Joint success | Rest speed | Rest angular |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 64.42 deg | 1.44 | **0%** | 3.53% | 90.53% | 0.0077 | 0.52 deg/frame |
+| 2,500 | **63.20 deg** | **1.41** | **0%** | **3.76%** | **91.45%** | **0.0060** | **0.33 deg/frame** |
+| 3,000 | 63.86 deg | 1.48 | **0%** | 4.87% | 90.78% | 0.0070 | 0.39 deg/frame |
+
+K2 is the first learned diffusion result in this probe to solve penetration and
+floating jointly. It passes the physical-plausibility gate decisively, but not
+the full trajectory gate (rotation <=45 degrees and lower tangential COM error).
+
+**Decision:** preserve K2 as a successful boundary-aware model and fine-tune a
+K3 branch for rotation/tangential accuracy. Structural nonpenetration remains
+fixed by the generative coordinate chart.
 
 ## Artifacts
 
@@ -145,3 +172,6 @@ is a decoder parameterization, not inference-time pose correction.
 - `runs/net_wrench_diffusion_v1/kubric_physics_cache.pt`
 - `runs/net_wrench_diffusion_v1/K0_kubric_audit.json`
 - `runs/net_wrench_diffusion_v1/K1_kubric_x0_2500_step1500.pt`
+- `runs/net_wrench_diffusion_v1/K0b_kubric_active_com_audit.json`
+- `runs/kubric_clearance_diffusion_v1/K2_clearance_3000.json`
+- `runs/kubric_clearance_diffusion_v1/K2_clearance_3000_step2500.pt`
