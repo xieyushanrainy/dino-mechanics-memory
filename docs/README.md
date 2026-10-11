@@ -23,6 +23,18 @@
 
 ## Rotation, plan v2/v3 (current)
 
+- `MECHANICS_DIFFUSION_RESULTS_V1.md`: learned-only contact/impulse diffusion
+  probe with step-updated plane attention and the boundary GNN. Both oracle-
+  contact architectures fail raw-path validity; the result isolates a missing
+  structural impulse-to-state transition rather than missing boundary features.
+- `IMPULSE_RECURRENCE_DIFFUSION_RESULTS_V1.md`: causal learned-only wrench
+  diffusion with differentiable COM/rotation integration. Oracle reconstruction
+  passes, but oracle-contact generation fails raw rotation, boundary, rest and
+  joint-plausibility gates; predicted contact is therefore not run.
+- `IMPULSE_RECURRENCE_DIFFUSION_PLAN_V1.md`: preregistered recurrence,
+  evaluation gates and adaptive path-loss/lever-arm ablations for that probe.
+- `MECHANICS_DIFFUSION_PLAN_V1.md`: preregistered sequence, controls and gates for
+  that probe.
 - `DIFFUSION_RIGID_TRACE_RESULTS_V1.md`: five-hour conditional diffusion probe
   on full single-object Kubric and complete non-test realistic rigid v3. Joint
   incremental SE(3) is feasible and improves best-of-8 coverage, with a
