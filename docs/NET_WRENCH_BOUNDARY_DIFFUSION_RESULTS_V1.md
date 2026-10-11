@@ -7,7 +7,7 @@
 
 ## Material Passport
 
-- Verification Status: **ANALYZED**
+- Verification Status: **VERIFIED**
 - Evidence: fixed validation metrics and deterministic checkpoint re-evaluation
 - Data boundary: realistic and Kubric train/validation only; sealed tests unused
 - Inference boundary: no projection, guidance, energy descent, rejection, or
@@ -243,4 +243,5 @@ stream then prevents contact learning from degrading multimodal rotation.
 - `runs/kubric_clearance_diffusion_v1/K4_frozen_motion_adapter_3000_step2000.pt`
 - `runs/kubric_clearance_diffusion_v1/K5_hybrid_rotation_clearance.json`
 - `runs/kubric_clearance_diffusion_v1/K5b_hybrid_k2motion.json`
+- `runs/kubric_clearance_diffusion_v1/K5b_hybrid_k2motion_reproduction.json`
 - `runs/kubric_clearance_diffusion_v1/K6_tangent_adapter_5000_step4000.pt`
