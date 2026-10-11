@@ -1,7 +1,7 @@
 # Net-wrench boundary-aware diffusion results v1
 
 **Date:** 2026-10-11  
-**Status:** active iterative probe; N1--N3 rejected  
+**Status:** active iterative probe; N1--N4 rejected  
 **Dataset:** realistic rigid v3, 4,137 train / 208 validation  
 **Sealed test:** not used
 
@@ -71,6 +71,24 @@ tradeoff directly and rejects scalar penalty escalation as the solution.
 losses will be applied at all noisy timesteps rather than only the cleaner half,
 using a symmetric zero-gap target and moderate weights.
 
+## N4 — all-timestep boundary supervision
+
+N4 resumed N2 with physics losses on all diffusion timesteps, zero target
+clearance, moderate 2x active penetration asymmetry and 5x physics weight.
+
+| Continuation step | Best rotation | COM RMSE | Invalid | Floating | Spike | Rest speed | Joint success |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 250 | 94.75 deg | 0.330 | 93.63% | 71.41% | 44.23% | 0.018 | 0% |
+| 500 | **83.78 deg** | **0.298** | 96.63% | 49.39% | 20.19% | 0.019 | 0% |
+
+All-timestep x0 supervision improved rotation, COM, spikes and rest, but did not
+produce boundary-valid paths. Global body wrench remains insufficiently tied to
+the active plane even when oracle identity enters cross-attention.
+
+**Decision:** reject N4. The next structural test is a learned plane allocator.
+It must first reconstruct plausible trajectories from oracle net wrench; only a
+passing allocator may be inserted into diffusion.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
@@ -79,3 +97,4 @@ using a symmetric zero-gap target and moderate weights.
 - `runs/net_wrench_diffusion_v1/N2_x0_oracle_2500_step1000.pt`
 - `runs/net_wrench_diffusion_v1/N2_x0_oracle_gap_diagnostic.json`
 - `runs/net_wrench_diffusion_v1/N3_x0_boundary_1000_step500.pt`
+- `runs/net_wrench_diffusion_v1/N4_x0_all_steps_750_step500.pt`

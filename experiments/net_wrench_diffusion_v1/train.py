@@ -224,6 +224,7 @@ def main():
     parser.add_argument("--clearance-margin", type=float, default=0.0)
     parser.add_argument("--active-penetration-weight", type=float, default=1.0)
     parser.add_argument("--contact-velocity-weight", type=float, default=0.0)
+    parser.add_argument("--physics-timestep-fraction", type=float, default=0.5)
     parser.add_argument("--check-every", type=int, default=500)
     args = parser.parse_args()
 
@@ -279,7 +280,7 @@ def main():
         torque_loss = (prediction[..., NET_ANGULAR] - target[..., NET_ANGULAR]).square().mean()
         prediction_loss = initial_loss + 0.25 * contact_loss + force_loss + torque_loss
         clean_prediction = model.clean_from_prediction(noisy, step, prediction)
-        selected = step < args.diffusion_steps // 2
+        selected = step < max(1, round(args.diffusion_steps * args.physics_timestep_fraction))
         if bool(selected.any()):
             selected_batch = {key: value[selected] for key, value in batch.items()}
             physics, trajectory, values = physical_losses(
