@@ -1,7 +1,7 @@
 # Net-wrench boundary-aware diffusion results v1
 
 **Date:** 2026-10-11  
-**Status:** active iterative probe; N1--N5 rejected  
+**Status:** active iterative probe; N1--N5 and K1 rejected  
 **Dataset:** realistic rigid v3, 4,137 train / 208 validation  
 **Sealed test:** not used
 
@@ -108,6 +108,30 @@ putting it inside diffusion would confound allocator and generator errors.
 **Decision:** reject N5 without diffusion training. Use single-object Kubric as
 a control for whether the observed failure is realistic-data-specific.
 
+## K0/K1 — single-object Kubric control
+
+A Kubric-specific cache adapter added exact floor geometry, 512 persistent
+surface samples, and contact/rest labels to 4,289 train and 1,193 validation
+trajectories. K0 compact recurrence reconstruction passed at 4.35e-7 radii COM
+and 0.082 degrees rotation.
+
+K1 trained x0 net-wrench diffusion with the Kubric temporal backbone and
+all-timestep boundary supervision:
+
+| Step | Best rotation | COM RMSE | Invalid | Floating | Spike | Joint success |
+|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 73.55 deg | 1.53 | 78.58% | 74.16% | 1.42% | 0% |
+| 1,000 | **66.68 deg** | 1.19 | 80.22% | 79.13% | 0.67% | 0% |
+| 1,500 | 68.57 deg | **0.933** | 93.42% | **45.40%** | 0.34% | 0% |
+
+The shorter, single-plane domain makes smoothness and angular rest learnable,
+but still does not balance penetration and floating. Contact F1 was 0.9996, so
+discrete timing was not the blocker.
+
+**Decision:** reject K1. K2 will generate nonnegative floor clearance as a
+native diffusion coordinate together with rotation and tangential motion. This
+is a decoder parameterization, not inference-time pose correction.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
@@ -118,3 +142,6 @@ a control for whether the observed failure is realistic-data-specific.
 - `runs/net_wrench_diffusion_v1/N3_x0_boundary_1000_step500.pt`
 - `runs/net_wrench_diffusion_v1/N4_x0_all_steps_750_step500.pt`
 - `runs/net_wrench_diffusion_v1/N5_allocator_3000_step1000.pt`
+- `runs/net_wrench_diffusion_v1/kubric_physics_cache.pt`
+- `runs/net_wrench_diffusion_v1/K0_kubric_audit.json`
+- `runs/net_wrench_diffusion_v1/K1_kubric_x0_2500_step1500.pt`
