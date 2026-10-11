@@ -95,6 +95,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", default="runs/net_wrench_diffusion_v1/kubric_physics_cache.pt")
     parser.add_argument("--pretrained", default="runs/diffusion_rigid_trace_v1/kubric_se3_full_rngfixed.pt")
+    parser.add_argument("--resume", default="")
     parser.add_argument("--output", required=True)
     parser.add_argument("--device", default="mps")
     parser.add_argument("--steps", type=int, default=5000)
@@ -106,6 +107,8 @@ def main():
     parser.add_argument("--check-every", type=int, default=1000)
     parser.add_argument("--trajectory-weight", type=float, default=0.1)
     parser.add_argument("--contact-weight", type=float, default=0.1)
+    parser.add_argument("--com-weight", type=float, default=1.0)
+    parser.add_argument("--rotation-weight", type=float, default=1.0)
     args = parser.parse_args()
     seed_all(42)
     device = torch.device(args.device)
@@ -120,6 +123,9 @@ def main():
     model = TemporalDenoiser(CHANNELS, train["condition"].shape[-1], args.frames).to(device)
     pretrained = torch.load(args.pretrained, map_location=device, weights_only=False)
     model.load_state_dict(pretrained["model"], strict=True)
+    if args.resume:
+        resumed = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(resumed["model"], strict=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     _, abar = cosine_schedule(args.diffusion_steps, device)
     generator = torch.Generator(device=device).manual_seed(42)
@@ -146,8 +152,10 @@ def main():
         )
         valid = batch["valid"].to(com.dtype)
         com_error = (com - batch["com"]) / batch["radius"][:, None, None]
-        trajectory = ((com_error.square().sum(-1) +
-                       rotation_geodesic(rotation, batch["rotation"]).square()) * valid).sum()
+        trajectory = ((args.com_weight * com_error.square().sum(-1) +
+                       args.rotation_weight * rotation_geodesic(
+                           rotation, batch["rotation"]
+                       ).square()) * valid).sum()
         trajectory = trajectory / valid.sum().clamp_min(1)
         contact = batch["physics_contact"] & batch["valid"]
         contact_loss = ((clearance / 0.02).square() * contact).sum() / contact.sum().clamp_min(1)

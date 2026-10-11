@@ -159,6 +159,16 @@ the full trajectory gate (rotation <=45 degrees and lower tangential COM error).
 K3 branch for rotation/tangential accuracy. Structural nonpenetration remains
 fixed by the generative coordinate chart.
 
+## K3 — trajectory-weighted clearance fine-tuning
+
+K3 resumed K2 with 5x trajectory supervision and 2x rotation weight. Its best
+1,500-step checkpoint retained 0% penetration, 6.75% floating and 90.03% joint
+coverage while improving COM to 1.32 radii. Rotation changed only from 63.20 to
+62.57 degrees, showing that loss weight was not the orientation bottleneck.
+
+**Decision:** retain K2/K3 motion streams, but prevent contact training from
+overwriting the stronger original rotation generator.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`
