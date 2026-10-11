@@ -169,6 +169,18 @@ coverage while improving COM to 1.32 radii. Rotation changed only from 63.20 to
 **Decision:** retain K2/K3 motion streams, but prevent contact training from
 overwriting the stronger original rotation generator.
 
+## K4/K4b — frozen SE(3) motion plus clearance adapter
+
+K4 froze the original 30k-step Kubric SE(3) diffusion model and trained a
+separate one-channel x0 clearance model. This exactly preserved the original
+56.67-degree best-of-8 rotation while obtaining 0% penetration, 14.49% floating
+and 94.89% joint coverage at 2,000 steps. COM error was 3.19 radii because the
+frozen model uses legacy padded COM coordinates.
+
+K4b tested deterministic conversion from padded absolute COM using observed
+active-point fraction. It did not help (3.20 radii COM; rest speed 0.021) and is
+rejected. The mismatch is not a scalar occupancy rescaling.
+
 ## Artifacts
 
 - `runs/net_wrench_diffusion_v1/N0_audit.json`

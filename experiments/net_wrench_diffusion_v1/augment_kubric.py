@@ -53,6 +53,9 @@ def augment(rows, pool, points, label):
             "physics_boundary_normal": boundary_normal,
             "physics_boundary_mask": boundary_mask,
             "physics_contact": contact.cpu(), "physics_rest": rest.cpu(),
+            "physics_active_fraction": torch.tensor(
+                float(sample["input_mask"].sum()) / sample["input_mask"].numel()
+            ),
         })
         if (index + 1) % 250 == 0:
             print(f"{label} {index + 1}/{len(rows)}", flush=True)
