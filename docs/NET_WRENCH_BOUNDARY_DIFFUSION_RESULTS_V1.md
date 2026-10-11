@@ -1,9 +1,17 @@
 # Net-wrench boundary-aware diffusion results v1
 
 **Date:** 2026-10-11  
-**Status:** active iterative probe; N1--N5 and K1 rejected  
+**Status:** completed iterative probe; K5b selected for boundary plausibility  
 **Dataset:** realistic rigid v3, 4,137 train / 208 validation  
 **Sealed test:** not used
+
+## Material Passport
+
+- Verification Status: **ANALYZED**
+- Evidence: fixed validation metrics and deterministic checkpoint re-evaluation
+- Data boundary: realistic and Kubric train/validation only; sealed tests unused
+- Inference boundary: no projection, guidance, energy descent, rejection, or
+  oracle sample selection
 
 ## N0 — compact representation audit
 
@@ -198,6 +206,14 @@ It solves the stated penetration/floating/rest objective on single-object
 Kubric, but does not solve committed orientation accuracy (88.54 degrees) or the
 original full-trajectory rotation gate.
 
+## K6 — independent tangential adapter
+
+K6 froze rotation and clearance and trained a separate two-channel x0 tangential
+adapter on corrected active-point COM. Validation RMSE worsened as training loss
+fell: 1.55 at 1,000 steps, 1.70 at 2,000, 1.88 at 3,000, and 1.68 at 4,000.
+The adapter overfits and is rejected. K2's joint tangential/clearance stream
+remains selected.
+
 ## Main conclusion
 
 Penalty-only boundary learning failed repeatedly on realistic and Kubric data,
@@ -227,3 +243,4 @@ stream then prevents contact learning from degrading multimodal rotation.
 - `runs/kubric_clearance_diffusion_v1/K4_frozen_motion_adapter_3000_step2000.pt`
 - `runs/kubric_clearance_diffusion_v1/K5_hybrid_rotation_clearance.json`
 - `runs/kubric_clearance_diffusion_v1/K5b_hybrid_k2motion.json`
+- `runs/kubric_clearance_diffusion_v1/K6_tangent_adapter_5000_step4000.pt`

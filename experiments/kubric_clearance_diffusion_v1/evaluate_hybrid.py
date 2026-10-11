@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--cache", default="runs/net_wrench_diffusion_v1/kubric_physics_cache.pt")
     parser.add_argument("--base", default="runs/diffusion_rigid_trace_v1/kubric_se3_full_rngfixed.pt")
     parser.add_argument("--motion", default="runs/kubric_clearance_diffusion_v1/K3_trajectory_finetune_2000_step1500.pt")
+    parser.add_argument("--tangent", default="")
     parser.add_argument("--output", required=True)
     parser.add_argument("--device", default="mps")
     parser.add_argument("--samples", type=int, default=8)
@@ -31,6 +32,11 @@ def main():
     motion_state = torch.load(args.motion, map_location=device, weights_only=False)
     motion = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
     motion.load_state_dict(motion_state["model"]); motion.eval()
+    tangent = tangent_state = None
+    if args.tangent:
+        tangent_state = torch.load(args.tangent, map_location=device, weights_only=False)
+        tangent = TemporalDenoiser(2, validation["condition"].shape[-1], frames, width=128, blocks=4).to(device)
+        tangent.load_state_dict(tangent_state["model"]); tangent.eval()
     _, abar = cosine_schedule(30, device)
     totals = {key: 0.0 for key in (
         "best_rotation", "committed_rotation", "com_rmse", "invalid", "floating",
@@ -47,7 +53,11 @@ def main():
             motion_condition = (batch["condition"] - motion_state["condition_mean"].to(device)) / motion_state["condition_scale"].to(device)
             motion_clean = sample_x0(motion, abar, motion_condition, (size * args.samples, frames, 6), generator)
             motion_token = motion_clean * motion_state["token_scale"].to(device) + motion_state["token_mean"].to(device)
-            token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
+            tangent_token = motion_token[..., 3:5]
+            if tangent is not None:
+                tangent_clean = sample_x0(tangent, abar, motion_condition, (size * args.samples, frames, 2), generator)
+                tangent_token = tangent_clean * tangent_state["scale"].to(device) + tangent_state["mean"].to(device)
+            token = torch.cat((base_token[..., 3:6], tangent_token, motion_token[..., 5:6]), -1)
             com, rotation, clearance = decode(token, batch["observed_com"], batch["observed_rotation"],
                 batch["radius"], batch["physics_reference"], batch["physics_boundary_point"], batch["physics_boundary_normal"])
             com = com.reshape(size, args.samples, frames, 3); rotation = rotation.reshape(size, args.samples, frames, 3, 3)
