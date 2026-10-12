@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""S2 oracle gate: decode K5b in stable support-relative rest coordinates."""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from dino_mechanics_memory.canonical_geometry import rotation_geodesic
+from experiments.diffusion_rigid_trace_v1.core import TemporalDenoiser, cosine_schedule, sample_ddpm
+from experiments.diffusion_rigid_trace_v1.train_kubric import stack
+
+from .audit_support import support_rows
+from .core import make_targets, sample_x0
+from .support_core import decode_support_chart
+from .train import repeat
+from .train_support_conditioned import add_support_labels
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cache", default="runs/net_wrench_diffusion_v1/kubric_physics_cache.pt")
+    parser.add_argument("--base", default="runs/diffusion_rigid_trace_v1/kubric_se3_full_rngfixed.pt")
+    parser.add_argument("--motion", default="runs/kubric_clearance_diffusion_v1/K2_clearance_3000_step2500.pt")
+    parser.add_argument("--output", default="runs/kubric_support_diffusion_v1/S2_oracle_support_chart.json")
+    parser.add_argument("--device", default="mps")
+    parser.add_argument("--samples", type=int, default=8)
+    parser.add_argument("--eval-batch", type=int, default=16)
+    parser.add_argument("--seed", type=int, default=1042)
+    args = parser.parse_args(); device = torch.device(args.device)
+    payload = torch.load(args.cache, map_location="cpu", weights_only=False)
+    validation = add_support_labels(make_targets(stack(payload["validation"], True)))
+    frames = validation["token"].shape[1]
+    base_state = torch.load(args.base, map_location=device, weights_only=False)
+    base = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
+    base.load_state_dict(base_state["model"]); base.eval()
+    motion_state = torch.load(args.motion, map_location=device, weights_only=False)
+    motion = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
+    motion.load_state_dict(motion_state["model"]); motion.eval()
+    _, abar = cosine_schedule(30, device)
+    generator = torch.Generator(device=device).manual_seed(args.seed)
+    totals = {key: 0.0 for key in (
+        "best_rotation", "committed_rotation", "com_rmse", "invalid", "floating",
+        "rest_speed", "rest_angular", "joint_sample", "spike",
+    )}; count = 0; support_records = []
+    with torch.no_grad():
+        for start in range(0, len(validation["token"]), args.eval_batch):
+            source_cpu = {key: value[start:start + args.eval_batch] for key, value in validation.items()}
+            source = {key: value.to(device) for key, value in source_cpu.items()}
+            size = len(source["token"]); batch = repeat(source, args.samples)
+            condition = ((batch["condition"] - base_state["condition_mean"].to(device))
+                         / base_state["condition_scale"].to(device))
+            base_clean = sample_ddpm(base, condition, (size * args.samples, frames, 6), 30, generator)
+            base_token = (base_clean * base_state["token_scale"].to(device)
+                          + base_state["token_mean"].to(device) + batch["prior_token"])
+            motion_condition = ((batch["condition"] - motion_state["condition_mean"].to(device))
+                                / motion_state["condition_scale"].to(device))
+            motion_clean = sample_x0(motion, abar, motion_condition,
+                                     (size * args.samples, frames, 6), generator)
+            motion_token = (motion_clean * motion_state["token_scale"].to(device)
+                            + motion_state["token_mean"].to(device))
+            token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
+            com, rotation, clearance = decode_support_chart(
+                token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
+                batch["physics_reference"], batch["physics_boundary_point"], batch["physics_boundary_normal"],
+                batch["support_condition"][..., :3], batch["physics_rest"],
+            )
+            com = com.reshape(size, args.samples, frames, 3)
+            rotation = rotation.reshape(size, args.samples, frames, 3, 3)
+            clearance = clearance.reshape(size, args.samples, frames)
+            valid = source["valid"][:, None]
+            error = rotation_geodesic(rotation, source["rotation"][:, None]) * 180 / math.pi
+            per = (error * valid).sum(-1) / valid.sum(-1).clamp_min(1)
+            totals["best_rotation"] += float(per.min(1).values.sum())
+            totals["committed_rotation"] += float(per[:, 0].sum())
+            com_error = torch.linalg.vector_norm(com[:, 0] - source["com"], dim=-1)
+            totals["com_rmse"] += float(torch.sqrt(
+                (com_error.square() * source["valid"]).sum(-1) / source["valid"].sum(-1).clamp_min(1)
+            ).sum())
+            invalid = (clearance < -1e-6).any(-1)
+            totals["invalid"] += float(invalid.float().mean(1).sum())
+            contact = source["physics_contact"][:, None] & valid
+            floating = ((clearance > 0.02) & contact).sum(-1) / contact.sum(-1).clamp_min(1)
+            totals["floating"] += float(floating.mean(1).sum())
+            previous = torch.cat((source["observed_com"][:, None, None].expand(-1, args.samples, -1, -1),
+                                  com[:, :, :-1]), 2)
+            speed = torch.linalg.vector_norm(com - previous, dim=-1) / source["radius"][:, None, None]
+            angle = torch.zeros_like(speed)
+            angle[:, :, 0] = rotation_geodesic(source["observed_rotation"][:, None], rotation[:, :, 0]) * 180 / math.pi
+            angle[:, :, 1:] = rotation_geodesic(rotation[:, :, 1:], rotation[:, :, :-1]) * 180 / math.pi
+            rest = source["physics_rest"][:, None] & valid
+            rest_speed = (speed * rest).sum(-1) / rest.sum(-1).clamp_min(1)
+            rest_angular = (angle * rest).sum(-1) / rest.sum(-1).clamp_min(1)
+            totals["rest_speed"] += float(rest_speed.mean(1).sum())
+            totals["rest_angular"] += float(rest_angular.mean(1).sum())
+            totals["joint_sample"] += float(((floating <= 0.1) & (rest_speed <= 0.02)).any(1).sum())
+            truth_step = rotation_geodesic(source["rotation"][:, 1:], source["rotation"][:, :-1]) * 180 / math.pi
+            totals["spike"] += float((angle[:, 0].amax(-1) / truth_step.amax(-1).clamp_min(1e-3) > 3).sum())
+            rotation_cpu = rotation.cpu()
+            for local in range(size):
+                rest_mask = source_cpu["physics_rest"][local].numpy().astype(bool)
+                if rest_mask.any():
+                    support_records.append(support_rows(
+                        source_cpu["physics_reference"][local].numpy(), float(source_cpu["radius"][local]),
+                        rotation_cpu[local].numpy(), rest_mask,
+                    ))
+            count += size
+    flat = [row for episode in support_records for row in episode]
+    margins = np.array([value for row in flat for value in row[0]])
+    terminal = np.array([row[0][-1] for row in flat])
+    result = {key: value / count for key, value in totals.items()}
+    result.update({
+        "support_episodes": len(support_records),
+        "support_unstable_frames": float((margins > 0).mean()),
+        "support_terminal_unstable": float((terminal > 0).mean()),
+        "support_committed_terminal_unstable": float(np.mean([
+            episode[0][0][-1] > 0 for episode in support_records
+        ])),
+        "support_episode_has_stable_sample": float(np.mean([
+            any(row[0][-1] <= 0 for row in episode) for episode in support_records
+        ])),
+        "support_mean_margin": float(margins.mean()),
+    })
+    output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps({"probe": "oracle_support_chart_v1", "final": result,
+                      "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()

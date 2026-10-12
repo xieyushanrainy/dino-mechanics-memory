@@ -15,7 +15,7 @@ from dino_mechanics_memory.canonical_geometry import rotation_geodesic
 from dino_mechanics_memory.training import seed_all
 from experiments.diffusion_rigid_trace_v1.core import TemporalDenoiser, cosine_schedule
 from experiments.diffusion_rigid_trace_v1.train_kubric import stack
-from experiments.rotation_rigid_prior_twopass_v1.probes.e44_stable_modes import stable_support_faces
+from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
 
 from .audit_support import support_rows
 from .core import CHANNELS, decode, make_targets, sample_x0
@@ -37,9 +37,9 @@ def add_support_labels(data):
         frames = rest.nonzero().flatten()
         if len(frames):
             final = int(frames[-1]); truth_up = rotation[final].numpy() @ normal
-            faces, _ = stable_support_faces(reference.numpy())
-            if len(faces):
-                candidates = -faces
+            poses = [item for item in enumerate_stable_poses(reference.numpy()) if item["stable"]]
+            if poses:
+                candidates = np.stack([-item["normal"] for item in poses])
                 index = int(np.argmax(candidates @ truth_up))
                 chosen = torch.from_numpy(candidates[index]).float()
                 target = torch.from_numpy(truth_up).float()

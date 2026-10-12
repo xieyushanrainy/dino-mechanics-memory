@@ -98,3 +98,38 @@ the denoiser free to miss its narrow basin.
 
 Artifact: `runs/kubric_support_diffusion_v1/S1_oracle_support_2000.json` and its
 four checkpoints.
+
+## S2 — oracle support-relative rotation chart
+
+S2 changes the output coordinate rather than adding another penalty.  On labelled
+rest frames, the decoder uses the selected exact coplanar hull face as the generated
+body-up axis and the diffusion rotation's first column as heading.  It rebuilds a
+proper SO(3) frame before using that rotation to compute support height and decode
+COM.  Non-rest frames remain unchanged.  This is the rotation analogue of native
+clearance decoding: no completed trajectory is projected or optimized.
+
+The earlier 10-degree face grouping was also isolated as too coarse for exact
+support.  Exact coplanar hull faces give 6 median stable modes and a 1.93-degree
+mean / 0.42-degree median oracle tilt on the 95 resting validation episodes, while
+retaining 98.95% coverage within 20 degrees.
+
+| Metric | K5b | S2 oracle support chart |
+|---|---:|---:|
+| best-of-8 rotation | 56.67° | **56.28°** |
+| penetration | 0% | **0%** |
+| floating | 3.68% | **3.68%** |
+| committed terminal instability | 98.95% | **0%** |
+| unstable rest frames | 96.82% | **0%** |
+| mean support margin | +0.657r | **-0.481r** |
+| rest speed | 0.0069r/frame | 0.0159r/frame |
+| rest angular motion | 0.77°/frame | 2.94°/frame |
+| spike rate | 12.74% | 16.09% |
+
+The representation gate passes decisively: support stability, penetration,
+floating and rotation coexist.  The remaining failure is temporal.  A frozen free
+rotation path enters the support chart abruptly at oracle rest onset, increasing
+angular motion and spikes.  The next branch will train the joint diffusion path
+through this decoder, with pre-onset preservation and rest-transition smoothness,
+rather than weakening the support constraint.
+
+Artifact: `runs/kubric_support_diffusion_v1/S2_oracle_support_chart.json`.
