@@ -22,6 +22,24 @@ from .train import repeat
 from .train_support_conditioned import add_support_labels, initialize_conditioned
 
 
+def kinematic_rest_mask(com, rotation, clearance, observed_com, observed_rotation,
+                        radius, speed_threshold, angular_threshold, minimum_frames):
+    previous_com = torch.cat((observed_com[:, None], com[:, :-1]), 1)
+    speed = torch.linalg.vector_norm(com - previous_com, dim=-1) / radius[:, None]
+    previous_rotation = torch.cat((observed_rotation[:, None], rotation[:, :-1]), 1)
+    angle = rotation_geodesic(previous_rotation, rotation) * 180 / math.pi
+    candidate = ((clearance <= 0.02) & (speed <= speed_threshold)
+                 & (angle <= angular_threshold))
+    mask = torch.zeros_like(candidate)
+    for row in range(len(candidate)):
+        if bool(candidate[row, -minimum_frames:].all()):
+            onset = candidate.shape[1] - minimum_frames
+            while onset and bool(candidate[row, onset - 1]):
+                onset -= 1
+            mask[row, onset:] = True
+    return mask
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", default="runs/net_wrench_diffusion_v1/kubric_physics_cache.pt")
@@ -34,6 +52,12 @@ def main():
     parser.add_argument("--seed", type=int, default=1042)
     parser.add_argument("--face-mode", choices=("oracle", "nearest"), default="oracle")
     parser.add_argument("--conditioned-checkpoint", default="")
+    parser.add_argument("--onset-mode", choices=("oracle", "kinematic"), default="oracle")
+    parser.add_argument("--speed-threshold", type=float, default=0.02)
+    parser.add_argument("--angular-threshold", type=float, default=2.0)
+    parser.add_argument("--minimum-rest-frames", type=int, default=3)
+    parser.add_argument("--selector-min-votes", type=int, default=0)
+    parser.add_argument("--selector-spike-weight", type=float, default=0.0)
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = add_support_labels(make_targets(stack(payload["validation"], True)))
@@ -56,7 +80,10 @@ def main():
     totals = {key: 0.0 for key in (
         "best_rotation", "committed_rotation", "com_rmse", "invalid", "floating",
         "rest_speed", "rest_angular", "joint_sample", "spike",
+        "predicted_rest", "rest_event_recall", "rest_event_false_positive",
+        "selected_rotation", "selected_floating", "selected_rest_speed", "selected_spike",
     )}; count = 0; support_records = []
+    selected_support_terminal = []
     with torch.no_grad():
         for start in range(0, len(validation["token"]), args.eval_batch):
             source_cpu = {key: value[start:start + args.eval_batch] for key, value in validation.items()}
@@ -75,12 +102,12 @@ def main():
                             + motion_state["token_mean"].to(device))
             token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
             support_up = batch["support_condition"][..., :3]
+            raw_com, raw_rotation, raw_clearance = decode(
+                token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
+                batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"],
+            )
             if args.face_mode == "nearest":
-                _, raw_rotation, _ = decode(
-                    token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
-                    batch["physics_reference"], batch["physics_boundary_point"],
-                    batch["physics_boundary_normal"],
-                )
                 raw_rotation = raw_rotation.reshape(size, args.samples, frames, 3, 3)
                 selected = torch.zeros(size, args.samples, 3, device=device)
                 for local in range(size):
@@ -95,9 +122,23 @@ def main():
                     raw_up = raw_rotation[local, :, -1, :, 2]
                     selected[local] = candidates[(raw_up @ candidates.T).argmax(-1)]
                 support_up = selected.reshape(size * args.samples, 3)
+                raw_rotation = raw_rotation.reshape(size * args.samples, frames, 3, 3)
+            rest_mask = batch["physics_rest"]
+            if args.onset_mode == "kinematic":
+                rest_mask = kinematic_rest_mask(
+                    raw_com, raw_rotation, raw_clearance, batch["observed_com"],
+                    batch["observed_rotation"], batch["radius"], args.speed_threshold,
+                    args.angular_threshold, args.minimum_rest_frames,
+                )
             if conditioned is not None:
                 plan = batch["support_condition"].clone()
                 plan[..., :3] = support_up
+                if args.onset_mode == "kinematic":
+                    plan[..., 3] = rest_mask.any(-1).to(plan.dtype)
+                    onset = torch.full((len(plan),), frames - 1, device=device, dtype=torch.long)
+                    active = rest_mask.any(-1)
+                    onset[active] = rest_mask[active].to(torch.int64).argmax(-1)
+                    plan[..., 4] = onset.to(plan.dtype) / max(frames - 1, 1)
                 augmented = torch.cat((motion_condition, plan), -1)
                 conditioned_clean = sample_x0(
                     conditioned, abar, augmented,
@@ -105,10 +146,21 @@ def main():
                 )
                 token = (conditioned_clean * conditioned_state["token_scale"].to(device)
                          + conditioned_state["token_mean"].to(device))
+                if args.onset_mode == "kinematic":
+                    raw_com, raw_rotation, raw_clearance = decode(
+                        token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
+                        batch["physics_reference"], batch["physics_boundary_point"],
+                        batch["physics_boundary_normal"],
+                    )
+                    rest_mask = kinematic_rest_mask(
+                        raw_com, raw_rotation, raw_clearance, batch["observed_com"],
+                        batch["observed_rotation"], batch["radius"], args.speed_threshold,
+                        args.angular_threshold, args.minimum_rest_frames,
+                    )
             com, rotation, clearance = decode_support_chart(
                 token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
                 batch["physics_reference"], batch["physics_boundary_point"], batch["physics_boundary_normal"],
-                support_up, batch["physics_rest"],
+                support_up, rest_mask,
             )
             com = com.reshape(size, args.samples, frames, 3)
             rotation = rotation.reshape(size, args.samples, frames, 3, 3)
@@ -141,14 +193,36 @@ def main():
             totals["joint_sample"] += float(((floating <= 0.1) & (rest_speed <= 0.02)).any(1).sum())
             truth_step = rotation_geodesic(source["rotation"][:, 1:], source["rotation"][:, :-1]) * 180 / math.pi
             totals["spike"] += float((angle[:, 0].amax(-1) / truth_step.amax(-1).clamp_min(1e-3) > 3).sum())
+            predicted_event = rest_mask.reshape(size, args.samples, frames).any(-1)
+            truth_event = source["support_episode"][:, None]
+            totals["predicted_rest"] += float(predicted_event.float().mean(1).sum())
+            totals["rest_event_recall"] += float((predicted_event & truth_event).float().mean(1).sum())
+            totals["rest_event_false_positive"] += float((predicted_event & ~truth_event).float().mean(1).sum())
+            chosen = torch.zeros(size, dtype=torch.long, device=device)
+            if args.selector_min_votes:
+                tail = max(1, frames // 4)
+                score = (speed[..., -tail:].mean(-1) + angle[..., -tail:].mean(-1) / 180
+                         + clearance[..., -tail:].mean(-1)
+                         + args.selector_spike_weight * angle.amax(-1) / 180)
+                allowed = predicted_event.sum(1) >= args.selector_min_votes
+                event_score = score.masked_fill(~predicted_event, torch.inf)
+                chosen[allowed] = event_score[allowed].argmin(-1)
+            batch_index = torch.arange(size, device=device)
+            totals["selected_rotation"] += float(per[batch_index, chosen].sum())
+            totals["selected_floating"] += float(floating[batch_index, chosen].sum())
+            totals["selected_rest_speed"] += float(rest_speed[batch_index, chosen].sum())
+            selected_angle = angle[batch_index, chosen].amax(-1)
+            totals["selected_spike"] += float((selected_angle / truth_step.amax(-1).clamp_min(1e-3) > 3).sum())
             rotation_cpu = rotation.cpu()
             for local in range(size):
                 rest_mask = source_cpu["physics_rest"][local].numpy().astype(bool)
                 if rest_mask.any():
-                    support_records.append(support_rows(
+                    rows = support_rows(
                         source_cpu["physics_reference"][local].numpy(), float(source_cpu["radius"][local]),
                         rotation_cpu[local].numpy(), rest_mask,
-                    ))
+                    )
+                    support_records.append(rows)
+                    selected_support_terminal.append(rows[int(chosen[local])][0][-1])
             count += size
     flat = [row for episode in support_records for row in episode]
     margins = np.array([value for row in flat for value in row[0]])
@@ -165,10 +239,12 @@ def main():
             any(row[0][-1] <= 0 for row in episode) for episode in support_records
         ])),
         "support_mean_margin": float(margins.mean()),
+        "selected_support_terminal_unstable": float((np.asarray(selected_support_terminal) > 0).mean()),
     })
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"probe": "support_chart_v1", "face_mode": args.face_mode,
                       "conditioned_checkpoint": args.conditioned_checkpoint,
+                      "onset_mode": args.onset_mode,
                       "final": result, "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 

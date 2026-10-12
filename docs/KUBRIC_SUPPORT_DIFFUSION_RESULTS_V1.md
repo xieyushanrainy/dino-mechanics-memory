@@ -197,3 +197,86 @@ trajectory's own generated clearance and velocities, so the decision is coupled 
 that sample rather than predicted independently beside it.
 
 Artifact: `runs/kubric_support_diffusion_v1/S4_support_plan_3000.json`.
+
+## S5 — infer rest from each generated trajectory
+
+S5 removes the final oracle.  For every diffusion sample it decodes the clean
+trajectory, recomputes floor clearance, translational speed and SO(3) angular
+speed, and activates the native support chart only for a persistent terminal run
+that is simultaneously near the floor and slow.  Face identity remains the exact
+stable face nearest to that sample's generated terminal body-up direction.  The
+conditioned denoiser is then sampled again with this sample-coupled plan.
+
+A conservative 0.02 radius/frame, 2 degree/frame, three-frame rule detected too
+few genuine rests: committed support instability remained 91.6%.  Threshold
+sweeps exposed a clean trade-off.  Raising the speed threshold to 0.05 and angle
+threshold to 10 degrees with a two-frame terminal persistence captures the rest
+transition, but applying every detected event increases rotation spikes.  This
+motivated consensus selection rather than making a single ambiguous contact bit
+control the rollout.
+
+## S6 — consensus-gated diffusion selection
+
+Inference draws independent trajectories, infers rest/contact separately for
+each, and permits a support-chart trajectory only when multiple samples agree
+that the object settles.  Among permitted samples it ranks the generated tail by
+speed, angular motion, clearance and maximum angular spike.  If consensus is not
+reached, it leaves the ordinary first diffusion sample untouched.  This is
+sampling from the learned diffusion model plus a generated-trajectory likelihood;
+it does not project, optimize or energy-minimize a completed pose.
+
+With eight samples and a three-vote gate, terminal instability falls to 17.9–24.2%
+over four seeds.  Penetration remains 0%, selected floating remains below 4.8%,
+and selected spikes are 8.5–12.5%.  The result is robust but still leaves too many
+resting episodes unsupported.
+
+## S7 — scale the learned sample pool
+
+Sixteen samples with a four-vote gate is the selected configuration.  It increases
+the chance of finding a plausible joint rotation/contact/tangential trajectory
+while retaining consensus against one-off false contact detections.
+
+| Seed | Best-of-16 rotation | Selected rotation | Penetration | Selected floating | Selected rest speed | Selected spike | Terminal support failure |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1042 | 48.53° | 79.09° | 0% | 4.17% | 0.00375 | 7.71% | 17.89% |
+| 7 | 48.73° | 79.43° | 0% | 4.16% | 0.00307 | 8.47% | 17.89% |
+| 99 | 48.41° | 79.61° | 0% | 4.27% | 0.00345 | 7.80% | **14.74%** |
+| 2026 | 48.53° | 79.14° | 0% | 4.55% | 0.00419 | 8.47% | 17.89% |
+
+For comparison, K5b's first sample has 88.0–90.1% committed terminal support
+failure, 3.53–3.68% floating, 0% penetration, 12.7–14.2% spikes and about
+56.4–57.3 degrees best-of-eight rotation over these seeds.  S7 therefore resolves
+most of the contact/rest failure, improves sample-set rotation and temporal
+smoothness, and pays a modest 0.5–0.9 percentage-point floating increase.  The
+selected rollout's average rotation error remains high because physical selection
+cannot know which equally plausible future matches the hidden ground truth.
+
+## Final interpretation and limitations
+
+The successful ingredient is not another soft boundary loss.  It is a coupled
+generative representation:
+
+1. diffusion jointly generates rotation increments and tangential/clearance motion;
+2. each generated clean trajectory supplies its own contact timing from pose and
+   velocity, rather than an independently predicted contact label;
+3. its generated terminal orientation chooses an exact stable support mode;
+4. the support-relative SO(3) chart makes a resting orientation and nonnegative
+   clearance representable by construction inside the decoder;
+5. the denoiser was trained through that chart so rotation and tangential motion
+   approach support together; and
+6. consensus across stochastic samples handles future multimodality without a
+   deterministic post-hoc correction.
+
+This does not fully solve the task.  Ground-truth terminal instability is 5.26%,
+whereas S7 is 14.74–17.89%.  The evaluator currently covers the Kubric single-object
+floor case, not walls/corners or the realistic multi-plane set.  Contact timing is
+an inference from generated kinematics rather than a jointly diffused latent, and
+selection costs sixteen rollouts.  Finally, chosen-sample rotation cannot be
+evaluated as an oracle; its roughly 79-degree error mostly reflects future ambiguity,
+but could also conceal mode-selection bias.  The next defensible extension is to
+train the kinematic event and stable-face mode as trajectory-coupled discrete
+latents and generalize the chart to simultaneous active planes, while keeping the
+same no-projection evaluation gates.
+
+Artifacts: `runs/kubric_support_diffusion_v1/S6_aggressive_votes3.json` and
+`runs/kubric_support_diffusion_v1/S7_samples16_votes4*.json`.
