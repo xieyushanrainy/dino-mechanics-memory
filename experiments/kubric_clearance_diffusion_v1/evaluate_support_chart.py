@@ -52,6 +52,8 @@ def main():
     parser.add_argument("--seed", type=int, default=1042)
     parser.add_argument("--face-mode", choices=("oracle", "nearest"), default="oracle")
     parser.add_argument("--conditioned-checkpoint", default="")
+    parser.add_argument("--shared-checkpoint", default="",
+                        help="one denoiser used for null-plan proposal and conditioned generation")
     parser.add_argument("--onset-mode", choices=("oracle", "kinematic"), default="oracle")
     parser.add_argument("--speed-threshold", type=float, default=0.02)
     parser.add_argument("--angular-threshold", type=float, default=2.0)
@@ -62,14 +64,23 @@ def main():
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = add_support_labels(make_targets(stack(payload["validation"], True)))
     frames = validation["token"].shape[1]
-    base_state = torch.load(args.base, map_location=device, weights_only=False)
-    base = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
-    base.load_state_dict(base_state["model"]); base.eval()
-    motion_state = torch.load(args.motion, map_location=device, weights_only=False)
-    motion = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
-    motion.load_state_dict(motion_state["model"]); motion.eval()
+    base = base_state = motion = motion_state = None
+    shared = shared_state = None
+    if args.shared_checkpoint:
+        shared_state = torch.load(args.shared_checkpoint, map_location=device, weights_only=False)
+        shared = TemporalDenoiser(6, validation["condition"].shape[-1] + 5, frames).to(device)
+        shared.load_state_dict(shared_state["model"]); shared.eval()
+    else:
+        base_state = torch.load(args.base, map_location=device, weights_only=False)
+        base = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
+        base.load_state_dict(base_state["model"]); base.eval()
+        motion_state = torch.load(args.motion, map_location=device, weights_only=False)
+        motion = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
+        motion.load_state_dict(motion_state["model"]); motion.eval()
     conditioned = conditioned_state = None
-    if args.conditioned_checkpoint:
+    if args.shared_checkpoint:
+        conditioned, conditioned_state = shared, shared_state
+    elif args.conditioned_checkpoint:
         conditioned_state = torch.load(args.conditioned_checkpoint, map_location=device, weights_only=False)
         conditioned = initialize_conditioned(
             motion_state, validation["condition"].shape[-1], frames, device,
@@ -89,18 +100,34 @@ def main():
             source_cpu = {key: value[start:start + args.eval_batch] for key, value in validation.items()}
             source = {key: value.to(device) for key, value in source_cpu.items()}
             size = len(source["token"]); batch = repeat(source, args.samples)
-            condition = ((batch["condition"] - base_state["condition_mean"].to(device))
-                         / base_state["condition_scale"].to(device))
-            base_clean = sample_ddpm(base, condition, (size * args.samples, frames, 6), 30, generator)
-            base_token = (base_clean * base_state["token_scale"].to(device)
-                          + base_state["token_mean"].to(device) + batch["prior_token"])
-            motion_condition = ((batch["condition"] - motion_state["condition_mean"].to(device))
-                                / motion_state["condition_scale"].to(device))
-            motion_clean = sample_x0(motion, abar, motion_condition,
-                                     (size * args.samples, frames, 6), generator)
-            motion_token = (motion_clean * motion_state["token_scale"].to(device)
-                            + motion_state["token_mean"].to(device))
-            token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
+            if shared is not None:
+                conditioning_base = (
+                    (batch["condition"] - shared_state["condition_mean"].to(device))
+                    / shared_state["condition_scale"].to(device)
+                )
+                null_plan = torch.zeros(size * args.samples, 5, device=device)
+                null_plan[:, 4] = 1.0
+                proposal_clean = sample_x0(
+                    shared, abar, torch.cat((conditioning_base, null_plan), -1),
+                    (size * args.samples, frames, 6), generator,
+                )
+                token = (proposal_clean * shared_state["token_scale"].to(device)
+                         + shared_state["token_mean"].to(device))
+            else:
+                condition = ((batch["condition"] - base_state["condition_mean"].to(device))
+                             / base_state["condition_scale"].to(device))
+                base_clean = sample_ddpm(base, condition, (size * args.samples, frames, 6), 30, generator)
+                base_token = (base_clean * base_state["token_scale"].to(device)
+                              + base_state["token_mean"].to(device) + batch["prior_token"])
+                conditioning_base = (
+                    (batch["condition"] - motion_state["condition_mean"].to(device))
+                    / motion_state["condition_scale"].to(device)
+                )
+                motion_clean = sample_x0(motion, abar, conditioning_base,
+                                         (size * args.samples, frames, 6), generator)
+                motion_token = (motion_clean * motion_state["token_scale"].to(device)
+                                + motion_state["token_mean"].to(device))
+                token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
             support_up = batch["support_condition"][..., :3]
             raw_com, raw_rotation, raw_clearance = decode(
                 token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
@@ -139,7 +166,7 @@ def main():
                     active = rest_mask.any(-1)
                     onset[active] = rest_mask[active].to(torch.int64).argmax(-1)
                     plan[..., 4] = onset.to(plan.dtype) / max(frames - 1, 1)
-                augmented = torch.cat((motion_condition, plan), -1)
+                augmented = torch.cat((conditioning_base, plan), -1)
                 conditioned_clean = sample_x0(
                     conditioned, abar, augmented,
                     (size * args.samples, frames, 6), generator,
@@ -244,6 +271,7 @@ def main():
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"probe": "support_chart_v1", "face_mode": args.face_mode,
                       "conditioned_checkpoint": args.conditioned_checkpoint,
+                      "shared_checkpoint": args.shared_checkpoint,
                       "onset_mode": args.onset_mode,
                       "final": result, "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
     print(json.dumps(result, indent=2))
