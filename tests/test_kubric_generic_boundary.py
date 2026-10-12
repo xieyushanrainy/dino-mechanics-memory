@@ -1,6 +1,14 @@
 import numpy as np
+import torch
 
 from experiments.kubric_generic_boundary_v1.audit_dataset import surface_gap
+from experiments.kubric_generic_boundary_v1.build_cache import scene_point_cloud
+from experiments.kubric_generic_boundary_v1.model import (
+    ColliderSetEncoder,
+    MultiObjectPointCloudEncoder,
+    initialize_from_shared,
+)
+from experiments.diffusion_rigid_trace_v1.core import TemporalDenoiser
 
 
 def test_surface_gap_is_symmetric_and_uses_nearest_points():
@@ -9,3 +17,70 @@ def test_surface_gap_is_symmetric_and_uses_nearest_points():
 
     assert surface_gap(left, right) == 1.0
     assert surface_gap(right, left) == 1.0
+
+
+def test_scene_point_cloud_contains_all_objects_and_marks_target():
+    object_id = np.array([0, 0, 1, 1])
+    local = np.array([
+        [-0.5, 0, 0], [0.5, 0, 0], [-0.5, 0, 0], [0.5, 0, 0],
+    ], np.float32)
+    world = np.stack((local, local + np.array([0, 0, 1], np.float32)))
+    points, point_mask, object_mask = scene_point_cloud(
+        world, local, object_id, target=1, predict_from=2,
+        target_radius=1.0, points_per_object=4,
+    )
+    assert points.shape == (10, 4, 10)
+    assert object_mask.tolist() == [True, True] + [False] * 8
+    assert point_mask[:2].all()
+    assert np.all(points[0, :, -1] == 0)
+    assert np.all(points[1, :, -1] == 1)
+
+
+def test_set_encoders_are_permutation_invariant():
+    torch.manual_seed(4)
+    condition = torch.randn(2, 7)
+    collider = ColliderSetEncoder(14, 7).eval()
+    token = torch.randn(2, 5, 14)
+    mask = torch.ones(2, 5, dtype=torch.bool)
+    order = torch.tensor([3, 0, 4, 1, 2])
+    assert torch.allclose(
+        collider(token, mask, condition),
+        collider(token[:, order], mask[:, order], condition), atol=1e-6,
+    )
+
+    scene = MultiObjectPointCloudEncoder(10, 7).eval()
+    points = torch.randn(2, 4, 6, 10)
+    point_mask = torch.ones(2, 4, 6, dtype=torch.bool)
+    object_mask = torch.ones(2, 4, dtype=torch.bool)
+    object_order = torch.tensor([2, 0, 3, 1])
+    point_order = torch.tensor([4, 0, 5, 2, 1, 3])
+    expected = scene(points, point_mask, object_mask, condition)
+    actual = scene(
+        points[:, object_order][:, :, point_order],
+        point_mask[:, object_order][:, :, point_order],
+        object_mask[:, object_order], condition,
+    )
+    assert torch.allclose(expected, actual, atol=1e-6)
+
+
+def test_zero_connected_warm_start_exactly_matches_shared_model():
+    torch.manual_seed(9)
+    shared = TemporalDenoiser(6, 13, 16).eval()
+    generic = initialize_from_shared(
+        {"model": shared.state_dict()}, 13, 16, torch.device("cpu"),
+    ).eval()
+    noisy = torch.randn(3, 16, 6)
+    step = torch.tensor([0, 7, 29])
+    condition = torch.randn(3, 13)
+    collider = torch.randn(3, 5, 14)
+    collider_mask = torch.ones(3, 5, dtype=torch.bool)
+    points = torch.randn(3, 4, 8, 10)
+    point_mask = torch.ones(3, 4, 8, dtype=torch.bool)
+    object_mask = torch.ones(3, 4, dtype=torch.bool)
+    with torch.no_grad():
+        expected = shared(noisy, step, condition)
+        actual = generic(
+            noisy, step, condition, collider, collider_mask,
+            points, point_mask, object_mask,
+        )
+    assert torch.equal(expected, actual)

@@ -17,34 +17,41 @@ and learning the moving-object interactions actually present in Kubric.
 - support chart and nonnegative floor-clearance coordinate;
 - 16 samples and four-vote selector for end-to-end comparison.
 
-## Collider representation
+## Scene and boundary representation
 
-Each target receives a variable set of observed-only collider tokens:
+The model ingests the observed point clouds of every object in the scene, not
+one target cloud plus object proxies.  Points are grouped only long enough to
+pool within each object; a second permutation-invariant attention stage pools
+the variable object set.  Each point carries target-relative observed position,
+observed velocity, centred rest geometry and a target-object indicator.  Asset
+identity, future neighbour pose and future contact labels are excluded.
+
+Analytic static boundaries remain a separate variable collider set:
 
 - one plane token for the floor;
-- one moving-sphere proxy token for every other object in the scene;
-- collider kind, relative position, normal, relative velocity, size ratio,
-  signed gap and constant-velocity time-to-impact;
-- no asset identity, future neighbour pose, future contact label or oracle event.
+- future boxes can use six plane tokens with the same plane contract;
+- the sphere summaries of other objects are retained only as auxiliary
+  diagnostic geometry, never as a substitute for their point clouds.
 
-The set encoder is permutation invariant.  A future box uses the same contract
-as six plane tokens.  A zero-initialised adapter connects collider context to
-the selected denoiser, making the initial model exactly reproduce the floor
-checkpoint before fine-tuning.
+Both set encoders are permutation invariant.  Zero-initialised adapters connect
+their context to the selected denoiser, making the initial model exactly
+reproduce the floor checkpoint before fine-tuning.
 
 ## Sequence and gates
 
 ### G0 — representation and cache
 
-Build observed-only tokens for all 4,289 train and 1,193 validation targets,
-plus audit-only future object-contact masks.  Verify cache alignment, token
-permutation invariance, and plane-box compatibility.
+Build observed-only multi-object point clouds and plane tokens for all 4,289
+train and 1,193 validation targets, plus audit-only future object-contact masks.
+Verify cache alignment, point/object permutation invariance, exact warm-start
+parity, and plane-box compatibility.
 
-### G1 — pooled collider-set adapter
+### G1 — hierarchical multi-object point-cloud adapter
 
-Fine-tune the shared denoiser and collider encoder on the full training split.
-Oversample object-contact targets and add trajectory supervision on interaction
-frames.  Stop on an asset-disjoint validation plateau.
+Fine-tune the shared denoiser, point/object set encoder and plane encoder on the
+full training split.  Oversample object-contact targets and add trajectory
+supervision on interaction frames.  Stop on an asset-disjoint validation
+plateau.
 
 Promotion requires a contact-cohort improvement in COM or rotation without a
 material regression on no-object-contact targets, floor penetration, floating,
