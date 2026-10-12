@@ -27,8 +27,8 @@ from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import (
     enumerate_stable_poses,
 )
 
-from .model import GenericColliderDenoiser
-from .train_scene_adapter import EXTRA_KEYS, prepare
+from .model import GenericColliderDenoiser, ProtectedSceneResidualDenoiser
+from .train_scene_adapter import prepare
 
 
 DEG = 180 / math.pi
@@ -238,9 +238,10 @@ def main():
     shared = TemporalDenoiser(6, validation["condition"].shape[-1] + 5, args.frames).to(device)
     shared.load_state_dict(shared_state["model"])
     generic_state = torch.load(args.generic, map_location=device, weights_only=False)
-    generic = GenericColliderDenoiser(
-        6, validation["condition"].shape[-1] + 5, args.frames,
-    ).to(device)
+    model_class = (ProtectedSceneResidualDenoiser
+                   if generic_state.get("architecture", "").startswith("protected_")
+                   else GenericColliderDenoiser)
+    generic = model_class(6, validation["condition"].shape[-1] + 5, args.frames).to(device)
     generic.load_state_dict(generic_state["model"])
     result = {
         "shared_floor_baseline": evaluate(

@@ -6,6 +6,7 @@ from experiments.kubric_generic_boundary_v1.build_cache import scene_point_cloud
 from experiments.kubric_generic_boundary_v1.model import (
     ColliderSetEncoder,
     MultiObjectPointCloudEncoder,
+    initialize_protected_from_shared,
     initialize_from_shared,
 )
 from experiments.diffusion_rigid_trace_v1.core import TemporalDenoiser
@@ -84,3 +85,27 @@ def test_zero_connected_warm_start_exactly_matches_shared_model():
             points, point_mask, object_mask,
         )
     assert torch.equal(expected, actual)
+
+
+def test_protected_residual_warm_start_exactly_matches_shared_model():
+    torch.manual_seed(12)
+    shared = TemporalDenoiser(6, 13, 16).eval()
+    protected = initialize_protected_from_shared(
+        {"model": shared.state_dict()}, 13, 16, torch.device("cpu"),
+    ).eval()
+    noisy = torch.randn(2, 16, 6)
+    step = torch.tensor([3, 19])
+    condition = torch.randn(2, 13)
+    collider = torch.randn(2, 5, 14)
+    collider_mask = torch.ones(2, 5, dtype=torch.bool)
+    points = torch.randn(2, 4, 8, 10)
+    point_mask = torch.ones(2, 4, 8, dtype=torch.bool)
+    object_mask = torch.ones(2, 4, dtype=torch.bool)
+    with torch.no_grad():
+        expected = shared(noisy, step, condition)
+        actual = protected(
+            noisy, step, condition, collider, collider_mask,
+            points, point_mask, object_mask,
+        )
+    assert torch.equal(expected, actual)
+    assert all(not parameter.requires_grad for parameter in protected.base.parameters())

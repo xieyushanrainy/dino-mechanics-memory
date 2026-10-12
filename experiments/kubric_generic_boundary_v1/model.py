@@ -97,3 +97,61 @@ def initialize_from_shared(state, condition_dim, frames, device,
     new["condition.0.weight"] = new_weight
     model.denoiser.load_state_dict(new)
     return model
+
+
+class ProtectedSceneResidualDenoiser(nn.Module):
+    """Frozen floor generator plus a gated, zero-initialized scene correction."""
+
+    def __init__(self, channels: int, condition_dim: int, frames: int,
+                 collider_dim: int = 14, point_dim: int = 10,
+                 context_dim: int = 32):
+        super().__init__()
+        self.collider = ColliderSetEncoder(collider_dim, condition_dim, context_dim)
+        self.scene = MultiObjectPointCloudEncoder(
+            point_dim, condition_dim, context_dim,
+        )
+        self.base = TemporalDenoiser(channels, condition_dim, frames)
+        self.residual = TemporalDenoiser(
+            channels, condition_dim + 2 * context_dim, frames,
+            width=96, blocks=3,
+        )
+        self.interaction_gate = nn.Sequential(
+            nn.LayerNorm(condition_dim + 2 * context_dim),
+            nn.Linear(condition_dim + 2 * context_dim, 64), nn.SiLU(),
+            nn.Linear(64, 1),
+        )
+        torch.nn.init.zeros_(self.residual.output[-1].weight)
+        torch.nn.init.zeros_(self.residual.output[-1].bias)
+
+    def context(self, condition, collider_token, collider_mask, scene_points,
+                scene_point_mask, scene_object_mask):
+        boundary = self.collider(collider_token, collider_mask, condition)
+        scene = self.scene(
+            scene_points, scene_point_mask, scene_object_mask, condition,
+        )
+        return torch.cat((condition, boundary, scene), -1)
+
+    def forward(self, noisy, step, condition, collider_token, collider_mask,
+                scene_points, scene_point_mask, scene_object_mask,
+                return_gate=False):
+        context = self.context(
+            condition, collider_token, collider_mask, scene_points,
+            scene_point_mask, scene_object_mask,
+        )
+        gate_logit = self.interaction_gate(context).squeeze(-1)
+        output = (self.base(noisy, step, condition)
+                  + gate_logit.sigmoid()[:, None, None]
+                  * self.residual(noisy, step, context))
+        return (output, gate_logit) if return_gate else output
+
+
+def initialize_protected_from_shared(state, condition_dim, frames, device,
+                                     collider_dim=14, point_dim=10,
+                                     context_dim=32):
+    model = ProtectedSceneResidualDenoiser(
+        6, condition_dim, frames, collider_dim, point_dim, context_dim,
+    ).to(device)
+    model.base.load_state_dict(state["model"])
+    for parameter in model.base.parameters():
+        parameter.requires_grad_(False)
+    return model
