@@ -2,6 +2,16 @@ import torch
 
 from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import kinematic_rest_mask
 from experiments.kubric_clearance_diffusion_v1.support_core import support_chart_rotation
+from experiments.kubric_clearance_diffusion_v1.train_shared_support import null_plan_like
+
+
+def test_null_plan_has_no_contact_and_keeps_no_face_token():
+    plan = torch.randn(3, 5)
+
+    null_plan = null_plan_like(plan)
+
+    assert torch.equal(null_plan[:, :4], torch.zeros(3, 4))
+    assert torch.equal(null_plan[:, 4], torch.ones(3))
 
 
 def test_support_chart_is_proper_rotation_and_preserves_inactive_pose():
