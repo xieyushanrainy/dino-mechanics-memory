@@ -68,3 +68,33 @@ episodes that settle.
 
 Artifact: `runs/kubric_support_diffusion_v1/S0_support_audit.json`.
 
+## S1 — oracle support-conditioned joint diffusion
+
+S1 initialized exactly from K2, appended the oracle stable-face normal, a settles
+flag and normalized rest onset to the condition, oversampled settled training
+episodes to 50% of each batch, and jointly fine-tuned all six generated channels.
+It retained the native clearance decoder.  A body-up loss on labelled rest frames
+allowed the generated pose to learn the measured residual from the exact hull face
+rather than snapping to it.
+
+| Step | Best rotation | Penetration | Floating | Committed terminal unstable | Episode has stable sample |
+|---:|---:|---:|---:|---:|---:|
+| 500 | 57.11° | 0% | 3.92% | 95.79% | 25.26% |
+| 1,000 | **56.72°** | 0% | 4.50% | **95.79%** | **29.47%** |
+| 1,500 | 58.19° | 0% | 4.27% | 96.84% | 20.00% |
+| 2,000 | 57.62° | 0% | 4.68% | 95.79% | 27.37% |
+
+The branch preserved rotation and boundary quality, and lowered its body-up
+training loss, but did not enter the stable set reliably.  Oracle identity raises
+best-of-eight terminal support coverage only from K5b's 21.05% to 29.47%; the
+committed result remains almost always unsupported.  Two later checkpoints did not
+exceed the step-1,000 joint result.
+
+**Decision:** reject face conditioning plus a soft angular objective.  This repeats
+the earlier contact-token lesson in a narrower setting: naming the desired contact
+does not make it a generated coordinate.  The next approach must parameterize the
+terminal/resting rotation relative to the selected support mode, rather than leave
+the denoiser free to miss its narrow basin.
+
+Artifact: `runs/kubric_support_diffusion_v1/S1_oracle_support_2000.json` and its
+four checkpoints.
