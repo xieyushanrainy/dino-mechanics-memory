@@ -19,6 +19,7 @@ from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enum
 
 from .audit_support import support_rows
 from .core import CHANNELS, decode, make_targets, sample_x0
+from .support_core import decode_support_chart
 from .train import repeat
 
 
@@ -90,10 +91,14 @@ def evaluate(model, data, state, abar, args, device):
         condition = model_condition(batch, state, device)
         clean = sample_x0(model, abar, condition, (size * args.samples, args.frames, CHANNELS), generator)
         token = clean * state["token_scale"].to(device) + state["token_mean"].to(device)
-        com, rotation, clearance = decode(
+        decoder = decode_support_chart if args.support_chart else decode
+        decoder_args = (
             token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
             batch["physics_reference"], batch["physics_boundary_point"], batch["physics_boundary_normal"],
         )
+        if args.support_chart:
+            decoder_args += (batch["support_condition"][..., :3], batch["physics_rest"])
+        com, rotation, clearance = decoder(*decoder_args)
         com = com.reshape(size, args.samples, args.frames, 3)
         rotation = rotation.reshape(size, args.samples, args.frames, 3, 3)
         clearance = clearance.reshape(size, args.samples, args.frames)
@@ -173,6 +178,8 @@ def main():
     parser.add_argument("--trajectory-weight", type=float, default=0.1)
     parser.add_argument("--contact-weight", type=float, default=0.1)
     parser.add_argument("--support-weight", type=float, default=2.0)
+    parser.add_argument("--angular-weight", type=float, default=0.0)
+    parser.add_argument("--support-chart", action="store_true")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train = add_support_labels(make_targets(stack(payload["train"], True)))
@@ -192,7 +199,9 @@ def main():
     moving_index = (~train["support_episode"]).nonzero().flatten()
     rest_count = int(round(args.batch * args.rest_fraction)); moving_count = args.batch - rest_count
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
-    started = time.time(); running = {key: 0.0 for key in ("loss", "x0", "trajectory", "contact", "support")}
+    started = time.time(); running = {key: 0.0 for key in (
+        "loss", "x0", "trajectory", "contact", "support", "angular",
+    )}
     for step_index in range(1, args.steps + 1):
         ri = rest_index[torch.randint(len(rest_index), (rest_count,), generator=index_generator)]
         mi = moving_index[torch.randint(len(moving_index), (moving_count,), generator=index_generator)]
@@ -206,10 +215,14 @@ def main():
         prediction = model(noisy, step, condition).clamp(-6, 6)
         x0 = (prediction - clean).square().mean()
         token = prediction * state["token_scale"].to(device) + state["token_mean"].to(device)
-        com, rotation, clearance = decode(
+        decoder = decode_support_chart if args.support_chart else decode
+        decoder_args = (
             token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
             batch["physics_reference"], batch["physics_boundary_point"], batch["physics_boundary_normal"],
         )
+        if args.support_chart:
+            decoder_args += (batch["support_condition"][..., :3], batch["physics_rest"])
+        com, rotation, clearance = decoder(*decoder_args)
         valid = batch["valid"].to(com.dtype)
         trajectory = ((((com - batch["com"]) / batch["radius"][:, None, None]).square().sum(-1)
                        + rotation_geodesic(rotation, batch["rotation"]).square()) * valid).sum()
@@ -220,12 +233,18 @@ def main():
         support_mask = batch["physics_rest"] & batch["valid"] & batch["support_episode"][:, None]
         support = ((1 - (up * batch["support_target_up"][:, None]).sum(-1).clamp(-1, 1))
                    * support_mask).sum() / support_mask.sum().clamp_min(1)
+        previous_rotation = torch.cat((batch["observed_rotation"][:, None], rotation[:, :-1]), 1)
+        target_previous = torch.cat((batch["observed_rotation"][:, None], batch["rotation"][:, :-1]), 1)
+        predicted_step = rotation_geodesic(previous_rotation, rotation)
+        target_step = rotation_geodesic(target_previous, batch["rotation"])
+        angular = (((predicted_step - target_step).square()) * support_mask).sum()
+        angular = angular / support_mask.sum().clamp_min(1)
         loss = (x0 + args.trajectory_weight * trajectory + args.contact_weight * contact_loss
-                + args.support_weight * support)
+                + args.support_weight * support + args.angular_weight * angular)
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimizer.step()
         for key, value in {"loss": loss, "x0": x0, "trajectory": trajectory,
-                           "contact": contact_loss, "support": support}.items():
+                           "contact": contact_loss, "support": support, "angular": angular}.items():
             running[key] += float(value.detach())
         if step_index % args.check_every == 0:
             metrics = evaluate(model, validation, state, abar, args, device)

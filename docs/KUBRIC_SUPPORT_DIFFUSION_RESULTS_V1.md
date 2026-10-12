@@ -133,3 +133,30 @@ through this decoder, with pre-onset preservation and rest-transition smoothness
 rather than weakening the support constraint.
 
 Artifact: `runs/kubric_support_diffusion_v1/S2_oracle_support_chart.json`.
+
+## S2b — joint diffusion trained through the chart
+
+S2b initializes from K2, uses the exact support chart during every noisy x0
+training decode, oversamples settled episodes, and jointly optimizes rotation,
+tangential motion and clearance.  A rest-transition angular loss asks the path to
+approach the support chart smoothly.  The support axis remains structural; it is
+not weakened to buy temporal metrics.
+
+| Step | Best rotation | Floating | Rest speed | Rest angular | Spike | Support unstable |
+|---:|---:|---:|---:|---:|---:|---:|
+| 500 | **55.47°** | 4.33% | 0.0142 | 1.92°/frame | **6.04%** | **0%** |
+| 1,000 | 55.72° | **4.19%** | 0.0140 | 1.94°/frame | 7.29% | **0%** |
+| 1,500 | 56.73° | 4.72% | 0.0138 | 1.91°/frame | 7.12% | **0%** |
+| 2,000 | 56.28° | 4.79% | **0.0136** | **1.86°/frame** | 7.46% | **0%** |
+
+Penetration is 0% at every checkpoint.  Step 500 is selected: it improves the
+untrained chart's 16.09% spike rate to 6.04%, preserves/improves rotation against
+K5b's 56.67°, keeps floating below the 5% gate, and retains exact support.  Later
+training slowly trades boundary and spike quality for small rest-motion changes.
+
+This passes the oracle representation gate.  The remaining inference problem is
+now isolated to predicting (a) whether the trajectory settles in the horizon,
+(b) its onset, and (c) which exact support face it occupies.
+
+Selected checkpoint:
+`runs/kubric_support_diffusion_v1/S2b_oracle_chart_joint_2000_step500.pt`.
