@@ -18,7 +18,7 @@ from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enum
 
 from .audit_support import support_rows
 from .core import decode, make_targets, sample_x0
-from .evaluate_support_chart import kinematic_rest_mask
+from .evaluate_support_chart import kinematic_rest_mask, plurality_fallback_choice
 from .support_core import decode_support_chart
 from .train import repeat
 from .train_support_conditioned import add_support_labels, initialize_conditioned
@@ -45,6 +45,7 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--seed", type=int, default=1042)
     parser.add_argument("--device", default="mps")
+    parser.add_argument("--rejected-fallback", choices=("sample0", "plurality"), default="sample0")
     args = parser.parse_args()
 
     device = torch.device(args.device)
@@ -111,13 +112,18 @@ def main() -> None:
 
         raw_rotation_grouped = raw_rotation.reshape(len(rows), args.samples, frames, 3, 3)
         selected_up = torch.zeros(len(rows), args.samples, 3, device=device)
+        support_face_index = torch.full(
+            (len(rows), args.samples), -1, device=device, dtype=torch.long,
+        )
         for local in range(len(rows)):
             poses = [pose for pose in enumerate_stable_poses(
                 data["physics_reference"][local].numpy()) if pose["stable"]]
             candidates = torch.tensor(np.stack([-pose["normal"] for pose in poses]),
                                       device=device, dtype=raw_rotation.dtype)
             terminal_up = raw_rotation_grouped[local, :, -1, :, 2]
-            selected_up[local] = candidates[(terminal_up @ candidates.T).argmax(-1)]
+            face = (terminal_up @ candidates.T).argmax(-1)
+            support_face_index[local] = face
+            selected_up[local] = candidates[face]
         selected_up = selected_up.reshape(len(rows) * args.samples, 3)
 
         rest_mask = kinematic_rest_mask(
@@ -168,6 +174,14 @@ def main() -> None:
     agreed = predicted_event.sum(1) >= 4
     event_score = score.masked_fill(~predicted_event, torch.inf)
     chosen[agreed] = event_score[agreed].argmin(-1)
+    selection_modes = ["approved" if value else "sample0" for value in agreed]
+    cluster_votes = [int(value) for value in predicted_event.sum(1)]
+    onset_bin = torch.full_like(support_face_index, -1)
+    if args.rejected_fallback == "plurality":
+        chosen, selection_modes, cluster_votes, onset_bin = plurality_fallback_choice(
+            predicted_event, support_face_index,
+            rest_mask.reshape(len(rows), args.samples, frames), score, 4,
+        )
 
     dataset = KubricObjects(args.dataset, "validation", observed_frames=2,
                             predict_from=payload["predict_from"], limit=0)
@@ -217,6 +231,10 @@ def main() -> None:
             "validation_row": row, "asset": sample["asset"], "scene": str(sample["scene"]),
             "sample_index": sample_index, "consensus_votes": int(predicted_event[local].sum()),
             "consensus_accepted": bool(agreed[local]),
+            "selection_mode": selection_modes[local],
+            "plurality_cluster_votes": cluster_votes[local],
+            "support_face_index": int(support_face_index[local, sample_index]),
+            "rest_onset_bin": int(onset_bin[local, sample_index]),
             "rotation_error_degrees": float((rotation_error * truth_valid).sum() / truth_valid.sum()),
             "tail_speed_radius_per_frame": float(speed[local, sample_index, -tail:].mean()),
             "maximum_step_angle_degrees": float(angle[local, sample_index].max()),
@@ -235,6 +253,7 @@ def main() -> None:
         "oracle_assisted_inference": False,
         "support_face_mode": "nearest-generated-stable-face",
         "rest_onset_mode": "kinematic",
+        "rejected_fallback": args.rejected_fallback,
         "seed": args.seed, "examples": summary, "sealed_test_used": False,
     }, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

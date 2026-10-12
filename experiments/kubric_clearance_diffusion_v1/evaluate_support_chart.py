@@ -40,6 +40,50 @@ def kinematic_rest_mask(com, rotation, clearance, observed_com, observed_rotatio
     return mask
 
 
+def plurality_fallback_choice(predicted_event, support_face_index, rest_mask, score,
+                              minimum_votes, onset_bins=4):
+    """Select approved consensus, plurality contact, or lowest-score fallback.
+
+    Approved episodes retain the established selector.  Rejected episodes with
+    one or more rest proposals vote on (stable face, rest-onset bin); ties are
+    resolved by the best physics score within each tied cluster.  Zero-rest
+    episodes use the globally lowest physics score rather than sample zero.
+    """
+    batch, samples = predicted_event.shape
+    frames = rest_mask.shape[-1]
+    rest = rest_mask.reshape(batch, samples, frames)
+    onset = torch.full((batch, samples), frames, dtype=torch.long, device=score.device)
+    active = predicted_event
+    onset[active] = rest[active].to(torch.int64).argmax(-1)
+    onset_bin = (onset * onset_bins // max(frames, 1)).clamp_max(onset_bins - 1)
+    hypothesis = support_face_index * onset_bins + onset_bin
+    chosen = torch.zeros(batch, dtype=torch.long, device=score.device)
+    modes, cluster_votes = [], []
+    for row in range(batch):
+        active_indices = active[row].nonzero().flatten()
+        if len(active_indices) >= minimum_votes:
+            chosen[row] = active_indices[score[row, active_indices].argmin()]
+            modes.append("approved"); cluster_votes.append(int(len(active_indices)))
+        elif len(active_indices):
+            keys = hypothesis[row, active_indices]
+            unique, counts = keys.unique(return_counts=True)
+            largest = int(counts.max())
+            tied = unique[counts == largest]
+            best_index, best_score = None, None
+            for key in tied:
+                members = active_indices[keys == key]
+                candidate = members[score[row, members].argmin()]
+                value = float(score[row, candidate])
+                if best_score is None or value < best_score:
+                    best_index, best_score = candidate, value
+            chosen[row] = best_index
+            modes.append("plurality"); cluster_votes.append(largest)
+        else:
+            chosen[row] = score[row].argmin()
+            modes.append("zero_rest"); cluster_votes.append(0)
+    return chosen, modes, cluster_votes, onset_bin
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", default="runs/net_wrench_diffusion_v1/kubric_physics_cache.pt")
@@ -60,7 +104,10 @@ def main():
     parser.add_argument("--minimum-rest-frames", type=int, default=3)
     parser.add_argument("--selector-min-votes", type=int, default=0)
     parser.add_argument("--selector-spike-weight", type=float, default=0.0)
+    parser.add_argument("--rejected-fallback", choices=("sample0", "plurality"), default="sample0")
     args = parser.parse_args(); device = torch.device(args.device)
+    if args.rejected_fallback == "plurality" and args.face_mode != "nearest":
+        raise ValueError("plurality fallback requires deployable nearest-face inference")
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = add_support_labels(make_targets(stack(payload["validation"], True)))
     frames = validation["token"].shape[1]
@@ -94,6 +141,12 @@ def main():
         "predicted_rest", "rest_event_recall", "rest_event_false_positive",
         "selected_rotation", "selected_floating", "selected_rest_speed", "selected_spike",
     )}; count = 0; consensus_accepted = 0; support_records = []
+    fallback_counts = {"approved": 0, "plurality": 0, "zero_rest": 0}
+    rejected_metrics = {
+        name: {key: 0.0 for key in ("rotation", "floating", "rest_speed", "spike")}
+        for name in ("sample0", "fallback")
+    }
+    plurality_records = []
     selected_support_terminal = []
     with torch.no_grad():
         for start in range(0, len(validation["token"]), args.eval_batch):
@@ -137,6 +190,9 @@ def main():
             if args.face_mode == "nearest":
                 raw_rotation = raw_rotation.reshape(size, args.samples, frames, 3, 3)
                 selected = torch.zeros(size, args.samples, 3, device=device)
+                support_face_index = torch.full(
+                    (size, args.samples), -1, device=device, dtype=torch.long,
+                )
                 for local in range(size):
                     poses = [item for item in enumerate_stable_poses(
                         source_cpu["physics_reference"][local].numpy()) if item["stable"]]
@@ -147,7 +203,9 @@ def main():
                         device=device, dtype=raw_rotation.dtype,
                     )
                     raw_up = raw_rotation[local, :, -1, :, 2]
-                    selected[local] = candidates[(raw_up @ candidates.T).argmax(-1)]
+                    face = (raw_up @ candidates.T).argmax(-1)
+                    support_face_index[local] = face
+                    selected[local] = candidates[face]
                 support_up = selected.reshape(size * args.samples, 3)
                 raw_rotation = raw_rotation.reshape(size * args.samples, frames, 3, 3)
             rest_mask = batch["physics_rest"]
@@ -235,6 +293,30 @@ def main():
                 allowed = predicted_event.sum(1) >= args.selector_min_votes
                 event_score = score.masked_fill(~predicted_event, torch.inf)
                 chosen[allowed] = event_score[allowed].argmin(-1)
+                if args.rejected_fallback == "plurality":
+                    chosen, modes, cluster_votes, onset_bin = plurality_fallback_choice(
+                        predicted_event, support_face_index,
+                        rest_mask.reshape(size, args.samples, frames), score,
+                        args.selector_min_votes,
+                    )
+                    for local, mode in enumerate(modes):
+                        fallback_counts[mode] += 1
+                        if mode == "plurality":
+                            plurality_records.append({
+                                "validation_row": start + local,
+                                "chosen_sample": int(chosen[local]),
+                                "rest_votes": int(predicted_event[local].sum()),
+                                "cluster_votes": cluster_votes[local],
+                                "support_face_index": int(support_face_index[local, chosen[local]]),
+                                "onset_bin": int(onset_bin[local, chosen[local]]),
+                                "physics_score": float(score[local, chosen[local]]),
+                            })
+                else:
+                    fallback_counts["approved"] += int(allowed.sum())
+                    fallback_counts["plurality"] += int(
+                        ((predicted_event.sum(1) > 0) & ~allowed).sum()
+                    )
+                    fallback_counts["zero_rest"] += int((predicted_event.sum(1) == 0).sum())
             consensus_accepted += int(allowed.sum())
             batch_index = torch.arange(size, device=device)
             totals["selected_rotation"] += float(per[batch_index, chosen].sum())
@@ -242,6 +324,30 @@ def main():
             totals["selected_rest_speed"] += float(rest_speed[batch_index, chosen].sum())
             selected_angle = angle[batch_index, chosen].amax(-1)
             totals["selected_spike"] += float((selected_angle / truth_step.amax(-1).clamp_min(1e-3) > 3).sum())
+            rejected = ~allowed
+            rejected_count = int(rejected.sum())
+            if rejected_count:
+                selected_rejected = chosen[rejected]
+                rejected_rows = torch.arange(size, device=device)[rejected]
+                truth_peak = truth_step[rejected].amax(-1).clamp_min(1e-3)
+                rejected_metrics["sample0"]["rotation"] += float(per[rejected, 0].sum())
+                rejected_metrics["sample0"]["floating"] += float(floating[rejected, 0].sum())
+                rejected_metrics["sample0"]["rest_speed"] += float(rest_speed[rejected, 0].sum())
+                rejected_metrics["sample0"]["spike"] += float(
+                    (angle[rejected, 0].amax(-1) / truth_peak > 3).sum()
+                )
+                rejected_metrics["fallback"]["rotation"] += float(
+                    per[rejected_rows, selected_rejected].sum()
+                )
+                rejected_metrics["fallback"]["floating"] += float(
+                    floating[rejected_rows, selected_rejected].sum()
+                )
+                rejected_metrics["fallback"]["rest_speed"] += float(
+                    rest_speed[rejected_rows, selected_rejected].sum()
+                )
+                rejected_metrics["fallback"]["spike"] += float(
+                    (angle[rejected_rows, selected_rejected].amax(-1) / truth_peak > 3).sum()
+                )
             rotation_cpu = rotation.cpu()
             for local in range(size):
                 rest_mask = source_cpu["physics_rest"][local].numpy().astype(bool)
@@ -261,6 +367,8 @@ def main():
         "consensus_accepted_episodes": consensus_accepted,
         "consensus_rejected_episodes": count - consensus_accepted,
         "consensus_acceptance_rate": consensus_accepted / count,
+        "plurality_fallback_episodes": fallback_counts["plurality"],
+        "zero_rest_fallback_episodes": fallback_counts["zero_rest"],
         "support_episodes": len(support_records),
         "support_unstable_frames": float((margins > 0).mean()),
         "support_terminal_unstable": float((terminal > 0).mean()),
@@ -273,12 +381,19 @@ def main():
         "support_mean_margin": float(margins.mean()),
         "selected_support_terminal_unstable": float((np.asarray(selected_support_terminal) > 0).mean()),
     })
+    rejected_count = max(result["consensus_rejected_episodes"], 1)
+    result["rejected_episode_metrics"] = {
+        name: {key: value / rejected_count for key, value in values.items()}
+        for name, values in rejected_metrics.items()
+    }
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"probe": "support_chart_v1", "face_mode": args.face_mode,
                       "conditioned_checkpoint": args.conditioned_checkpoint,
                       "shared_checkpoint": args.shared_checkpoint,
                       "onset_mode": args.onset_mode,
-                      "final": result, "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
+                      "rejected_fallback": args.rejected_fallback,
+                      "final": result, "plurality_records": plurality_records,
+                      "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
 

@@ -1,6 +1,9 @@
 import torch
 
-from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import kinematic_rest_mask
+from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import (
+    kinematic_rest_mask,
+    plurality_fallback_choice,
+)
 from experiments.kubric_clearance_diffusion_v1.support_core import support_chart_rotation
 from experiments.kubric_clearance_diffusion_v1.train_shared_support import null_plan_like
 
@@ -12,6 +15,24 @@ def test_null_plan_has_no_contact_and_keeps_no_face_token():
 
     assert torch.equal(null_plan[:, :4], torch.zeros(3, 4))
     assert torch.equal(null_plan[:, 4], torch.ones(3))
+
+
+def test_plurality_fallback_uses_dominant_contact_cluster_and_not_sample_zero():
+    event = torch.tensor([[True, True, True, False], [False, False, False, False]])
+    face = torch.tensor([[1, 1, 2, 0], [0, 0, 0, 0]])
+    rest = torch.zeros(2, 4, 8, dtype=torch.bool)
+    rest[0, 0, 2:] = True
+    rest[0, 1, 3:] = True
+    rest[0, 2, 2:] = True
+    score = torch.tensor([[0.8, 0.2, 0.1, 0.4], [0.9, 0.3, 0.5, 0.7]])
+
+    chosen, modes, votes, _ = plurality_fallback_choice(
+        event, face, rest, score, minimum_votes=4,
+    )
+
+    assert torch.equal(chosen, torch.tensor([1, 1]))
+    assert modes == ["plurality", "zero_rest"]
+    assert votes == [2, 0]
 
 
 def test_support_chart_is_proper_rotation_and_preserves_inactive_pose():
