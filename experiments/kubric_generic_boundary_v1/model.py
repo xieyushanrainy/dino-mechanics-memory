@@ -330,3 +330,33 @@ def initialize_contact_timing_from_shared(state, condition_dim, frames, device,
     for parameter in model.base.parameters():
         parameter.requires_grad_(False)
     return model
+
+
+class ProtectedTangentialSceneDenoiser(ProtectedSceneResidualDenoiser):
+    """G2 residual constrained to horizontal COM increments only."""
+
+    def forward(self, noisy, step, condition, collider_token, collider_mask,
+                scene_points, scene_point_mask, scene_object_mask,
+                return_gate=False):
+        context = self.context(
+            condition, collider_token, collider_mask, scene_points,
+            scene_point_mask, scene_object_mask,
+        )
+        gate_logit = self.interaction_gate(context).squeeze(-1)
+        correction = self.residual(noisy, step, context)
+        mask = correction.new_tensor([0, 0, 0, 1, 1, 0])[None, None]
+        output = (self.base(noisy, step, condition)
+                  + gate_logit.sigmoid()[:, None, None] * correction * mask)
+        return (output, gate_logit) if return_gate else output
+
+
+def initialize_tangential_from_shared(state, condition_dim, frames, device,
+                                      collider_dim=14, point_dim=10,
+                                      context_dim=32):
+    model = ProtectedTangentialSceneDenoiser(
+        6, condition_dim, frames, collider_dim, point_dim, context_dim,
+    ).to(device)
+    model.base.load_state_dict(state["model"])
+    for parameter in model.base.parameters():
+        parameter.requires_grad_(False)
+    return model

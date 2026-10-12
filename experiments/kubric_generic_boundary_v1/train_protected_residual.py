@@ -21,6 +21,7 @@ from experiments.kubric_clearance_diffusion_v1.train_shared_support import (
 from .model import (
     initialize_contact_timing_from_shared,
     initialize_protected_from_shared,
+    initialize_tangential_from_shared,
     initialize_temporal_from_shared,
 )
 from .train_scene_adapter import prepare
@@ -114,6 +115,7 @@ def main():
     parser.add_argument("--temporal-geometry", action="store_true")
     parser.add_argument("--contact-timing", action="store_true")
     parser.add_argument("--contact-plan-weight", type=float, default=0.2)
+    parser.add_argument("--tangential-only", action="store_true")
     args = parser.parse_args()
     seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
@@ -121,7 +123,9 @@ def main():
     state = torch.load(args.pretrained, map_location=device, weights_only=False)
     frames = train["token"].shape[1]
     condition_dim = train["condition"].shape[-1] + 5
-    if args.contact_timing:
+    if args.tangential_only:
+        initializer = initialize_tangential_from_shared
+    elif args.contact_timing:
         initializer = initialize_contact_timing_from_shared
     elif args.temporal_geometry:
         initializer = initialize_temporal_from_shared
@@ -250,7 +254,9 @@ def main():
             "token_mean": state["token_mean"].cpu(), "token_scale": state["token_scale"].cpu(),
             "condition_mean": state["condition_mean"].cpu(),
             "condition_scale": state["condition_scale"].cpu(),
-            "architecture": ("protected_contact_timing_residual_v1"
+            "architecture": ("protected_tangential_multiobject_residual_v1"
+                             if args.tangential_only else
+                             "protected_contact_timing_residual_v1"
                              if args.contact_timing else
                              "protected_temporal_multiobject_residual_v1"
                              if args.temporal_geometry else

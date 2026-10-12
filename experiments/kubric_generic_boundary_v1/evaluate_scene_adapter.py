@@ -31,6 +31,7 @@ from .model import (
     GenericColliderDenoiser,
     ProtectedContactTimingDenoiser,
     ProtectedSceneResidualDenoiser,
+    ProtectedTangentialSceneDenoiser,
     ProtectedTemporalSceneDenoiser,
 )
 from .train_scene_adapter import prepare
@@ -244,7 +245,9 @@ def main():
     shared.load_state_dict(shared_state["model"])
     generic_state = torch.load(args.generic, map_location=device, weights_only=False)
     architecture = generic_state.get("architecture", "")
-    if architecture.startswith("protected_contact_timing_"):
+    if architecture.startswith("protected_tangential_"):
+        model_class = ProtectedTangentialSceneDenoiser
+    elif architecture.startswith("protected_contact_timing_"):
         model_class = ProtectedContactTimingDenoiser
     elif architecture.startswith("protected_temporal_"):
         model_class = ProtectedTemporalSceneDenoiser
