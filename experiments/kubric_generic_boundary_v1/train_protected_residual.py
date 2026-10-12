@@ -18,7 +18,11 @@ from experiments.kubric_clearance_diffusion_v1.train_shared_support import (
     null_plan_like,
 )
 
-from .model import initialize_protected_from_shared, initialize_temporal_from_shared
+from .model import (
+    initialize_contact_timing_from_shared,
+    initialize_protected_from_shared,
+    initialize_temporal_from_shared,
+)
 from .train_scene_adapter import prepare
 
 
@@ -31,10 +35,12 @@ def protected_call(model, noisy, step, condition, batch, return_gate=False):
 
 
 @torch.no_grad()
-def validation(model, data, state, abar, batch_size, device):
+def validation(model, data, state, abar, batch_size, device, contact_timing=False):
     model.eval()
     generator = torch.Generator(device=device).manual_seed(314159)
-    sums = {"all": 0.0, "contact": 0.0, "no_contact": 0.0, "null_drift": 0.0}
+    sums = {"all": 0.0, "contact": 0.0, "no_contact": 0.0, "null_drift": 0.0,
+            "contact_bce": 0.0, "contact_tp": 0.0, "contact_fp": 0.0,
+            "contact_fn": 0.0}
     counts = {key: 0 for key in sums}
     for start in range(0, len(data["token"]), batch_size):
         batch = {key: value[start:start + batch_size].to(device)
@@ -46,7 +52,24 @@ def validation(model, data, state, abar, batch_size, device):
         a = abar[step][:, None, None]
         noisy = torch.sqrt(a) * clean + torch.sqrt(1 - a) * noise
         oracle = normalized_condition(batch, state, device, batch["support_condition"])
-        prediction = protected_call(model, noisy, step, oracle, batch).clamp(-6, 6)
+        returned = protected_call(
+            model, noisy, step, oracle, batch, return_gate=contact_timing,
+        )
+        if contact_timing:
+            prediction, _, contact_logit = returned
+            target = batch["object_contact"].to(contact_logit.dtype)
+            contact_bce = torch.nn.functional.binary_cross_entropy_with_logits(
+                contact_logit, target, reduction="sum", pos_weight=torch.tensor(8.0, device=device),
+            )
+            predicted = contact_logit.sigmoid() >= 0.5
+            truth = batch["object_contact"]
+            sums["contact_bce"] += float(contact_bce); counts["contact_bce"] += truth.numel()
+            sums["contact_tp"] += int((predicted & truth).sum()); counts["contact_tp"] += 1
+            sums["contact_fp"] += int((predicted & ~truth).sum()); counts["contact_fp"] += 1
+            sums["contact_fn"] += int((~predicted & truth).sum()); counts["contact_fn"] += 1
+        else:
+            prediction = returned
+        prediction = prediction.clamp(-6, 6)
         error = (prediction - clean).square().mean((1, 2))
         contact = batch["object_contact"].any(1)
         for key, mask in (("all", torch.ones_like(contact)), ("contact", contact),
@@ -61,8 +84,13 @@ def validation(model, data, state, abar, batch_size, device):
         sums["null_drift"] += float(drift.sum()); counts["null_drift"] += len(drift)
     model.train(); model.base.eval()
     means = {key: sums[key] / max(counts[key], 1) for key in sums}
+    if contact_timing:
+        tp, fp, fn = sums["contact_tp"], sums["contact_fp"], sums["contact_fn"]
+        means["contact_precision"] = tp / max(tp + fp, 1)
+        means["contact_recall"] = tp / max(tp + fn, 1)
     means["balanced"] = 0.5 * (means["contact"] + means["no_contact"])
-    means["objective"] = means["balanced"] + means["null_drift"]
+    means["objective"] = (means["balanced"] + means["null_drift"]
+                          + (0.02 * means["contact_bce"] if contact_timing else 0))
     return means
 
 
@@ -84,6 +112,8 @@ def main():
     parser.add_argument("--proposal-preserve-weight", type=float, default=2.0)
     parser.add_argument("--gate-weight", type=float, default=0.1)
     parser.add_argument("--temporal-geometry", action="store_true")
+    parser.add_argument("--contact-timing", action="store_true")
+    parser.add_argument("--contact-plan-weight", type=float, default=0.2)
     args = parser.parse_args()
     seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
@@ -91,8 +121,12 @@ def main():
     state = torch.load(args.pretrained, map_location=device, weights_only=False)
     frames = train["token"].shape[1]
     condition_dim = train["condition"].shape[-1] + 5
-    initializer = (initialize_temporal_from_shared if args.temporal_geometry
-                   else initialize_protected_from_shared)
+    if args.contact_timing:
+        initializer = initialize_contact_timing_from_shared
+    elif args.temporal_geometry:
+        initializer = initialize_temporal_from_shared
+    else:
+        initializer = initialize_protected_from_shared
     model = initializer(state, condition_dim, frames, device)
     model.train(); model.base.eval()
     parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
@@ -126,9 +160,19 @@ def main():
         noise = torch.randn(clean.shape, device=device, generator=noise_generator)
         a = abar[step][:, None, None]
         noisy = torch.sqrt(a) * clean + torch.sqrt(1 - a) * noise
-        prediction, gate_logit = protected_call(
+        returned = protected_call(
             model, noisy, step, condition, batch, return_gate=True,
         )
+        if args.contact_timing:
+            prediction, gate_logit, contact_logit = returned
+            contact_target = batch["object_contact"].to(contact_logit.dtype)
+            contact_plan = torch.nn.functional.binary_cross_entropy_with_logits(
+                contact_logit, contact_target,
+                pos_weight=torch.tensor(8.0, device=device),
+            )
+        else:
+            prediction, gate_logit = returned
+            contact_plan = torch.zeros((), device=device)
         prediction = prediction.clamp(-6, 6)
         x0 = (prediction - clean).square().mean()
         token = prediction * state["token_scale"].to(device) + state["token_mean"].to(device)
@@ -175,7 +219,8 @@ def main():
                 + 0.1 * floor_loss + angular
                 + args.free_preserve_weight * free_preserve
                 + args.proposal_preserve_weight * proposal_preserve
-                + args.gate_weight * gate)
+                + args.gate_weight * gate
+                + args.contact_plan_weight * contact_plan)
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(parameters, 1.0); optimizer.step()
         values = {"loss": loss, "x0": x0, "trajectory": trajectory,
@@ -186,7 +231,9 @@ def main():
 
         if step_index % args.check_every:
             continue
-        metrics = validation(model, held, state, abar, args.batch, device)
+        metrics = validation(
+            model, held, state, abar, args.batch, device, args.contact_timing,
+        )
         improved = metrics["objective"] < best - args.minimum_delta
         if improved: best, stale = metrics["objective"], 0
         else: stale += 1
@@ -203,9 +250,11 @@ def main():
             "token_mean": state["token_mean"].cpu(), "token_scale": state["token_scale"].cpu(),
             "condition_mean": state["condition_mean"].cpu(),
             "condition_scale": state["condition_scale"].cpu(),
-            "architecture": ("protected_temporal_multiobject_residual_v1"
-                             if args.temporal_geometry
-                             else "protected_gated_multiobject_residual_v1"),
+            "architecture": ("protected_contact_timing_residual_v1"
+                             if args.contact_timing else
+                             "protected_temporal_multiobject_residual_v1"
+                             if args.temporal_geometry else
+                             "protected_gated_multiobject_residual_v1"),
             "train_rows": len(train["token"]), "validation_rows": len(held["token"]),
             "sealed_test_used": False,
         }

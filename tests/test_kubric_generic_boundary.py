@@ -8,6 +8,7 @@ from experiments.kubric_generic_boundary_v1.model import (
     MultiObjectPointCloudEncoder,
     TemporalMultiObjectPointCloudEncoder,
     initialize_temporal_from_shared,
+    initialize_contact_timing_from_shared,
     initialize_protected_from_shared,
     initialize_from_shared,
 )
@@ -151,3 +152,26 @@ def test_protected_temporal_warm_start_exactly_matches_shared_model():
         actual = model(noisy, step, condition, collider, collider_mask,
                        points, point_mask, object_mask)
     assert torch.equal(expected, actual)
+
+
+def test_contact_timing_warm_start_and_head_shape():
+    torch.manual_seed(24)
+    shared = TemporalDenoiser(6, 13, 16).eval()
+    model = initialize_contact_timing_from_shared(
+        {"model": shared.state_dict()}, 13, 16, torch.device("cpu"),
+    ).eval()
+    noisy = torch.randn(2, 16, 6); step = torch.tensor([5, 22])
+    condition = torch.randn(2, 13)
+    collider = torch.randn(2, 5, 14); collider_mask = torch.ones(2, 5, dtype=torch.bool)
+    points = torch.randn(2, 4, 8, 10); points[..., 9] = 0; points[:, 0, :, 9] = 1
+    point_mask = torch.ones(2, 4, 8, dtype=torch.bool)
+    object_mask = torch.ones(2, 4, dtype=torch.bool)
+    with torch.no_grad():
+        expected = shared(noisy, step, condition)
+        actual, gate, contact = model(
+            noisy, step, condition, collider, collider_mask, points,
+            point_mask, object_mask, return_gate=True,
+        )
+    assert torch.equal(expected, actual)
+    assert gate.shape == (2,)
+    assert contact.shape == (2, 16)

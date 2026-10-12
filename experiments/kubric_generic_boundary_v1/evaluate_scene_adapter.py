@@ -29,6 +29,7 @@ from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import (
 
 from .model import (
     GenericColliderDenoiser,
+    ProtectedContactTimingDenoiser,
     ProtectedSceneResidualDenoiser,
     ProtectedTemporalSceneDenoiser,
 )
@@ -243,7 +244,9 @@ def main():
     shared.load_state_dict(shared_state["model"])
     generic_state = torch.load(args.generic, map_location=device, weights_only=False)
     architecture = generic_state.get("architecture", "")
-    if architecture.startswith("protected_temporal_"):
+    if architecture.startswith("protected_contact_timing_"):
+        model_class = ProtectedContactTimingDenoiser
+    elif architecture.startswith("protected_temporal_"):
         model_class = ProtectedTemporalSceneDenoiser
     elif architecture.startswith("protected_"):
         model_class = ProtectedSceneResidualDenoiser

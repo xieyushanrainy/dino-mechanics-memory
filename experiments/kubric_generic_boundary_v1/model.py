@@ -276,3 +276,57 @@ def initialize_temporal_from_shared(state, condition_dim, frames, device,
     for parameter in model.base.parameters():
         parameter.requires_grad_(False)
     return model
+
+
+class ProtectedContactTimingDenoiser(nn.Module):
+    """Frozen floor generator corrected by a predicted contact-timing plan."""
+
+    def __init__(self, channels: int, condition_dim: int, frames: int,
+                 collider_dim: int = 14, point_dim: int = 10,
+                 context_dim: int = 32):
+        super().__init__()
+        self.collider = ColliderSetEncoder(collider_dim, condition_dim, context_dim)
+        self.scene = MultiObjectPointCloudEncoder(point_dim, condition_dim, context_dim)
+        self.temporal_scene = TemporalMultiObjectPointCloudEncoder(
+            point_dim, condition_dim, frames, context_dim,
+        )
+        self.contact_head = nn.Linear(context_dim, 1)
+        self.base = TemporalDenoiser(channels, condition_dim, frames)
+        global_dim = condition_dim + 2 * context_dim
+        self.residual = TemporalContextResidual(
+            channels, global_dim, frames, context_dim + 1,
+        )
+
+    def forward(self, noisy, step, condition, collider_token, collider_mask,
+                scene_points, scene_point_mask, scene_object_mask,
+                return_gate=False):
+        boundary = self.collider(collider_token, collider_mask, condition)
+        scene = self.scene(scene_points, scene_point_mask, scene_object_mask, condition)
+        global_context = torch.cat((condition, boundary, scene), -1)
+        # The contact plan cannot read the oracle/predicted floor-support plan.
+        contact_condition = torch.cat((condition[..., :-5], torch.zeros_like(condition[..., -5:])), -1)
+        temporal = self.temporal_scene(
+            scene_points, scene_point_mask, scene_object_mask, contact_condition,
+        )
+        contact_logit = self.contact_head(temporal).squeeze(-1)
+        contact_probability = contact_logit.sigmoid()
+        temporal = torch.cat((temporal, contact_probability[..., None]), -1)
+        gate_logit = contact_logit.amax(-1)
+        output = (self.base(noisy, step, condition)
+                  + gate_logit.sigmoid()[:, None, None]
+                  * self.residual(noisy, step, global_context, temporal))
+        if return_gate:
+            return output, gate_logit, contact_logit
+        return output
+
+
+def initialize_contact_timing_from_shared(state, condition_dim, frames, device,
+                                          collider_dim=14, point_dim=10,
+                                          context_dim=32):
+    model = ProtectedContactTimingDenoiser(
+        6, condition_dim, frames, collider_dim, point_dim, context_dim,
+    ).to(device)
+    model.base.load_state_dict(state["model"])
+    for parameter in model.base.parameters():
+        parameter.requires_grad_(False)
+    return model
