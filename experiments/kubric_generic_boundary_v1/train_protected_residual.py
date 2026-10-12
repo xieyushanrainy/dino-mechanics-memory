@@ -18,8 +18,8 @@ from experiments.kubric_clearance_diffusion_v1.train_shared_support import (
     null_plan_like,
 )
 
-from .model import initialize_protected_from_shared
-from .train_scene_adapter import model_call, prepare
+from .model import initialize_protected_from_shared, initialize_temporal_from_shared
+from .train_scene_adapter import prepare
 
 
 def protected_call(model, noisy, step, condition, batch, return_gate=False):
@@ -83,6 +83,7 @@ def main():
     parser.add_argument("--free-preserve-weight", type=float, default=1.0)
     parser.add_argument("--proposal-preserve-weight", type=float, default=2.0)
     parser.add_argument("--gate-weight", type=float, default=0.1)
+    parser.add_argument("--temporal-geometry", action="store_true")
     args = parser.parse_args()
     seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
@@ -90,7 +91,9 @@ def main():
     state = torch.load(args.pretrained, map_location=device, weights_only=False)
     frames = train["token"].shape[1]
     condition_dim = train["condition"].shape[-1] + 5
-    model = initialize_protected_from_shared(state, condition_dim, frames, device)
+    initializer = (initialize_temporal_from_shared if args.temporal_geometry
+                   else initialize_protected_from_shared)
+    model = initializer(state, condition_dim, frames, device)
     model.train(); model.base.eval()
     parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
     optimizer = torch.optim.AdamW(parameters, lr=args.lr)
@@ -200,7 +203,9 @@ def main():
             "token_mean": state["token_mean"].cpu(), "token_scale": state["token_scale"].cpu(),
             "condition_mean": state["condition_mean"].cpu(),
             "condition_scale": state["condition_scale"].cpu(),
-            "architecture": "protected_gated_multiobject_residual_v1",
+            "architecture": ("protected_temporal_multiobject_residual_v1"
+                             if args.temporal_geometry
+                             else "protected_gated_multiobject_residual_v1"),
             "train_rows": len(train["token"]), "validation_rows": len(held["token"]),
             "sealed_test_used": False,
         }

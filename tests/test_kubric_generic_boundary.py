@@ -6,6 +6,8 @@ from experiments.kubric_generic_boundary_v1.build_cache import scene_point_cloud
 from experiments.kubric_generic_boundary_v1.model import (
     ColliderSetEncoder,
     MultiObjectPointCloudEncoder,
+    TemporalMultiObjectPointCloudEncoder,
+    initialize_temporal_from_shared,
     initialize_protected_from_shared,
     initialize_from_shared,
 )
@@ -109,3 +111,43 @@ def test_protected_residual_warm_start_exactly_matches_shared_model():
         )
     assert torch.equal(expected, actual)
     assert all(not parameter.requires_grad for parameter in protected.base.parameters())
+
+
+def test_temporal_scene_encoder_is_point_and_object_permutation_invariant():
+    torch.manual_seed(22)
+    encoder = TemporalMultiObjectPointCloudEncoder(10, 7, 16).eval()
+    points = torch.randn(2, 4, 6, 10)
+    points[..., 9] = 0
+    points[:, 1, :, 9] = 1
+    point_mask = torch.ones(2, 4, 6, dtype=torch.bool)
+    object_mask = torch.ones(2, 4, dtype=torch.bool)
+    condition = torch.randn(2, 7)
+    object_order = torch.tensor([2, 0, 3, 1])
+    point_order = torch.tensor([4, 0, 5, 2, 1, 3])
+    with torch.no_grad():
+        expected = encoder(points, point_mask, object_mask, condition)
+        actual = encoder(
+            points[:, object_order][:, :, point_order],
+            point_mask[:, object_order][:, :, point_order],
+            object_mask[:, object_order], condition,
+        )
+    assert torch.allclose(expected, actual, atol=1e-6)
+
+
+def test_protected_temporal_warm_start_exactly_matches_shared_model():
+    torch.manual_seed(23)
+    shared = TemporalDenoiser(6, 13, 16).eval()
+    model = initialize_temporal_from_shared(
+        {"model": shared.state_dict()}, 13, 16, torch.device("cpu"),
+    ).eval()
+    noisy = torch.randn(2, 16, 6); step = torch.tensor([4, 21])
+    condition = torch.randn(2, 13)
+    collider = torch.randn(2, 5, 14); collider_mask = torch.ones(2, 5, dtype=torch.bool)
+    points = torch.randn(2, 4, 8, 10); points[..., 9] = 0; points[:, 0, :, 9] = 1
+    point_mask = torch.ones(2, 4, 8, dtype=torch.bool)
+    object_mask = torch.ones(2, 4, dtype=torch.bool)
+    with torch.no_grad():
+        expected = shared(noisy, step, condition)
+        actual = model(noisy, step, condition, collider, collider_mask,
+                       points, point_mask, object_mask)
+    assert torch.equal(expected, actual)
