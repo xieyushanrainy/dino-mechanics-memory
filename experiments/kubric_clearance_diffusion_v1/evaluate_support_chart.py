@@ -13,12 +13,13 @@ import torch
 from dino_mechanics_memory.canonical_geometry import rotation_geodesic
 from experiments.diffusion_rigid_trace_v1.core import TemporalDenoiser, cosine_schedule, sample_ddpm
 from experiments.diffusion_rigid_trace_v1.train_kubric import stack
+from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
 
 from .audit_support import support_rows
-from .core import make_targets, sample_x0
+from .core import decode, make_targets, sample_x0
 from .support_core import decode_support_chart
 from .train import repeat
-from .train_support_conditioned import add_support_labels
+from .train_support_conditioned import add_support_labels, initialize_conditioned
 
 
 def main():
@@ -31,6 +32,8 @@ def main():
     parser.add_argument("--samples", type=int, default=8)
     parser.add_argument("--eval-batch", type=int, default=16)
     parser.add_argument("--seed", type=int, default=1042)
+    parser.add_argument("--face-mode", choices=("oracle", "nearest"), default="oracle")
+    parser.add_argument("--conditioned-checkpoint", default="")
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = add_support_labels(make_targets(stack(payload["validation"], True)))
@@ -41,6 +44,13 @@ def main():
     motion_state = torch.load(args.motion, map_location=device, weights_only=False)
     motion = TemporalDenoiser(6, validation["condition"].shape[-1], frames).to(device)
     motion.load_state_dict(motion_state["model"]); motion.eval()
+    conditioned = conditioned_state = None
+    if args.conditioned_checkpoint:
+        conditioned_state = torch.load(args.conditioned_checkpoint, map_location=device, weights_only=False)
+        conditioned = initialize_conditioned(
+            motion_state, validation["condition"].shape[-1], frames, device,
+        )
+        conditioned.load_state_dict(conditioned_state["model"]); conditioned.eval()
     _, abar = cosine_schedule(30, device)
     generator = torch.Generator(device=device).manual_seed(args.seed)
     totals = {key: 0.0 for key in (
@@ -64,10 +74,41 @@ def main():
             motion_token = (motion_clean * motion_state["token_scale"].to(device)
                             + motion_state["token_mean"].to(device))
             token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
+            support_up = batch["support_condition"][..., :3]
+            if args.face_mode == "nearest":
+                _, raw_rotation, _ = decode(
+                    token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
+                    batch["physics_reference"], batch["physics_boundary_point"],
+                    batch["physics_boundary_normal"],
+                )
+                raw_rotation = raw_rotation.reshape(size, args.samples, frames, 3, 3)
+                selected = torch.zeros(size, args.samples, 3, device=device)
+                for local in range(size):
+                    poses = [item for item in enumerate_stable_poses(
+                        source_cpu["physics_reference"][local].numpy()) if item["stable"]]
+                    if not poses:
+                        continue
+                    candidates = torch.tensor(
+                        np.stack([-item["normal"] for item in poses]),
+                        device=device, dtype=raw_rotation.dtype,
+                    )
+                    raw_up = raw_rotation[local, :, -1, :, 2]
+                    selected[local] = candidates[(raw_up @ candidates.T).argmax(-1)]
+                support_up = selected.reshape(size * args.samples, 3)
+            if conditioned is not None:
+                plan = batch["support_condition"].clone()
+                plan[..., :3] = support_up
+                augmented = torch.cat((motion_condition, plan), -1)
+                conditioned_clean = sample_x0(
+                    conditioned, abar, augmented,
+                    (size * args.samples, frames, 6), generator,
+                )
+                token = (conditioned_clean * conditioned_state["token_scale"].to(device)
+                         + conditioned_state["token_mean"].to(device))
             com, rotation, clearance = decode_support_chart(
                 token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
                 batch["physics_reference"], batch["physics_boundary_point"], batch["physics_boundary_normal"],
-                batch["support_condition"][..., :3], batch["physics_rest"],
+                support_up, batch["physics_rest"],
             )
             com = com.reshape(size, args.samples, frames, 3)
             rotation = rotation.reshape(size, args.samples, frames, 3, 3)
@@ -126,8 +167,9 @@ def main():
         "support_mean_margin": float(margins.mean()),
     })
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps({"probe": "oracle_support_chart_v1", "final": result,
-                      "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
+    output.write_text(json.dumps({"probe": "support_chart_v1", "face_mode": args.face_mode,
+                      "conditioned_checkpoint": args.conditioned_checkpoint,
+                      "final": result, "seed": args.seed, "sealed_test_used": False}, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
 

@@ -160,3 +160,40 @@ now isolated to predicting (a) whether the trajectory settles in the horizon,
 
 Selected checkpoint:
 `runs/kubric_support_diffusion_v1/S2b_oracle_chart_joint_2000_step500.pt`.
+
+## S3 — generated nearest-face plan, oracle onset
+
+The oracle face is removable without a learned classifier.  Each base diffusion
+sample's own terminal body-up direction selects the nearest exact stable face; the
+selected face then conditions S2b and defines its support chart.  This is a discrete
+generative coordinate decoder, not an energy search or completed-pose correction.
+
+With oracle rest timing, the S2b step-500 checkpoint gives 55.22-degree best-of-eight
+rotation, 0% penetration, 4.39% floating, 7.54% spike rate and 0% unstable support.
+Thus object-side face identity is sufficiently encoded by the rotation sample.  The
+remaining oracle is only the settle/no-settle event and its onset.
+
+Artifact: `runs/kubric_support_diffusion_v1/S3_nearest_face_conditioned_oracle_onset.json`.
+
+## S4 — standalone support-plan diffusion
+
+S4 diffuses a five-channel episode plan: support-up direction, a settle-within-
+horizon variable, and normalized onset.  Settled episodes were oversampled to 50%
+because they are only 307/4,289 training rows.
+
+The plan distribution learns diversity but not a deployable committed decision.
+At step 2,500 and a 0.9 committed threshold:
+
+- settle recall is 67.4%, but false-positive rate is 28.9% and precision only 16.8%;
+- all-eight agreement reduces false positives to 1.9%, but recall to 9.5%;
+- generated face direction has about 54 degrees committed tilt error;
+- nearest-face selection from the base rotation is substantially better than the
+  standalone generated direction.
+
+**Decision:** reject the standalone episode plan as the end-to-end controller.  Two
+observed frames and the pooled condition do not identify whether the sampled future
+has settled.  The next controller will derive contact/rest state from each sampled
+trajectory's own generated clearance and velocities, so the decision is coupled to
+that sample rather than predicted independently beside it.
+
+Artifact: `runs/kubric_support_diffusion_v1/S4_support_plan_3000.json`.
