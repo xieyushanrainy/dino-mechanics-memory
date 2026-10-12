@@ -93,7 +93,7 @@ def main():
         "rest_speed", "rest_angular", "joint_sample", "spike",
         "predicted_rest", "rest_event_recall", "rest_event_false_positive",
         "selected_rotation", "selected_floating", "selected_rest_speed", "selected_spike",
-    )}; count = 0; support_records = []
+    )}; count = 0; consensus_accepted = 0; support_records = []
     selected_support_terminal = []
     with torch.no_grad():
         for start in range(0, len(validation["token"]), args.eval_batch):
@@ -226,6 +226,7 @@ def main():
             totals["rest_event_recall"] += float((predicted_event & truth_event).float().mean(1).sum())
             totals["rest_event_false_positive"] += float((predicted_event & ~truth_event).float().mean(1).sum())
             chosen = torch.zeros(size, dtype=torch.long, device=device)
+            allowed = torch.ones(size, dtype=torch.bool, device=device)
             if args.selector_min_votes:
                 tail = max(1, frames // 4)
                 score = (speed[..., -tail:].mean(-1) + angle[..., -tail:].mean(-1) / 180
@@ -234,6 +235,7 @@ def main():
                 allowed = predicted_event.sum(1) >= args.selector_min_votes
                 event_score = score.masked_fill(~predicted_event, torch.inf)
                 chosen[allowed] = event_score[allowed].argmin(-1)
+            consensus_accepted += int(allowed.sum())
             batch_index = torch.arange(size, device=device)
             totals["selected_rotation"] += float(per[batch_index, chosen].sum())
             totals["selected_floating"] += float(floating[batch_index, chosen].sum())
@@ -256,6 +258,9 @@ def main():
     terminal = np.array([row[0][-1] for row in flat])
     result = {key: value / count for key, value in totals.items()}
     result.update({
+        "consensus_accepted_episodes": consensus_accepted,
+        "consensus_rejected_episodes": count - consensus_accepted,
+        "consensus_acceptance_rate": consensus_accepted / count,
         "support_episodes": len(support_records),
         "support_unstable_frames": float((margins > 0).mean()),
         "support_terminal_unstable": float((terminal > 0).mean()),
