@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export S7 consensus-selected Kubric trajectories for the official viewer."""
+"""Export consensus-selected Kubric trajectories for the official viewer."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +37,8 @@ def main() -> None:
     parser.add_argument("--base", default="runs/diffusion_rigid_trace_v1/kubric_se3_full_rngfixed.pt")
     parser.add_argument("--motion", default="runs/kubric_clearance_diffusion_v1/K2_clearance_3000_step2500.pt")
     parser.add_argument("--conditioned", default="runs/kubric_support_diffusion_v1/S2b_oracle_chart_joint_2000_step500.pt")
+    parser.add_argument("--shared", default="",
+                        help="One shared denoiser checkpoint for both proposal and support-conditioned passes")
     parser.add_argument("--dataset", default="new_datasets/kubric_data/dino_train")
     parser.add_argument("--output", default="exports/kubric_support_diffusion_v1/S7_official")
     parser.add_argument("--rows", type=parse_rows, default=parse_rows("45,190,790"))
@@ -52,33 +54,55 @@ def main() -> None:
     data = {key: value[rows] for key, value in validation.items()}
     frames = data["token"].shape[1]
 
-    base_state = torch.load(args.base, map_location=device, weights_only=False)
-    base = TemporalDenoiser(6, data["condition"].shape[-1], frames).to(device)
-    base.load_state_dict(base_state["model"]); base.eval()
-    motion_state = torch.load(args.motion, map_location=device, weights_only=False)
-    motion = TemporalDenoiser(6, data["condition"].shape[-1], frames).to(device)
-    motion.load_state_dict(motion_state["model"]); motion.eval()
-    conditioned_state = torch.load(args.conditioned, map_location=device, weights_only=False)
-    conditioned = initialize_conditioned(motion_state, data["condition"].shape[-1], frames, device)
-    conditioned.load_state_dict(conditioned_state["model"]); conditioned.eval()
+    shared = shared_state = None
+    base = base_state = motion = motion_state = None
+    if args.shared:
+        shared_state = torch.load(args.shared, map_location=device, weights_only=False)
+        shared = TemporalDenoiser(6, data["condition"].shape[-1] + 5, frames).to(device)
+        shared.load_state_dict(shared_state["model"]); shared.eval()
+        conditioned, conditioned_state = shared, shared_state
+        model_name = f"shared support-chart diffusion, {args.samples} samples, four-vote kinematic consensus"
+    else:
+        base_state = torch.load(args.base, map_location=device, weights_only=False)
+        base = TemporalDenoiser(6, data["condition"].shape[-1], frames).to(device)
+        base.load_state_dict(base_state["model"]); base.eval()
+        motion_state = torch.load(args.motion, map_location=device, weights_only=False)
+        motion = TemporalDenoiser(6, data["condition"].shape[-1], frames).to(device)
+        motion.load_state_dict(motion_state["model"]); motion.eval()
+        conditioned_state = torch.load(args.conditioned, map_location=device, weights_only=False)
+        conditioned = initialize_conditioned(motion_state, data["condition"].shape[-1], frames, device)
+        conditioned.load_state_dict(conditioned_state["model"]); conditioned.eval()
+        model_name = f"S7 support-chart diffusion, {args.samples} samples, four-vote kinematic consensus"
 
     source = {key: value.to(device) for key, value in data.items()}
     batch = repeat(source, args.samples)
     _, abar = cosine_schedule(30, device)
     generator = torch.Generator(device=device).manual_seed(args.seed)
     with torch.no_grad():
-        condition = ((batch["condition"] - base_state["condition_mean"].to(device))
-                     / base_state["condition_scale"].to(device))
-        base_clean = sample_ddpm(base, condition, (len(rows) * args.samples, frames, 6), 30, generator)
-        base_token = (base_clean * base_state["token_scale"].to(device)
-                      + base_state["token_mean"].to(device) + batch["prior_token"])
-        motion_condition = ((batch["condition"] - motion_state["condition_mean"].to(device))
-                            / motion_state["condition_scale"].to(device))
-        motion_clean = sample_x0(motion, abar, motion_condition,
-                                 (len(rows) * args.samples, frames, 6), generator)
-        motion_token = (motion_clean * motion_state["token_scale"].to(device)
-                        + motion_state["token_mean"].to(device))
-        token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
+        if shared is not None:
+            motion_condition = ((batch["condition"] - shared_state["condition_mean"].to(device))
+                                / shared_state["condition_scale"].to(device))
+            null_plan = torch.zeros(len(rows) * args.samples, 5, device=device)
+            null_plan[:, 4] = 1.0
+            proposal_clean = sample_x0(
+                shared, abar, torch.cat((motion_condition, null_plan), -1),
+                (len(rows) * args.samples, frames, 6), generator,
+            )
+            token = (proposal_clean * shared_state["token_scale"].to(device)
+                     + shared_state["token_mean"].to(device))
+        else:
+            condition = ((batch["condition"] - base_state["condition_mean"].to(device))
+                         / base_state["condition_scale"].to(device))
+            base_clean = sample_ddpm(base, condition, (len(rows) * args.samples, frames, 6), 30, generator)
+            base_token = (base_clean * base_state["token_scale"].to(device)
+                          + base_state["token_mean"].to(device) + batch["prior_token"])
+            motion_condition = ((batch["condition"] - motion_state["condition_mean"].to(device))
+                                / motion_state["condition_scale"].to(device))
+            motion_clean = sample_x0(motion, abar, motion_condition,
+                                     (len(rows) * args.samples, frames, 6), generator)
+            motion_token = (motion_clean * motion_state["token_scale"].to(device)
+                            + motion_state["token_mean"].to(device))
+            token = torch.cat((base_token[..., 3:6], motion_token[..., 3:6]), -1)
         raw_com, raw_rotation, raw_clearance = decode(
             token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
             batch["physics_reference"], batch["physics_boundary_point"],
@@ -206,7 +230,11 @@ def main() -> None:
         (directory / "trajectory.npz.json").write_text(json.dumps(record, indent=2) + "\n")
         summary.append(record)
     (output / "summary.json").write_text(json.dumps({
-        "model": "S7 support-chart diffusion, 16 samples, four-vote kinematic consensus",
+        "model": model_name,
+        "shared_checkpoint": str(Path(args.shared).resolve()) if args.shared else None,
+        "oracle_assisted_inference": False,
+        "support_face_mode": "nearest-generated-stable-face",
+        "rest_onset_mode": "kinematic",
         "seed": args.seed, "examples": summary, "sealed_test_used": False,
     }, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
