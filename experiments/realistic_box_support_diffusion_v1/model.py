@@ -43,12 +43,14 @@ class BoundaryConditionedDenoiser(nn.Module):
 class ProtectedBoundaryDenoiser(nn.Module):
     """Frozen floor generator plus a zero-initialized box-only residual."""
 
-    def __init__(self, channels: int, condition_dim: int, frames: int, context_dim: int = 32):
+    def __init__(self, channels: int, condition_dim: int, frames: int, context_dim: int = 32,
+                 residual_width: int = 192, residual_blocks: int = 6):
         super().__init__()
         self.planes = PlaneSetEncoder(5, condition_dim, context_dim)
         self.base = TemporalDenoiser(channels, condition_dim, frames)
         self.residual = TemporalDenoiser(
-            channels, condition_dim + context_dim, frames, width=96, blocks=3,
+            channels, condition_dim + context_dim, frames,
+            width=residual_width, blocks=residual_blocks,
         )
         nn.init.zeros_(self.residual.output[-1].weight)
         nn.init.zeros_(self.residual.output[-1].bias)
@@ -78,8 +80,10 @@ def initialize_from_floor(state: dict, condition_dim: int, frames: int, device):
     return model
 
 
-def initialize_protected_from_floor(state: dict, condition_dim: int, frames: int, device):
-    model = ProtectedBoundaryDenoiser(6, condition_dim, frames).to(device)
+def initialize_protected_from_floor(state: dict, condition_dim: int, frames: int, device,
+                                    compact: bool = False):
+    size = {"residual_width": 96, "residual_blocks": 3} if compact else {}
+    model = ProtectedBoundaryDenoiser(6, condition_dim, frames, **size).to(device)
     model.base.load_state_dict(state["model"])
     for parameter in model.base.parameters(): parameter.requires_grad_(False)
     return model

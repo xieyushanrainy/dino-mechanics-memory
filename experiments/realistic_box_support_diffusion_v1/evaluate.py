@@ -19,7 +19,7 @@ from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import (
 from experiments.kubric_clearance_diffusion_v1.train import repeat
 from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
 
-from .core import decode_boundary_chart, signed_plane_minimum
+from .core import decode_boundary_chart, plane_features, signed_plane_minimum
 from .model import initialize_from_floor, initialize_protected_from_floor, sample_boundary_x0
 from .train import normalized_condition, prepare
 
@@ -82,24 +82,51 @@ def main():
     parser.add_argument("--split", choices=("train", "validation"), default="validation")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--save-bank", default="")
+    parser.add_argument("--box-scale", type=float, default=1.0)
+    parser.add_argument("--wall-only", action="store_true")
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     rows = payload[args.split]
     if args.limit: rows = rows[:args.limit]
     validation = prepare(rows)
+    if args.box_scale != 1.0 or args.wall_only:
+        for row in range(len(validation["token"])):
+            if not bool(validation["is_box"][row]):
+                continue
+            mask = validation["physics_boundary_mask"][row]
+            point = validation["physics_boundary_point"][row]
+            normal = validation["physics_boundary_normal"][row]
+            if args.box_scale != 1.0:
+                active_point = point[mask]
+                center = 0.5 * (active_point.amin(0) + active_point.amax(0))
+                point[mask] = center + args.box_scale * (point[mask] - center)
+            if args.wall_only:
+                # The realistic corpus is Z-up; retain its floor and the nearest
+                # non-floor plane to form a counterfactual floor-plus-wall scene.
+                floor = mask & (normal[:, 2] > 0.9)
+                wall_candidates = (mask & ~floor).nonzero().flatten()
+                keep = floor.clone()
+                if len(wall_candidates):
+                    gap = (((validation["observed_com"][row] - point[wall_candidates])
+                            * normal[wall_candidates]).sum(-1))
+                    keep[wall_candidates[gap.argmin()]] = True
+                validation["physics_boundary_mask"][row] = keep
+        validation["plane_features"] = plane_features(validation)
     floor_state = torch.load(args.floor, map_location=device, weights_only=False)
     frames = validation["token"].shape[1]
     selected_state = floor_state
     if args.checkpoint:
         selected_state = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    initializer = (
-        initialize_protected_from_floor
-        if selected_state.get("architecture") == "protected_boundary_residual_v1"
-        else initialize_from_floor
-    )
-    model = initializer(
-        floor_state, validation["condition"].shape[-1] + 5, frames, device,
-    )
+    architecture = selected_state.get("architecture")
+    if architecture in {"protected_boundary_residual_v1", "protected_boundary_residual_v2"}:
+        model = initialize_protected_from_floor(
+            floor_state, validation["condition"].shape[-1] + 5, frames, device,
+            compact=architecture == "protected_boundary_residual_v1",
+        )
+    else:
+        model = initialize_from_floor(
+            floor_state, validation["condition"].shape[-1] + 5, frames, device,
+        )
     if args.checkpoint:
         model.load_state_dict(selected_state["model"])
     model.eval(); _, abar = cosine_schedule(30, device)
@@ -227,7 +254,8 @@ def main():
                     "plane_mask": source["physics_boundary_mask"],
                     "candidate_token": token.reshape(size, args.samples, frames, 6),
                     "physics_features": physics, "rotation_error": per_rotation,
-                    "com_rmse": com_rmse_all, "valid_candidate": (~(gap < -1e-5).any(-1)),
+                    "com_rmse": com_rmse_all,
+                    "valid_candidate": (~(gap < -1e-5).any(-1) & feasible.all(-1)),
                     "is_box": source["is_box"],
                 }.items(): bank[key].append(value.detach().cpu())
             masks = {
@@ -257,6 +285,9 @@ def main():
         "checkpoint": args.checkpoint or "zero-connected floor initialization",
         "split": args.split, "limit": args.limit,
         "samples": args.samples, "seed": args.seed, "oracle_assisted_inference": False,
+        "counterfactual_boundary": {
+            "box_scale": args.box_scale, "wall_only": args.wall_only,
+        },
         "sealed_test_used": False, "fallback_counts": dict(fallback),
         "panels": {name: finalize(total) for name, total in panels.items()},
         "records": records,
@@ -267,6 +298,7 @@ def main():
         bank_payload.update({
             "checkpoint": args.checkpoint, "split": args.split, "samples": args.samples,
             "seed": args.seed, "sealed_test_used": False,
+            "box_scale": args.box_scale, "wall_only": args.wall_only,
         })
         bank_path = Path(args.save_bank); bank_path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(bank_payload, bank_path)

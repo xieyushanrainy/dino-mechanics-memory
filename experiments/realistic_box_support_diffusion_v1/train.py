@@ -186,7 +186,7 @@ def main():
             "token_mean": state["token_mean"].cpu(), "token_scale": state["token_scale"].cpu(),
             "condition_mean": state["condition_mean"].cpu(),
             "condition_scale": state["condition_scale"].cpu(),
-            "architecture": ("protected_boundary_residual_v1" if args.protected
+            "architecture": ("protected_boundary_residual_v2" if args.protected
                              else "boundary_native_shared_support_v1"),
             "sealed_test_used": False,
         }
