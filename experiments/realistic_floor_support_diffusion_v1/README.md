@@ -21,3 +21,7 @@ excluded because a single SE(3) trajectory is not a valid target for them.
 Development never loads the sealed test split. Model selection uses validation
 only. Each completed training stage and its interpretation will be committed
 separately.
+
+Status: completed on local Apple MPS. The final validation-selected checkpoint
+is `runs/realistic_floor_support_diffusion_v1/R3_shared_plateau_best.pt`.
+Results are documented in `docs/REALISTIC_FLOOR_SUPPORT_DIFFUSION_RESULTS_V1.md`.
