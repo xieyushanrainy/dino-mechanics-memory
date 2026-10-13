@@ -20,7 +20,7 @@ from experiments.kubric_clearance_diffusion_v1.train import repeat
 from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
 
 from .core import decode_boundary_chart, signed_plane_minimum
-from .model import initialize_from_floor, sample_boundary_x0
+from .model import initialize_from_floor, initialize_protected_from_floor, sample_boundary_x0
 from .train import normalized_condition, prepare
 
 
@@ -89,12 +89,18 @@ def main():
     validation = prepare(rows)
     floor_state = torch.load(args.floor, map_location=device, weights_only=False)
     frames = validation["token"].shape[1]
-    model = initialize_from_floor(
-        floor_state, validation["condition"].shape[-1] + 5, frames, device,
-    )
     selected_state = floor_state
     if args.checkpoint:
         selected_state = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    initializer = (
+        initialize_protected_from_floor
+        if selected_state.get("architecture") == "protected_boundary_residual_v1"
+        else initialize_from_floor
+    )
+    model = initializer(
+        floor_state, validation["condition"].shape[-1] + 5, frames, device,
+    )
+    if args.checkpoint:
         model.load_state_dict(selected_state["model"])
     model.eval(); _, abar = cosine_schedule(30, device)
     generator = torch.Generator(device=device).manual_seed(args.seed)

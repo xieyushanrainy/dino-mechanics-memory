@@ -16,7 +16,7 @@ from experiments.kubric_clearance_diffusion_v1.train_shared_support import null_
 from experiments.kubric_clearance_diffusion_v1.train_support_conditioned import add_support_labels
 
 from .core import decode_boundary_chart, encode_boundary_chart, plane_features, signed_plane_minimum
-from .model import initialize_from_floor
+from .model import initialize_from_floor, initialize_protected_from_floor
 
 
 def prepare(rows):
@@ -95,12 +95,14 @@ def main():
     parser.add_argument("--trajectory-weight", type=float, default=0.1)
     parser.add_argument("--contact-weight", type=float, default=0.2)
     parser.add_argument("--angular-weight", type=float, default=1.0)
+    parser.add_argument("--protected", action="store_true")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train = prepare(payload["train"]); validation = prepare(payload["validation"])
     state = torch.load(args.pretrained, map_location=device, weights_only=False)
     frames = train["token"].shape[1]; condition_dim = train["condition"].shape[-1] + 5
-    model = initialize_from_floor(state, condition_dim, frames, device); model.train()
+    initializer = initialize_protected_from_floor if args.protected else initialize_from_floor
+    model = initializer(state, condition_dim, frames, device); model.train()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     _, abar = cosine_schedule(30, device)
     noise_generator = torch.Generator(device=device).manual_seed(42)
@@ -113,9 +115,12 @@ def main():
     started = time.time()
     running = {key: 0.0 for key in ("loss", "x0", "trajectory", "contact", "angular")}
     for step_index in range(1, args.steps + 1):
-        fi = floor_index[torch.randint(len(floor_index), (half,), generator=index_generator)]
-        bi = box_index[torch.randint(len(box_index), (args.batch - half,), generator=index_generator)]
-        index = torch.cat((fi, bi))[torch.randperm(args.batch, generator=index_generator)]
+        if args.protected:
+            index = box_index[torch.randint(len(box_index), (args.batch,), generator=index_generator)]
+        else:
+            fi = floor_index[torch.randint(len(floor_index), (half,), generator=index_generator)]
+            bi = box_index[torch.randint(len(box_index), (args.batch - half,), generator=index_generator)]
+            index = torch.cat((fi, bi))[torch.randperm(args.batch, generator=index_generator)]
         batch = {key: value[index].to(device) for key, value in train.items()}
         clean = ((batch["token"] - state["token_mean"].to(device))
                  / state["token_scale"].to(device))
@@ -181,7 +186,9 @@ def main():
             "token_mean": state["token_mean"].cpu(), "token_scale": state["token_scale"].cpu(),
             "condition_mean": state["condition_mean"].cpu(),
             "condition_scale": state["condition_scale"].cpu(),
-            "architecture": "boundary_native_shared_support_v1", "sealed_test_used": False,
+            "architecture": ("protected_boundary_residual_v1" if args.protected
+                             else "boundary_native_shared_support_v1"),
+            "sealed_test_used": False,
         }
         torch.save(checkpoint, output.with_name(f"{output.stem}_step{step_index}.pt"))
         if improved: torch.save(checkpoint, output.with_name(f"{output.stem}_best.pt"))

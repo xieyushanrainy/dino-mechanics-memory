@@ -40,6 +40,26 @@ class BoundaryConditionedDenoiser(nn.Module):
         return self.denoiser(noisy, step, torch.cat((condition, context), -1))
 
 
+class ProtectedBoundaryDenoiser(nn.Module):
+    """Frozen floor generator plus a zero-initialized box-only residual."""
+
+    def __init__(self, channels: int, condition_dim: int, frames: int, context_dim: int = 32):
+        super().__init__()
+        self.planes = PlaneSetEncoder(5, condition_dim, context_dim)
+        self.base = TemporalDenoiser(channels, condition_dim, frames)
+        self.residual = TemporalDenoiser(
+            channels, condition_dim + context_dim, frames, width=96, blocks=3,
+        )
+        nn.init.zeros_(self.residual.output[-1].weight)
+        nn.init.zeros_(self.residual.output[-1].bias)
+
+    def forward(self, noisy, step, condition, plane_token, plane_mask):
+        boundary = self.planes(plane_token, plane_mask, condition)
+        correction = self.residual(noisy, step, torch.cat((condition, boundary), -1))
+        box_gate = (plane_mask.sum(-1) > 1).to(noisy.dtype)[:, None, None]
+        return self.base(noisy, step, condition) + box_gate * correction
+
+
 def initialize_from_floor(state: dict, condition_dim: int, frames: int, device):
     """Add a zero-connected plane context while preserving floor predictions."""
     model = BoundaryConditionedDenoiser(6, condition_dim, frames).to(device)
@@ -58,6 +78,13 @@ def initialize_from_floor(state: dict, condition_dim: int, frames: int, device):
     return model
 
 
+def initialize_protected_from_floor(state: dict, condition_dim: int, frames: int, device):
+    model = ProtectedBoundaryDenoiser(6, condition_dim, frames).to(device)
+    model.base.load_state_dict(state["model"])
+    for parameter in model.base.parameters(): parameter.requires_grad_(False)
+    return model
+
+
 @torch.no_grad()
 def sample_boundary_x0(model, abar, condition, plane_token, plane_mask, shape, generator):
     x = torch.randn(shape, device=condition.device, generator=generator)
@@ -71,4 +98,3 @@ def sample_boundary_x0(model, abar, condition, plane_token, plane_mask, shape, g
         else:
             x = clean
     return x
-

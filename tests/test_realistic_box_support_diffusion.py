@@ -1,5 +1,6 @@
 import torch
 
+from experiments.diffusion_rigid_trace_v1.core import TemporalDenoiser
 from experiments.realistic_box_support_diffusion_v1.core import (
     axis_bounds,
     decode_boundary_chart,
@@ -7,7 +8,10 @@ from experiments.realistic_box_support_diffusion_v1.core import (
     plane_features,
     signed_plane_minimum,
 )
-from experiments.realistic_box_support_diffusion_v1.model import BoundaryConditionedDenoiser
+from experiments.realistic_box_support_diffusion_v1.model import (
+    BoundaryConditionedDenoiser,
+    initialize_protected_from_floor,
+)
 
 
 def example(box=True):
@@ -101,3 +105,18 @@ def test_boundary_denoiser_is_plane_order_invariant():
     expected = model(noisy, step, condition, planes, mask)
     actual = model(noisy, step, condition, planes[:, order], mask[:, order])
     assert torch.allclose(expected, actual, atol=1e-6)
+
+
+def test_protected_model_preserves_floor_exactly():
+    torch.manual_seed(3)
+    condition_dim, frames = 13, 5
+    base = TemporalDenoiser(6, condition_dim, frames)
+    state = {"model": base.state_dict()}
+    model = initialize_protected_from_floor(state, condition_dim, frames, torch.device("cpu"))
+    noisy = torch.randn(2, frames, 6); step = torch.tensor([1, 4])
+    condition = torch.randn(2, condition_dim); planes = torch.randn(2, 6, 5)
+    floor_mask = torch.zeros(2, 6, dtype=torch.bool); floor_mask[:, 0] = True
+    assert torch.equal(
+        model(noisy, step, condition, planes, floor_mask),
+        model.base(noisy, step, condition),
+    )
