@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from dino_mechanics_memory.canonical_geometry import rotation_geodesic
+from experiments.diffusion_rigid_trace_v1.core import cosine_schedule
+from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import (
+    kinematic_rest_mask,
+    plurality_fallback_choice,
+)
+from experiments.kubric_clearance_diffusion_v1.train import repeat
+from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
+
+from .core import decode_boundary_chart, signed_plane_minimum
+from .model import initialize_from_floor, sample_boundary_x0
+from .train import normalized_condition, prepare
+
+
+DEG = 180 / math.pi
+
+
+def accumulator():
+    return defaultdict(float, episodes=0.0)
+
+
+def add_metrics(total, per_rotation, com, rotation, gap, feasible, speed, angle,
+                rest_speed, source, chosen, allowed):
+    batch = torch.arange(len(chosen), device=chosen.device)
+    selected_gap = gap[batch, chosen]
+    contact = source["physics_contact"] & source["valid"]
+    floating = ((selected_gap > 0.02) & contact).sum(-1) / contact.sum(-1).clamp_min(1)
+    invalid = ((selected_gap < -1e-5).any(-1) | ~feasible[batch, chosen].all(-1))
+    com_error = torch.linalg.vector_norm(com[batch, chosen] - source["com"], dim=-1)
+    com_rmse = torch.sqrt(
+        (com_error.square() * source["valid"]).sum(-1) / source["valid"].sum(-1).clamp_min(1)
+    )
+    truth_step = rotation_geodesic(source["rotation"][:, 1:], source["rotation"][:, :-1]) * DEG
+    spike = angle[batch, chosen].amax(-1) / truth_step.amax(-1).clamp_min(1e-3) > 3
+    rest = source["physics_rest"] & source["valid"]
+    selected_rest = (speed[batch, chosen] * rest).sum(-1) / rest.sum(-1).clamp_min(1)
+    values = {
+        "best_rotation": per_rotation.min(-1).values,
+        "first_rotation": per_rotation[:, 0],
+        "selected_rotation": per_rotation[batch, chosen],
+        "selected_com_rmse": com_rmse,
+        "selected_invalid": invalid.float(),
+        "selected_floating": floating,
+        "selected_rest_speed": selected_rest,
+        "selected_spike": spike.float(),
+        "selected_terminal_gap": selected_gap[:, -1],
+        "consensus_approved": allowed.float(),
+    }
+    total["episodes"] += len(chosen)
+    for key, value in values.items(): total[key] += float(value.sum())
+
+
+def finalize(total):
+    count = total.pop("episodes")
+    if not count:
+        return {"episodes": 0}
+    return {"episodes": int(count), **{key: value / count for key, value in total.items()}}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cache", default="runs/diffusion_rigid_trace_v1/realistic_physics_cache.pt")
+    parser.add_argument("--floor", default="runs/realistic_floor_support_diffusion_v1/R3_shared_plateau_best.pt")
+    parser.add_argument("--checkpoint", default="runs/realistic_box_support_diffusion_v1/B1_fixed_best.pt")
+    parser.add_argument("--output", default="runs/realistic_box_support_diffusion_v1/B1_fixed_eval.json")
+    parser.add_argument("--device", default="mps")
+    parser.add_argument("--samples", type=int, default=16)
+    parser.add_argument("--eval-batch", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=1042)
+    parser.add_argument("--split", choices=("train", "validation"), default="validation")
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--save-bank", default="")
+    args = parser.parse_args(); device = torch.device(args.device)
+    payload = torch.load(args.cache, map_location="cpu", weights_only=False)
+    rows = payload[args.split]
+    if args.limit: rows = rows[:args.limit]
+    validation = prepare(rows)
+    floor_state = torch.load(args.floor, map_location=device, weights_only=False)
+    frames = validation["token"].shape[1]
+    model = initialize_from_floor(
+        floor_state, validation["condition"].shape[-1] + 5, frames, device,
+    )
+    selected_state = floor_state
+    if args.checkpoint:
+        selected_state = torch.load(args.checkpoint, map_location=device, weights_only=False)
+        model.load_state_dict(selected_state["model"])
+    model.eval(); _, abar = cosine_schedule(30, device)
+    generator = torch.Generator(device=device).manual_seed(args.seed)
+    panels = {name: accumulator() for name in ("all", "floor", "box", "box_single", "box_multi")}
+    fallback = defaultdict(int); records = []
+    bank = defaultdict(list)
+    with torch.no_grad():
+        for start in range(0, len(validation["token"]), args.eval_batch):
+            source_cpu = {key: value[start:start + args.eval_batch] for key, value in validation.items()}
+            source = {key: value.to(device) for key, value in source_cpu.items()}
+            size = len(source["token"]); batch = repeat(source, args.samples)
+            base = ((batch["condition"] - selected_state["condition_mean"].to(device))
+                    / selected_state["condition_scale"].to(device))
+            null_plan = torch.zeros(size * args.samples, 5, device=device); null_plan[:, 4] = 1
+            proposal = sample_boundary_x0(
+                model, abar, torch.cat((base, null_plan), -1), batch["plane_features"],
+                batch["physics_boundary_mask"], (size * args.samples, frames, 6), generator,
+            )
+            proposal_token = (proposal * selected_state["token_scale"].to(device)
+                              + selected_state["token_mean"].to(device))
+            raw_com, raw_rotation, _ = decode_boundary_chart(
+                proposal_token, batch["observed_com"], batch["observed_rotation"],
+                batch["radius"], batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"], batch["physics_boundary_mask"],
+            )
+            raw_gap = signed_plane_minimum(
+                raw_com, raw_rotation, batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"], batch["physics_boundary_mask"], batch["radius"],
+            ).amin(-1)
+            raw_rotation_group = raw_rotation.reshape(size, args.samples, frames, 3, 3)
+            support_up = torch.zeros(size, args.samples, 3, device=device)
+            support_face = torch.full((size, args.samples), -1, dtype=torch.long, device=device)
+            for local in range(size):
+                poses = [pose for pose in enumerate_stable_poses(
+                    source_cpu["physics_reference"][local].numpy()) if pose["stable"]]
+                candidates = torch.tensor(
+                    np.stack([-pose["normal"] for pose in poses]), device=device,
+                    dtype=raw_rotation.dtype,
+                )
+                face = (raw_rotation_group[local, :, -1, :, 2] @ candidates.T).argmax(-1)
+                support_face[local] = face; support_up[local] = candidates[face]
+            rest = kinematic_rest_mask(
+                raw_com, raw_rotation, raw_gap, batch["observed_com"],
+                batch["observed_rotation"], batch["radius"], 0.05, 10.0, 2,
+            )
+            plan = torch.zeros(size * args.samples, 5, device=device)
+            plan[:, :3] = support_up.reshape(-1, 3); plan[:, 3] = rest.any(-1).float()
+            onset = torch.full((len(plan),), frames - 1, device=device, dtype=torch.long)
+            event = rest.any(-1); onset[event] = rest[event].long().argmax(-1)
+            plan[:, 4] = onset.float() / max(frames - 1, 1)
+            clean = sample_boundary_x0(
+                model, abar, torch.cat((base, plan), -1), batch["plane_features"],
+                batch["physics_boundary_mask"], (size * args.samples, frames, 6), generator,
+            )
+            token = clean * selected_state["token_scale"].to(device) + selected_state["token_mean"].to(device)
+            raw_com, raw_rotation, _ = decode_boundary_chart(
+                token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
+                batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"], batch["physics_boundary_mask"],
+            )
+            raw_gap = signed_plane_minimum(
+                raw_com, raw_rotation, batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"], batch["physics_boundary_mask"], batch["radius"],
+            ).amin(-1)
+            rest = kinematic_rest_mask(
+                raw_com, raw_rotation, raw_gap, batch["observed_com"],
+                batch["observed_rotation"], batch["radius"], 0.05, 10.0, 2,
+            )
+            com, rotation, feasible = decode_boundary_chart(
+                token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
+                batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"], batch["physics_boundary_mask"],
+                support_up.reshape(-1, 3), rest,
+            )
+            gap = signed_plane_minimum(
+                com, rotation, batch["physics_reference"], batch["physics_boundary_point"],
+                batch["physics_boundary_normal"], batch["physics_boundary_mask"], batch["radius"],
+            ).amin(-1)
+            com = com.reshape(size, args.samples, frames, 3)
+            rotation = rotation.reshape(size, args.samples, frames, 3, 3)
+            gap = gap.reshape(size, args.samples, frames)
+            feasible = feasible.reshape(size, args.samples, frames)
+            error = rotation_geodesic(rotation, source["rotation"][:, None]) * DEG
+            per_rotation = (error * source["valid"][:, None]).sum(-1) / source["valid"].sum(-1)[:, None]
+            previous = torch.cat((
+                source["observed_com"][:, None, None].expand(-1, args.samples, -1, -1),
+                com[:, :, :-1],
+            ), 2)
+            speed = torch.linalg.vector_norm(com - previous, dim=-1) / source["radius"][:, None, None]
+            angle = torch.zeros_like(speed)
+            angle[:, :, 0] = rotation_geodesic(source["observed_rotation"][:, None], rotation[:, :, 0]) * DEG
+            angle[:, :, 1:] = rotation_geodesic(rotation[:, :, 1:], rotation[:, :, :-1]) * DEG
+            rest_group = rest.reshape(size, args.samples, frames)
+            predicted_event = rest_group.any(-1)
+            tail = max(1, frames // 4)
+            score = (speed[..., -tail:].mean(-1) + angle[..., -tail:].mean(-1) / 180
+                     + gap[..., -tail:].clamp_min(0).mean(-1) + angle.amax(-1) / 180
+                     + (~feasible).any(-1).float() * 100)
+            chosen, modes, cluster_votes, onset_bin = plurality_fallback_choice(
+                predicted_event, support_face, rest_group, score, minimum_votes=4,
+            )
+            allowed = predicted_event.sum(-1) >= 4
+            for mode in modes: fallback[mode] += 1
+            target_gap = signed_plane_minimum(
+                source["com"], source["rotation"], source["physics_reference"],
+                source["physics_boundary_point"], source["physics_boundary_normal"],
+                source["physics_boundary_mask"], source["radius"],
+            )
+            target_active = ((target_gap <= 0.02) & source["valid"][..., None]).sum(-1)
+            if args.save_bank:
+                com_error_all = torch.linalg.vector_norm(com - source["com"][:, None], dim=-1)
+                com_rmse_all = torch.sqrt(
+                    (com_error_all.square() * source["valid"][:, None]).sum(-1)
+                    / source["valid"].sum(-1)[:, None].clamp_min(1)
+                )
+                physics = torch.stack((
+                    speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
+                    gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
+                    (gap < -1e-5).any(-1).float(), predicted_event.float(),
+                    onset_bin.float() / 3,
+                ), -1)
+                for key, value in {
+                    "condition": source["condition"], "plane_features": source["plane_features"],
+                    "plane_mask": source["physics_boundary_mask"],
+                    "candidate_token": token.reshape(size, args.samples, frames, 6),
+                    "physics_features": physics, "rotation_error": per_rotation,
+                    "com_rmse": com_rmse_all, "valid_candidate": (~(gap < -1e-5).any(-1)),
+                    "is_box": source["is_box"],
+                }.items(): bank[key].append(value.detach().cpu())
+            masks = {
+                "all": torch.ones(size, dtype=torch.bool, device=device),
+                "floor": ~source["is_box"], "box": source["is_box"],
+                "box_single": source["is_box"] & ~(target_active >= 2).any(-1),
+                "box_multi": source["is_box"] & (target_active >= 2).any(-1),
+            }
+            for name, mask in masks.items():
+                if not mask.any(): continue
+                subset = {key: value[mask] for key, value in source.items()}
+                add_metrics(
+                    panels[name], per_rotation[mask], com[mask], rotation[mask], gap[mask],
+                    feasible[mask], speed[mask], angle[mask], None, subset,
+                    chosen[mask], allowed[mask],
+                )
+            for local in range(size):
+                records.append({
+                    "validation_row": start + local, "scene": rows[start + local]["scene"],
+                    "environment": "box" if bool(source["is_box"][local]) else "floor",
+                    "chosen_sample": int(chosen[local]), "selection_mode": modes[local],
+                    "rest_votes": int(predicted_event[local].sum()),
+                    "cluster_votes": int(cluster_votes[local]),
+                })
+    result = {
+        "experiment": "boundary_native_deployable_evaluation",
+        "checkpoint": args.checkpoint or "zero-connected floor initialization",
+        "split": args.split, "limit": args.limit,
+        "samples": args.samples, "seed": args.seed, "oracle_assisted_inference": False,
+        "sealed_test_used": False, "fallback_counts": dict(fallback),
+        "panels": {name: finalize(total) for name, total in panels.items()},
+        "records": records,
+    }
+    Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
+    if args.save_bank:
+        bank_payload = {key: torch.cat(value) for key, value in bank.items()}
+        bank_payload.update({
+            "checkpoint": args.checkpoint, "split": args.split, "samples": args.samples,
+            "seed": args.seed, "sealed_test_used": False,
+        })
+        bank_path = Path(args.save_bank); bank_path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(bank_payload, bank_path)
+    print(json.dumps({key: value for key, value in result.items() if key != "records"}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

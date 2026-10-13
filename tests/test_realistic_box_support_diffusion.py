@@ -7,6 +7,7 @@ from experiments.realistic_box_support_diffusion_v1.core import (
     plane_features,
     signed_plane_minimum,
 )
+from experiments.realistic_box_support_diffusion_v1.model import BoundaryConditionedDenoiser
 
 
 def example(box=True):
@@ -89,3 +90,14 @@ def test_plane_order_invariance():
     shuffled["physics_boundary_point"] = data["physics_boundary_point"][:, order]
     shuffled["physics_boundary_normal"] = data["physics_boundary_normal"][:, order]
     assert torch.allclose(features[:, order], plane_features(shuffled))
+
+
+def test_boundary_denoiser_is_plane_order_invariant():
+    torch.manual_seed(1)
+    model = BoundaryConditionedDenoiser(6, 13, 5).eval()
+    noisy = torch.randn(2, 5, 6); step = torch.tensor([2, 3])
+    condition = torch.randn(2, 13); planes = torch.randn(2, 6, 5)
+    mask = torch.ones(2, 6, dtype=torch.bool); order = torch.tensor([3, 0, 5, 2, 1, 4])
+    expected = model(noisy, step, condition, planes, mask)
+    actual = model(noisy, step, condition, planes[:, order], mask[:, order])
+    assert torch.allclose(expected, actual, atol=1e-6)

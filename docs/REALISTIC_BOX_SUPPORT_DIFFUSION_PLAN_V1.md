@@ -40,8 +40,8 @@ world axis, the supplied unordered plane set determines the coordinate type:
 
 - no plane: normalized COM increment;
 - one inward plane: nonnegative softplus clearance;
-- two opposing planes: sigmoid position inside the rotation-dependent feasible
-  interval.
+- two opposing planes: increments in sigmoid-logit position inside the
+  rotation-dependent feasible interval.
 
 The bounds are recomputed from the generated rotation and canonical surface
 points at every decoded frame. A floor is therefore exactly the existing

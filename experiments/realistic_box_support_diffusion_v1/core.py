@@ -9,6 +9,7 @@ from experiments.kubric_clearance_diffusion_v1.support_core import support_chart
 
 AXIS_TOLERANCE = 1e-4
 LOGIT_EPSILON = 1e-4
+BOUNDED_LOGIT_SCALE = 0.02
 
 
 def axis_bounds(
@@ -31,12 +32,7 @@ def axis_bounds(
     aligned &= (absolute.sum(-1) - absolute.amax(-1)) <= AXIS_TOLERANCE
     active = boundary_mask & aligned
     rotated = torch.einsum("bni,b...ij->b...nj", reference, rotation)
-    projection = torch.einsum("b...ni,bpi->b...np", rotated, normal)
-    support = projection.amin(-2)
-    offset = (boundary_point * normal).sum(-1)
     lead_dimensions = rotation.ndim - 3
-    plane_shape = (offset.shape[0],) + (1,) * lead_dimensions + (offset.shape[1],)
-    threshold = offset.reshape(plane_shape) - support
 
     shape = (*rotation.shape[:-2], 3)
     lower = torch.zeros(shape, dtype=rotation.dtype, device=rotation.device)
@@ -47,11 +43,13 @@ def axis_bounds(
         coordinate_plane = active & (axis == coordinate)
         positive = coordinate_plane & (normal[..., coordinate] > 0)
         negative = coordinate_plane & (normal[..., coordinate] < 0)
-        mask_shape = (positive.shape[0],) + (1,) * lead_dimensions + (positive.shape[1],)
-        positive_e = positive.reshape(mask_shape)
-        negative_e = negative.reshape(mask_shape)
-        lower[..., coordinate] = threshold.masked_fill(~positive_e, -torch.inf).amax(-1)
-        upper[..., coordinate] = (-threshold).masked_fill(~negative_e, torch.inf).amin(-1)
+        lower_plane = boundary_point[..., coordinate].masked_fill(~positive, -torch.inf).amax(-1)
+        upper_plane = boundary_point[..., coordinate].masked_fill(~negative, torch.inf).amin(-1)
+        plane_shape = (positive.shape[0],) + (1,) * lead_dimensions
+        rotated_minimum = rotated[..., coordinate].amin(-1)
+        rotated_maximum = rotated[..., coordinate].amax(-1)
+        lower[..., coordinate] = lower_plane.reshape(plane_shape) - rotated_minimum
+        upper[..., coordinate] = upper_plane.reshape(plane_shape) - rotated_maximum
         episode_shape = (positive.shape[0],) + (1,) * lead_dimensions
         lower_mask[..., coordinate] = positive.any(-1).reshape(episode_shape)
         upper_mask[..., coordinate] = negative.any(-1).reshape(episode_shape)
@@ -75,15 +73,39 @@ def encode_boundary_chart(data: dict) -> dict:
     both = has_lower & has_upper
     only_lower = has_lower & ~has_upper
     only_upper = has_upper & ~has_lower
-    width = (upper - lower).clamp_min(1e-6)
-    fraction = ((data["com"] - lower) / width).clamp(LOGIT_EPSILON, 1 - LOGIT_EPSILON)
+    safe_lower = torch.where(has_lower, lower, torch.zeros_like(lower))
+    safe_upper = torch.where(has_upper, upper, torch.ones_like(upper))
+    width = torch.where(both, safe_upper - safe_lower, torch.ones_like(lower)).clamp_min(1e-6)
+    fraction = ((data["com"] - safe_lower) / width).clamp(LOGIT_EPSILON, 1 - LOGIT_EPSILON)
     bounded = torch.logit(fraction)
-    lower_clearance = ((data["com"] - lower) / radius).clamp_min(5e-5)
-    upper_clearance = ((upper - data["com"]) / radius).clamp_min(5e-5)
+    observed_lower, observed_upper, observed_has_lower, observed_has_upper = axis_bounds(
+        data["observed_rotation"][:, None], data["physics_reference"],
+        data["physics_boundary_point"], data["physics_boundary_normal"],
+        data["physics_boundary_mask"],
+    )
+    observed_both = observed_has_lower[:, 0] & observed_has_upper[:, 0]
+    observed_safe_lower = torch.where(
+        observed_has_lower[:, 0], observed_lower[:, 0], torch.zeros_like(observed_lower[:, 0]),
+    )
+    observed_safe_upper = torch.where(
+        observed_has_upper[:, 0], observed_upper[:, 0], torch.ones_like(observed_upper[:, 0]),
+    )
+    observed_width = torch.where(
+        observed_both, observed_safe_upper - observed_safe_lower,
+        torch.ones_like(observed_safe_lower),
+    ).clamp_min(1e-6)
+    observed_fraction = (
+        (data["observed_com"] - observed_safe_lower) / observed_width
+    ).clamp(LOGIT_EPSILON, 1 - LOGIT_EPSILON)
+    observed_bounded = torch.logit(observed_fraction)
+    previous_bounded = torch.cat((observed_bounded[:, None], bounded[:, :-1]), 1)
+    bounded_increment = bounded - previous_bounded
+    lower_clearance = ((data["com"] - safe_lower) / radius).clamp_min(5e-5)
+    upper_clearance = ((safe_upper - data["com"]) / radius).clamp_min(5e-5)
     lower_latent = inverse_softplus(lower_clearance / CLEARANCE_SCALE).clamp(-6, 6)
     upper_latent = inverse_softplus(upper_clearance / CLEARANCE_SCALE).clamp(-6, 6)
     coordinate = delta
-    coordinate = torch.where(both, bounded, coordinate)
+    coordinate = torch.where(both, bounded_increment * BOUNDED_LOGIT_SCALE, coordinate)
     coordinate = torch.where(only_lower, lower_latent, coordinate)
     coordinate = torch.where(only_upper, upper_latent, coordinate)
     data["token"] = torch.cat((rotation_step, coordinate), -1)
@@ -109,6 +131,24 @@ def decode_boundary_chart(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Decode free axes, one-sided walls, and bounded box axes natively."""
     com, rotation = observed_com, observed_rotation
+    initial_lower, initial_upper, initial_has_lower, initial_has_upper = axis_bounds(
+        rotation[:, None], reference, boundary_point, boundary_normal, boundary_mask,
+    )
+    initial_both = initial_has_lower[:, 0] & initial_has_upper[:, 0]
+    initial_safe_lower = torch.where(
+        initial_has_lower[:, 0], initial_lower[:, 0], torch.zeros_like(initial_lower[:, 0]),
+    )
+    initial_safe_upper = torch.where(
+        initial_has_upper[:, 0], initial_upper[:, 0], torch.ones_like(initial_upper[:, 0]),
+    )
+    initial_width = torch.where(
+        initial_both, initial_safe_upper - initial_safe_lower,
+        torch.ones_like(initial_safe_lower),
+    ).clamp_min(1e-6)
+    initial_fraction = ((com - initial_safe_lower) / initial_width).clamp(
+        LOGIT_EPSILON, 1 - LOGIT_EPSILON,
+    )
+    bounded_state = torch.logit(initial_fraction)
     coms, rotations, feasible = [], [], []
     for frame in range(token.shape[1]):
         rotation = rotation @ so3_exp(token[:, frame, :3])
@@ -122,13 +162,16 @@ def decode_boundary_chart(
         both = has_lower & has_upper
         only_lower = has_lower & ~has_upper
         only_upper = has_upper & ~has_lower
+        safe_lower = torch.where(has_lower, lower, torch.zeros_like(lower))
+        safe_upper = torch.where(has_upper, upper, torch.ones_like(upper))
         latent = token[:, frame, 3:]
         candidate = com + latent * radius[:, None]
         clearance = torch.nn.functional.softplus(latent) * CLEARANCE_SCALE * radius[:, None]
-        candidate = torch.where(only_lower, lower + clearance, candidate)
-        candidate = torch.where(only_upper, upper - clearance, candidate)
-        width = upper - lower
-        bounded = lower + torch.sigmoid(latent) * width.clamp_min(0)
+        candidate = torch.where(only_lower, safe_lower + clearance, candidate)
+        candidate = torch.where(only_upper, safe_upper - clearance, candidate)
+        width = torch.where(both, safe_upper - safe_lower, torch.ones_like(lower))
+        bounded_state = bounded_state + latent / BOUNDED_LOGIT_SCALE
+        bounded = safe_lower + torch.sigmoid(bounded_state) * width.clamp_min(0)
         candidate = torch.where(both, bounded, candidate)
         com = candidate
         coms.append(com)
