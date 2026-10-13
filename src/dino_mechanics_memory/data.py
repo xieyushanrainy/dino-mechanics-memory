@@ -22,6 +22,7 @@ from .provenance import file_sha256, validate_split_manifest
 # are byte-identical to v2, so the sealed test stays sealed.
 SELF_VALIDATING_MANIFESTS = {
     "dmm_external_force_v1",
+    "dmm_realistic_floor_rigid_v1",
     "dmm_rigid_multiboundary_v2",
     "dmm_rigid_multiboundary_v3",
     "dmm_deformation_pure_cohorts_v1_candidate",

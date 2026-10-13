@@ -47,6 +47,7 @@ def prepare(pool, trunk, device, label, limit=0):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default="data/manifests/rigid_multiboundary_v3.json")
+    parser.add_argument("--dataset", default="new_datasets")
     parser.add_argument("--config", default="experiments/rotation_rigid_prior_twopass_v1/config.json")
     parser.add_argument("--trunk", default="runs/plan_v3/seed_armA.pt")
     parser.add_argument("--device", default="mps")
@@ -59,12 +60,16 @@ def main():
     manifest = load_manifest(args.manifest)
     # The v3 manifest expands train with every remaining audited rigid UID while
     # preserving the original validation and sealed-test identities.
-    train_pool = dataset("new_datasets", manifest, "train", families=("rigid",), seed=42)
-    validation_pool = dataset("new_datasets", manifest, "validation", families=("rigid",), seed=42)
-    test_uids = set(manifest["views"]["rigid_corrector"]["test"])
-    used_uids = set(manifest["views"]["rigid_corrector"]["train"]) | set(
-        manifest["views"]["rigid_corrector"]["validation"]
-    )
+    train_pool = dataset(args.dataset, manifest, "train", families=("rigid",), seed=42)
+    validation_pool = dataset(args.dataset, manifest, "validation", families=("rigid",), seed=42)
+    view = manifest.get("views", {}).get("rigid_corrector")
+    if view is None:
+        view = {
+            split: [row["uid"] for row in manifest["splits"][split]]
+            for split in ("train", "validation", "test")
+        }
+    test_uids = set(view["test"])
+    used_uids = set(view["train"]) | set(view["validation"])
     if test_uids & used_uids:
         raise RuntimeError("sealed-test UID leakage")
     config = V5Config.from_dict(json.loads(Path(args.config).read_text()))
@@ -77,8 +82,8 @@ def main():
     validation = prepare(validation_pool, trunk, device, "validation", args.validation_episodes)
     payload = {
         "train": train, "validation": validation, "frames": train[0]["rotation"].shape[0],
-        "train_assets": len(manifest["views"]["rigid_corrector"]["train"]),
-        "validation_assets": len(manifest["views"]["rigid_corrector"]["validation"]),
+        "train_assets": len(view["train"]),
+        "validation_assets": len(view["validation"]),
         "sealed_test_used": False, "sealed_test_uids": len(test_uids),
         "manifest": args.manifest,
     }
