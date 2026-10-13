@@ -80,6 +80,8 @@ def evaluate(model, state, generic, validation, args, device):
             key: value[start:start + args.eval_batch] for key, value in validation.items()
         }
         source = {key: value.to(device) for key, value in source_cpu.items()}
+        if generic and state.get("args", {}).get("disable_object_proxies", False):
+            source["collider_mask"][:, 1:] = False
         size = len(source["token"])
         batch = repeat(source, args.samples)
         base = ((batch["condition"] - state["condition_mean"].to(device))

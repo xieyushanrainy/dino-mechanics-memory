@@ -118,10 +118,16 @@ def main():
     parser.add_argument("--contact-plan-weight", type=float, default=0.2)
     parser.add_argument("--tangential-only", action="store_true")
     parser.add_argument("--rest-masked-tangential", action="store_true")
+    parser.add_argument("--disable-object-proxies", action="store_true")
     args = parser.parse_args()
     seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, held = prepare(payload["train"]), prepare(payload["validation"])
+    if args.disable_object_proxies:
+        # Slot zero is the analytic floor. Moving neighbours must be represented
+        # only by their observed point clouds in this ablation/deployment mode.
+        train["collider_mask"][:, 1:] = False
+        held["collider_mask"][:, 1:] = False
     state = torch.load(args.pretrained, map_location=device, weights_only=False)
     frames = train["token"].shape[1]
     condition_dim = train["condition"].shape[-1] + 5
