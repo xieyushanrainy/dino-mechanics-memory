@@ -21,7 +21,9 @@ from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enum
 
 from .core import decode_boundary_chart, plane_features, signed_plane_minimum
 from .model import initialize_from_floor, initialize_protected_from_floor, sample_boundary_x0
+from .ranker import CandidateRanker
 from .train import normalized_condition, prepare
+from .tune_ranker_blend import masked_standardize
 
 
 DEG = 180 / math.pi
@@ -84,6 +86,9 @@ def main():
     parser.add_argument("--save-bank", default="")
     parser.add_argument("--box-scale", type=float, default=1.0)
     parser.add_argument("--wall-only", action="store_true")
+    parser.add_argument("--ranker", default="")
+    parser.add_argument("--ranker-alpha", type=float, default=0.5)
+    parser.add_argument("--ranker-physics-margin", type=float, default=float("inf"))
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     rows = payload[args.split]
@@ -130,6 +135,11 @@ def main():
     if args.checkpoint:
         model.load_state_dict(selected_state["model"])
     model.eval(); _, abar = cosine_schedule(30, device)
+    ranker = ranker_state = None
+    if args.ranker:
+        ranker_state = torch.load(args.ranker, map_location="cpu", weights_only=False)
+        ranker = CandidateRanker(validation["condition"].shape[-1]).to(device)
+        ranker.load_state_dict(ranker_state["model"]); ranker.eval()
     generator = torch.Generator(device=device).manual_seed(args.seed)
     panels = {name: accumulator() for name in ("all", "floor", "box", "box_single", "box_multi")}
     fallback = defaultdict(int); records = []
@@ -230,6 +240,31 @@ def main():
                 predicted_event, support_face, rest_group, score, minimum_votes=4,
             )
             allowed = predicted_event.sum(-1) >= 4
+            valid_candidate = ~(gap < -1e-5).any(-1) & feasible.all(-1)
+            physics = torch.stack((
+                speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
+                gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
+                (~valid_candidate).float(), predicted_event.float(), onset_bin.float() / 3,
+            ), -1)
+            if ranker is not None:
+                condition = ((source["condition"] - ranker_state["condition_mean"].to(device))
+                             / ranker_state["condition_scale"].to(device))
+                learned_energy = ranker(
+                    condition, source["plane_features"], source["physics_boundary_mask"],
+                    token.reshape(size, args.samples, frames, 6), physics,
+                )
+                admissible = valid_candidate & predicted_event
+                physics_z = masked_standardize(score, admissible)
+                baseline_z = physics_z.gather(1, chosen[:, None])
+                trusted = admissible & (
+                    physics_z <= baseline_z + args.ranker_physics_margin
+                )
+                blended = (
+                    (1 - args.ranker_alpha) * physics_z
+                    + args.ranker_alpha * masked_standardize(learned_energy, admissible)
+                ).masked_fill(~trusted, torch.inf)
+                rank_choice = blended.argmin(-1)
+                chosen[allowed] = rank_choice[allowed]
             for mode in modes: fallback[mode] += 1
             target_gap = signed_plane_minimum(
                 source["com"], source["rotation"], source["physics_reference"],
@@ -243,19 +278,13 @@ def main():
                     (com_error_all.square() * source["valid"][:, None]).sum(-1)
                     / source["valid"].sum(-1)[:, None].clamp_min(1)
                 )
-                physics = torch.stack((
-                    speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
-                    gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
-                    (gap < -1e-5).any(-1).float(), predicted_event.float(),
-                    onset_bin.float() / 3,
-                ), -1)
                 for key, value in {
                     "condition": source["condition"], "plane_features": source["plane_features"],
                     "plane_mask": source["physics_boundary_mask"],
                     "candidate_token": token.reshape(size, args.samples, frames, 6),
                     "physics_features": physics, "rotation_error": per_rotation,
                     "com_rmse": com_rmse_all,
-                    "valid_candidate": (~(gap < -1e-5).any(-1) & feasible.all(-1)),
+                    "valid_candidate": valid_candidate,
                     "is_box": source["is_box"],
                 }.items(): bank[key].append(value.detach().cpu())
             masks = {
@@ -288,6 +317,11 @@ def main():
         "counterfactual_boundary": {
             "box_scale": args.box_scale, "wall_only": args.wall_only,
         },
+        "ranker": args.ranker or None, "ranker_alpha": args.ranker_alpha if args.ranker else None,
+        "ranker_physics_margin": (
+            args.ranker_physics_margin if args.ranker and math.isfinite(args.ranker_physics_margin)
+            else None
+        ),
         "sealed_test_used": False, "fallback_counts": dict(fallback),
         "panels": {name: finalize(total) for name, total in panels.items()},
         "records": records,
