@@ -12,6 +12,7 @@ from experiments.realistic_box_support_diffusion_v1.model import (
     BoundaryConditionedDenoiser,
     initialize_protected_from_floor,
 )
+from experiments.realistic_box_support_diffusion_v1.ranker import CandidateRanker
 
 
 def example(box=True):
@@ -120,3 +121,17 @@ def test_protected_model_preserves_floor_exactly():
         model(noisy, step, condition, planes, floor_mask),
         model.base(noisy, step, condition),
     )
+
+
+def test_candidate_ranker_is_plane_order_invariant():
+    torch.manual_seed(5)
+    model = CandidateRanker(condition_dim=12)
+    condition = torch.randn(2, 12)
+    planes = torch.randn(2, 6, 5)
+    mask = torch.tensor([[1, 1, 1, 0, 0, 0], [1, 1, 1, 1, 1, 1]], dtype=torch.bool)
+    candidates = torch.randn(2, 4, 8, 6)
+    physics = torch.randn(2, 4, 7)
+    order = torch.tensor([2, 0, 5, 1, 4, 3])
+    expected = model(condition, planes, mask, candidates, physics)
+    actual = model(condition, planes[:, order], mask[:, order], candidates, physics)
+    assert torch.allclose(expected, actual, atol=1e-6)
