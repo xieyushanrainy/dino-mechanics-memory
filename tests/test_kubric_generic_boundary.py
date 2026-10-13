@@ -2,7 +2,10 @@ import numpy as np
 import torch
 
 from experiments.kubric_generic_boundary_v1.audit_dataset import surface_gap
-from experiments.kubric_generic_boundary_v1.build_cache import scene_point_cloud
+from experiments.kubric_generic_boundary_v1.build_cache import (
+    plane_token,
+    scene_point_cloud,
+)
 from experiments.kubric_generic_boundary_v1.model import (
     ColliderSetEncoder,
     MultiObjectPointCloudEncoder,
@@ -40,6 +43,24 @@ def test_scene_point_cloud_contains_all_objects_and_marks_target():
     assert point_mask[:2].all()
     assert np.all(points[0, :, -1] == 0)
     assert np.all(points[1, :, -1] == 1)
+
+
+def test_axis_aligned_box_is_six_compatible_plane_tokens():
+    centres = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0]], np.float32)
+    points = np.array([
+        [[-0.2, 0, 0], [0.2, 0, 0]],
+        [[-0.1, 0, 0], [0.3, 0, 0]],
+    ], np.float32)
+    planes = []
+    for axis in range(3):
+        for side in (-1.0, 1.0):
+            point = np.zeros(3, np.float32); point[axis] = 2 * side
+            normal = np.zeros(3, np.float32); normal[axis] = -side
+            planes.append(plane_token(centres, points, 1.0, point, normal))
+    tokens = np.stack(planes)
+    assert tokens.shape == (6, 14)
+    assert np.all(tokens[:, :2] == np.array([1.0, 0.0]))
+    assert np.all(tokens[:, -2] > 0)  # target cloud is inside every half-space
 
 
 def test_set_encoders_are_permutation_invariant():

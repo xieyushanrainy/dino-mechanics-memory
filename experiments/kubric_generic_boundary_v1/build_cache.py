@@ -38,16 +38,34 @@ def object_token(target_centres, target_radius, other_centres, other_radius,
     )).astype(np.float32)
 
 
-def floor_token(target_centres, target_points, target_radius, horizon=16):
+def plane_token(target_centres, target_points, target_radius, plane_point,
+                plane_normal, plane_velocity=None, horizon=16):
+    """Encode one admissible half-space ``(x - point) dot normal >= 0``."""
+    plane_point = np.asarray(plane_point, dtype=np.float32)
+    normal = np.asarray(plane_normal, dtype=np.float32)
+    normal = normal / max(float(np.linalg.norm(normal)), 1e-8)
+    if plane_velocity is None:
+        plane_velocity = np.zeros(3, dtype=np.float32)
+    plane_velocity = np.asarray(plane_velocity, dtype=np.float32)
     target_velocity = target_centres[-1] - target_centres[-2]
-    gap = float(target_points[-1, :, 2].min()) / max(target_radius, 1e-8)
-    closing = max(float(-target_velocity[2] / max(target_radius, 1e-8)), 0.0)
+    signed = (target_points[-1] - plane_point) @ normal
+    gap = float(signed.min()) / max(target_radius, 1e-8)
+    gap_rate = float(np.dot(target_velocity - plane_velocity, normal))
+    closing = max(-gap_rate / max(target_radius, 1e-8), 0.0)
     ttc = np.clip(gap / max(closing, 1e-6), 0, horizon) / horizon if closing else 1.0
-    relative_position = np.array([0.0, 0.0, -target_centres[-1, 2]]) / target_radius
+    relative_position = (plane_point - target_centres[-1]) / target_radius
     return np.concatenate((
-        [1.0, 0.0], relative_position, [0.0, 0.0, 1.0],
-        -target_velocity / target_radius, [0.0, gap, ttc],
+        [1.0, 0.0], relative_position, normal,
+        (plane_velocity - target_velocity) / target_radius, [0.0, gap, ttc],
     )).astype(np.float32)
+
+
+def floor_token(target_centres, target_points, target_radius, horizon=16):
+    return plane_token(
+        target_centres, target_points, target_radius,
+        plane_point=[0.0, 0.0, 0.0], plane_normal=[0.0, 0.0, 1.0],
+        horizon=horizon,
+    )
 
 
 def radius(points: np.ndarray) -> float:
