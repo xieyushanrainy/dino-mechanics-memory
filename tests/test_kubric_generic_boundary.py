@@ -10,6 +10,7 @@ from experiments.kubric_generic_boundary_v1.model import (
     initialize_temporal_from_shared,
     initialize_contact_timing_from_shared,
     initialize_tangential_from_shared,
+    initialize_rest_masked_from_shared,
     initialize_protected_from_shared,
     initialize_from_shared,
 )
@@ -199,3 +200,26 @@ def test_tangential_residual_cannot_directly_change_rotation_or_clearance():
     assert torch.equal(base[..., :3], actual[..., :3])
     assert torch.equal(base[..., 5], actual[..., 5])
     assert not torch.equal(base[..., 3:5], actual[..., 3:5])
+
+
+def test_rest_masked_residual_stops_at_support_onset():
+    torch.manual_seed(26)
+    shared = TemporalDenoiser(6, 13, 16).eval()
+    model = initialize_rest_masked_from_shared(
+        {"model": shared.state_dict()}, 13, 16, torch.device("cpu"),
+    ).eval()
+    torch.nn.init.normal_(model.residual.output[-1].weight)
+    noisy = torch.randn(1, 16, 6); step = torch.tensor([7])
+    condition = torch.randn(1, 13)
+    condition[:, -2] = 1.0
+    condition[:, -1] = 8 / 15
+    collider = torch.randn(1, 5, 14); collider_mask = torch.ones(1, 5, dtype=torch.bool)
+    points = torch.randn(1, 4, 8, 10); points[..., 9] = 0; points[:, 0, :, 9] = 1
+    point_mask = torch.ones(1, 4, 8, dtype=torch.bool)
+    object_mask = torch.ones(1, 4, dtype=torch.bool)
+    with torch.no_grad():
+        base = shared(noisy, step, condition)
+        actual = model(noisy, step, condition, collider, collider_mask,
+                       points, point_mask, object_mask)
+    assert not torch.equal(base[:, :8, 3:5], actual[:, :8, 3:5])
+    assert torch.equal(base[:, 8:, 3:5], actual[:, 8:, 3:5])
