@@ -96,6 +96,7 @@ def main():
     parser.add_argument("--contact-weight", type=float, default=0.2)
     parser.add_argument("--angular-weight", type=float, default=1.0)
     parser.add_argument("--protected", action="store_true")
+    parser.add_argument("--resume", default="")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train = prepare(payload["train"]); validation = prepare(payload["validation"])
@@ -103,6 +104,9 @@ def main():
     frames = train["token"].shape[1]; condition_dim = train["condition"].shape[-1] + 5
     initializer = initialize_protected_from_floor if args.protected else initialize_from_floor
     model = initializer(state, condition_dim, frames, device); model.train()
+    if args.resume:
+        resumed = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(resumed["model"])
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     _, abar = cosine_schedule(30, device)
     noise_generator = torch.Generator(device=device).manual_seed(42)
