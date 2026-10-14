@@ -17,6 +17,7 @@ from dino_mechanics_memory.model import centered_reference
 from experiments.diffusion_rigid_trace_v1.core import cosine_schedule
 from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import (
     kinematic_rest_mask,
+    plurality_fallback_choice,
 )
 from experiments.kubric_clearance_diffusion_v1.train import repeat
 from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
@@ -60,6 +61,11 @@ def main() -> None:
     parser.add_argument("--support-score-weight", type=float, default=0.1)
     parser.add_argument("--support-depth-criterion", type=float, default=0.02)
     parser.add_argument("--support-area-criterion", type=float, default=0.05)
+    parser.add_argument(
+        "--selection-policy", choices=("c1-soft", "c2-support-first"),
+        default="c2-support-first",
+        help="C1 softly scores support; C2 first restricts selection to support-valid samples.",
+    )
     parser.add_argument("--device", default="mps")
     args = parser.parse_args()
     if args.split == "test" and not args.acknowledge_sealed_test:
@@ -222,10 +228,20 @@ def main() -> None:
             score = score + args.support_score_weight * support_badness(
                 support_margin, support_area, admissible,
             )
-            physics_choice, modes, votes, onset_bin = select_with_support_fallback(
-                support_valid, admissible, support_face, rest, score, minimum_votes=4,
-            )
-            allowed = admissible.sum(-1) >= 4
+            if args.selection_policy == "c1-soft":
+                physics_choice, modes, votes, onset_bin = plurality_fallback_choice(
+                    predicted_event, support_face, rest, score, minimum_votes=4,
+                )
+                allowed = predicted_event.sum(-1) >= 4
+                selector_admissible = admissible
+            else:
+                physics_choice, modes, votes, onset_bin = select_with_support_fallback(
+                    support_valid, admissible, support_face, rest, score, minimum_votes=4,
+                )
+                allowed = admissible.sum(-1) >= 4
+                selector_admissible = torch.where(
+                    support_valid.any(-1, keepdim=True), support_valid, admissible,
+                )
             physics_features = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
                 gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
@@ -236,9 +252,6 @@ def main() -> None:
             learned_energy = ranker(
                 rank_condition, source["plane_features"], source["physics_boundary_mask"],
                 token.reshape(size, args.samples, frames, 6), physics_features,
-            )
-            selector_admissible = torch.where(
-                support_valid.any(-1, keepdim=True), support_valid, admissible,
             )
             physics_z = masked_standardize(score, selector_admissible)
             baseline_z = physics_z.gather(1, physics_choice[:, None])
@@ -305,6 +318,7 @@ def main() -> None:
             "support_score_weight": args.support_score_weight,
             "support_depth_criterion": args.support_depth_criterion,
             "support_area_criterion": args.support_area_criterion,
+            "selection_policy": args.selection_policy,
             "split": args.split, "sealed_test_used": args.split == "test",
             "selectors": {},
         }
