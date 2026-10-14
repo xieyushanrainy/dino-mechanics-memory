@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an explicitly authorized, render-only cache for selected sealed-test rows."""
+"""Build an explicitly authorized cache for selected or all sealed-test rows."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,9 @@ def parse_indices(value: str) -> list[int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--indices", type=parse_indices, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--indices", type=parse_indices)
+    selection.add_argument("--all", action="store_true")
     parser.add_argument("--output", required=True)
     parser.add_argument("--manifest", default="data/manifests/rigid_multiboundary_v3.json")
     parser.add_argument("--dataset", default="new_datasets")
@@ -42,9 +44,10 @@ def main() -> None:
         args.dataset, manifest, "test", families=("rigid",), seed=42,
         allow_sealed_test=True,
     )
-    if min(args.indices) < 0 or max(args.indices) >= len(pool):
+    indices = list(range(len(pool))) if args.all else args.indices
+    if min(indices) < 0 or max(indices) >= len(pool):
         raise ValueError(f"test index outside [0, {len(pool) - 1}]")
-    samples = [pool[index] for index in args.indices]
+    samples = [pool[index] for index in indices]
     config = V5Config.from_dict(json.loads(Path(args.config).read_text()))
     trunk = build(config, device, 1, config.model.blocks, "kabsch")
     trunk.load_state_dict(
@@ -59,15 +62,16 @@ def main() -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save({
         "test": rows,
-        "source_test_indices": args.indices,
+        "source_test_indices": indices,
         "frames": rows[0]["rotation"].shape[0],
         "manifest": args.manifest,
         "sealed_test_used": True,
-        "purpose": "user-authorized qualitative rendering only",
+        "purpose": ("user-authorized full test audit" if args.all
+                    else "user-authorized qualitative rendering"),
         "inference_target_leakage": False,
     }, output)
     print(json.dumps({
-        "output": str(output), "rows": len(rows), "source_test_indices": args.indices,
+        "output": str(output), "rows": len(rows), "source_test_indices": indices,
         "scenes": [row["scene"] for row in rows],
     }, indent=2))
 

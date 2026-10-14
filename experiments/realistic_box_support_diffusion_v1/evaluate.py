@@ -33,8 +33,29 @@ def accumulator():
     return defaultdict(float, episodes=0.0)
 
 
+def masked_percentile_quality(value, mask):
+    """Candidate-relative percentile in [0, 1], where larger is better."""
+    left = value[:, :, None]
+    right = value[:, None, :]
+    valid_right = mask[:, None, :]
+    below = ((right < left) & valid_right).sum(-1).to(value.dtype)
+    tied = ((right == left) & valid_right).sum(-1).to(value.dtype)
+    count = mask.sum(-1, keepdim=True).to(value.dtype)
+    quality = (below + 0.5 * tied - 0.5) / (count - 1).clamp_min(1)
+    quality = quality.clamp(0, 1)
+    return torch.where(mask, quality, torch.zeros_like(quality))
+
+
+def support_badness(support_margin, support_area, admissible):
+    """Bounded support preference: COM depth first, face area second."""
+    depth_quality = masked_percentile_quality(-support_margin, admissible)
+    area_quality = masked_percentile_quality(support_area, admissible)
+    return 0.7 * (1 - depth_quality) + 0.3 * (1 - area_quality)
+
+
 def add_metrics(total, per_rotation, com, rotation, gap, feasible, speed, angle,
-                rest_speed, source, chosen, allowed, support_margin, support_area):
+                rest_speed, source, chosen, allowed, support_margin, support_area,
+                physics_valid, support_valid):
     batch = torch.arange(len(chosen), device=chosen.device)
     selected_gap = gap[batch, chosen]
     contact = source["physics_contact"] & source["valid"]
@@ -65,6 +86,11 @@ def add_metrics(total, per_rotation, com, rotation, gap, feasible, speed, angle,
             (support_margin[batch, chosen] > -0.02)
             | (support_area[batch, chosen] < 0.05)
         ).float(),
+        "candidate_physics_valid_coverage": physics_valid.any(-1).float(),
+        "candidate_support_valid_coverage": support_valid.any(-1).float(),
+        "candidate_support_consensus_coverage": (support_valid.sum(-1) >= 4).float(),
+        "selected_physics_valid": physics_valid[batch, chosen].float(),
+        "selected_support_valid": support_valid[batch, chosen].float(),
     }
     total["episodes"] += len(chosen)
     for key, value in values.items(): total[key] += float(value.sum())
@@ -81,13 +107,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", default="runs/diffusion_rigid_trace_v1/realistic_physics_cache.pt")
     parser.add_argument("--floor", default="runs/realistic_floor_support_diffusion_v1/R3_shared_plateau_best.pt")
-    parser.add_argument("--checkpoint", default="runs/realistic_box_support_diffusion_v1/B1_fixed_best.pt")
-    parser.add_argument("--output", default="runs/realistic_box_support_diffusion_v1/B1_fixed_eval.json")
+    parser.add_argument("--checkpoint", default="runs/realistic_box_support_diffusion_v1/B4_rest_motion_step500.pt")
+    parser.add_argument("--output", default="runs/realistic_box_support_diffusion_v1/C1_support_score_eval.json")
     parser.add_argument("--device", default="mps")
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--eval-batch", type=int, default=8)
     parser.add_argument("--seed", type=int, default=1042)
-    parser.add_argument("--split", choices=("train", "validation"), default="validation")
+    parser.add_argument("--split", choices=("train", "validation", "test"), default="validation")
+    parser.add_argument("--acknowledge-sealed-test", action="store_true")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--save-bank", default="")
     parser.add_argument("--box-scale", type=float, default=1.0)
@@ -99,7 +126,13 @@ def main():
                         help="require COM to lie this many radii inside the support polygon")
     parser.add_argument("--minimum-support-area", type=float, default=0.0,
                         help="minimum support-face area as a fraction of the largest face")
+    parser.add_argument("--support-score-weight", type=float, default=0.1,
+                        help="soft support badness weight; set 0 to reproduce the old selector")
+    parser.add_argument("--support-depth-criterion", type=float, default=0.02)
+    parser.add_argument("--support-area-criterion", type=float, default=0.05)
     args = parser.parse_args(); device = torch.device(args.device)
+    if args.split == "test" and not args.acknowledge_sealed_test:
+        raise ValueError("test evaluation requires --acknowledge-sealed-test")
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     rows = payload[args.split]
     if args.limit: rows = rows[:args.limit]
@@ -253,9 +286,19 @@ def main():
             rest_group = rest.reshape(size, args.samples, frames)
             predicted_event = rest_group.any(-1)
             tail = max(1, frames // 4)
+            valid_candidate = ~(gap < -1e-5).any(-1) & feasible.all(-1)
+            physics_valid = valid_candidate & predicted_event
+            support_valid = (
+                physics_valid
+                & (support_margin <= -args.support_depth_criterion)
+                & (support_area >= args.support_area_criterion)
+            )
             score = (speed[..., -tail:].mean(-1) + angle[..., -tail:].mean(-1) / 180
                      + gap[..., -tail:].clamp_min(0).mean(-1) + angle.amax(-1) / 180
-                     + (~feasible).any(-1).float() * 100)
+                     + (~valid_candidate).float() * 100)
+            score = score + args.support_score_weight * support_badness(
+                support_margin, support_area, physics_valid,
+            )
             support_qualified = predicted_event
             if args.minimum_support_depth > 0:
                 support_qualified = support_qualified & (
@@ -269,7 +312,6 @@ def main():
                 support_qualified, support_face, rest_group, score, minimum_votes=4,
             )
             allowed = support_qualified.sum(-1) >= 4
-            valid_candidate = ~(gap < -1e-5).any(-1) & feasible.all(-1)
             physics = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
                 gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
@@ -329,14 +371,20 @@ def main():
                     panels[name], per_rotation[mask], com[mask], rotation[mask], gap[mask],
                     feasible[mask], speed[mask], angle[mask], None, subset,
                     chosen[mask], allowed[mask], support_margin[mask], support_area[mask],
+                    physics_valid[mask], support_valid[mask],
                 )
             for local in range(size):
+                selected_index = int(chosen[local])
                 records.append({
                     "validation_row": start + local, "scene": rows[start + local]["scene"],
                     "environment": "box" if bool(source["is_box"][local]) else "floor",
-                    "chosen_sample": int(chosen[local]), "selection_mode": modes[local],
+                    "chosen_sample": selected_index, "selection_mode": modes[local],
                     "rest_votes": int(predicted_event[local].sum()),
                     "cluster_votes": int(cluster_votes[local]),
+                    "selected_physics_valid": bool(physics_valid[local, selected_index]),
+                    "selected_support_valid": bool(support_valid[local, selected_index]),
+                    "selected_support_margin": float(support_margin[local, selected_index]),
+                    "selected_support_area": float(support_area[local, selected_index]),
                 })
     result = {
         "experiment": "boundary_native_deployable_evaluation",
@@ -353,7 +401,10 @@ def main():
         ),
         "minimum_support_depth": args.minimum_support_depth,
         "minimum_support_area": args.minimum_support_area,
-        "sealed_test_used": False, "fallback_counts": dict(fallback),
+        "support_score_weight": args.support_score_weight,
+        "support_depth_criterion": args.support_depth_criterion,
+        "support_area_criterion": args.support_area_criterion,
+        "sealed_test_used": args.split == "test", "fallback_counts": dict(fallback),
         "panels": {name: finalize(total) for name, total in panels.items()},
         "records": records,
     }
@@ -362,7 +413,7 @@ def main():
         bank_payload = {key: torch.cat(value) for key, value in bank.items()}
         bank_payload.update({
             "checkpoint": args.checkpoint, "split": args.split, "samples": args.samples,
-            "seed": args.seed, "sealed_test_used": False,
+            "seed": args.seed, "sealed_test_used": args.split == "test",
             "box_scale": args.box_scale, "wall_only": args.wall_only,
         })
         bank_path = Path(args.save_bank); bank_path.parent.mkdir(parents=True, exist_ok=True)

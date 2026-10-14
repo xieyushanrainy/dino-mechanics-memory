@@ -23,6 +23,7 @@ from experiments.kubric_clearance_diffusion_v1.train import repeat
 from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
 
 from .core import decode_boundary_chart, plane_features, signed_plane_minimum
+from .evaluate import support_badness
 from .model import initialize_protected_from_floor, sample_boundary_x0
 from .ranker import CandidateRanker
 from .train import prepare
@@ -43,7 +44,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", default="runs/diffusion_rigid_trace_v1/realistic_physics_cache.pt")
     parser.add_argument("--floor", default="runs/realistic_floor_support_diffusion_v1/R3_shared_plateau_best.pt")
-    parser.add_argument("--checkpoint", default="runs/realistic_box_support_diffusion_v1/B1e_final_plateau_best.pt")
+    parser.add_argument("--checkpoint", default="runs/realistic_box_support_diffusion_v1/B4_rest_motion_step500.pt")
     parser.add_argument("--ranker", default="runs/realistic_box_support_diffusion_v1/R5_rotation_ranker.pt")
     parser.add_argument("--manifest", default="data/manifests/rigid_multiboundary_v3.json")
     parser.add_argument("--dataset", default="new_datasets")
@@ -57,6 +58,9 @@ def main() -> None:
     parser.add_argument("--eval-batch", type=int, default=8)
     parser.add_argument("--ranker-alpha", type=float, default=0.5)
     parser.add_argument("--ranker-physics-margin", type=float, default=0.05)
+    parser.add_argument("--support-score-weight", type=float, default=0.1)
+    parser.add_argument("--support-depth-criterion", type=float, default=0.02)
+    parser.add_argument("--support-area-criterion", type=float, default=0.05)
     parser.add_argument("--device", default="mps")
     args = parser.parse_args()
     if args.split == "test" and not args.acknowledge_sealed_test:
@@ -127,6 +131,8 @@ def main() -> None:
             support_face = torch.full(
                 (size, args.samples), -1, dtype=torch.long, device=device,
             )
+            support_margin = torch.zeros(size, args.samples, device=device)
+            support_area = torch.zeros(size, args.samples, device=device)
             for local in range(size):
                 poses = [pose for pose in enumerate_stable_poses(
                     source_cpu["physics_reference"][local].numpy()) if pose["stable"]]
@@ -137,6 +143,16 @@ def main() -> None:
                 face = (grouped_rotation[local, :, -1, :, 2] @ candidates.T).argmax(-1)
                 support_face[local] = face
                 support_up[local] = candidates[face]
+                margins = torch.tensor(
+                    [pose["margin"] for pose in poses], device=device,
+                    dtype=raw_rotation.dtype,
+                )
+                areas = torch.tensor(
+                    [pose["area"] for pose in poses], device=device,
+                    dtype=raw_rotation.dtype,
+                )
+                support_margin[local] = margins[face]
+                support_area[local] = areas[face]
             proposal_rest = kinematic_rest_mask(
                 raw_com, raw_rotation, raw_gap, batch["observed_com"],
                 batch["observed_rotation"], batch["radius"], 0.05, 10.0, 2,
@@ -194,14 +210,23 @@ def main() -> None:
             angle[:, :, 1:] = rotation_geodesic(rotation[:, :, 1:], rotation[:, :, :-1]) * DEG
             predicted_event = rest.any(-1)
             tail = max(1, frames // 4)
+            valid_candidate = ~(gap < -1e-5).any(-1) & feasible.all(-1)
+            admissible = valid_candidate & predicted_event
+            support_valid = (
+                admissible
+                & (support_margin <= -args.support_depth_criterion)
+                & (support_area >= args.support_area_criterion)
+            )
             score = (speed[..., -tail:].mean(-1) + angle[..., -tail:].mean(-1) / 180
                      + gap[..., -tail:].clamp_min(0).mean(-1) + angle.amax(-1) / 180
-                     + (~feasible).any(-1).float() * 100)
+                     + (~valid_candidate).float() * 100)
+            score = score + args.support_score_weight * support_badness(
+                support_margin, support_area, admissible,
+            )
             physics_choice, modes, votes, onset_bin = plurality_fallback_choice(
                 predicted_event, support_face, rest, score, minimum_votes=4,
             )
             allowed = predicted_event.sum(-1) >= 4
-            valid_candidate = ~(gap < -1e-5).any(-1) & feasible.all(-1)
             physics_features = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
                 gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
@@ -213,7 +238,6 @@ def main() -> None:
                 rank_condition, source["plane_features"], source["physics_boundary_mask"],
                 token.reshape(size, args.samples, frames, 6), physics_features,
             )
-            admissible = valid_candidate & predicted_event
             physics_z = masked_standardize(score, admissible)
             baseline_z = physics_z.gather(1, physics_choice[:, None])
             trusted = admissible & (physics_z <= baseline_z + args.ranker_physics_margin)
@@ -233,6 +257,9 @@ def main() -> None:
                     "gap": gap[local].cpu(), "speed": speed[local].cpu(),
                     "angle": angle[local].cpu(), "valid": valid_candidate[local].cpu(),
                     "event": predicted_event[local].cpu(),
+                    "support_margin": support_margin[local].cpu(),
+                    "support_area": support_area[local].cpu(),
+                    "support_valid": support_valid[local].cpu(),
                     "physics_choice": int(physics_choice[local]),
                     "ranker_choice": int(ranker_choice[local]),
                     "selection_mode": modes[local], "votes": int(votes[local]),
@@ -271,6 +298,9 @@ def main() -> None:
             "source_rollout": int(source_row["rollout"]), "box_scale": args.box_scale,
             "samples": args.samples, "seed": args.seed, "selection_mode": result["selection_mode"],
             "consensus_votes": result["votes"], "oracle_assisted_inference": False,
+            "support_score_weight": args.support_score_weight,
+            "support_depth_criterion": args.support_depth_criterion,
+            "support_area_criterion": args.support_area_criterion,
             "split": args.split, "sealed_test_used": args.split == "test",
             "selectors": {},
         }
@@ -301,6 +331,9 @@ def main() -> None:
             metrics = {
                 "sample_index": choice, "valid_candidate": bool(result["valid"][choice]),
                 "predicted_rest_event": bool(result["event"][choice]),
+                "support_valid": bool(result["support_valid"][choice]),
+                "support_margin_radius": float(result["support_margin"][choice]),
+                "support_area_fraction": float(result["support_area"][choice]),
                 "minimum_gap_radius": float(result["gap"][choice].min()),
                 "tail_speed_radius_per_frame": float(result["speed"][choice, -4:].mean()),
                 "maximum_step_angle_degrees": float(result["angle"][choice].max()),
