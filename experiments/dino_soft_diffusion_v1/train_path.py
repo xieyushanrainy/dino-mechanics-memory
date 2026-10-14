@@ -65,6 +65,7 @@ def validate(model, data, state, abar, batch_size, samples, device) -> dict:
         "rigid_x0", "soft_x0", "rigid_rotation", "soft_rotation",
         "rigid_rebound", "soft_rebound", "rigid_target_rebound", "soft_target_rebound",
         "soft_best_rebound_error", "rigid_com_rmse", "soft_com_rmse",
+        "rigid_c1_deviation",
     )}
     counts = {"rigid": 0, "soft": 0}
     for start in range(0, len(data["token"]), batch_size):
@@ -82,6 +83,10 @@ def validate(model, data, state, abar, batch_size, samples, device) -> dict:
             batch["physics_boundary_mask"], batch["dino_global"],
         ).clamp(-6, 6)
         per_x0 = (prediction - clean).square().mean((1, 2))
+        base_prediction = model.base(
+            noisy, step, cond, batch["plane_features"], batch["physics_boundary_mask"],
+        ).clamp(-6, 6)
+        c1_deviation = (prediction - base_prediction).square().mean((1, 2))
 
         repeat = lambda value: value[:, None].expand(-1, samples, *value.shape[1:]).reshape(
             size * samples, *value.shape[1:],
@@ -138,6 +143,8 @@ def validate(model, data, state, abar, batch_size, samples, device) -> dict:
             if name == "soft":
                 best = (generated_rebound[mask] - target_rebound[mask, None]).abs().amin(-1)
                 totals["soft_best_rebound_error"] += float(best.sum())
+            else:
+                totals["rigid_c1_deviation"] += float(c1_deviation[mask].sum())
     model.train()
     return {
         key: value / max(counts["soft" if key.startswith("soft") else "rigid"], 1)
@@ -159,6 +166,8 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=4)
     parser.add_argument("--trajectory-weight", type=float, default=0.1)
     parser.add_argument("--samples", type=int, default=4)
+    parser.add_argument("--resume", default="")
+    parser.add_argument("--rigid-distill-weight", type=float, default=0.0)
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare(payload["train"]), prepare(payload["validation"])
@@ -172,6 +181,9 @@ def main() -> None:
     model = ProtectedDinoPathDenoiser(
         base, 6, condition_dim, train["dino_global"].shape[-1], frames,
     ).to(device).train()
+    if args.resume:
+        resumed = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(resumed["model"])
     optimizer = torch.optim.AdamW(
         [parameter for parameter in model.parameters() if parameter.requires_grad],
         lr=args.lr, weight_decay=1e-4,
@@ -184,7 +196,9 @@ def main() -> None:
     half = args.batch // 2
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
     curve, best, stale = [], float("inf"), 0
-    started = time.time(); running = {"loss": 0.0, "x0": 0.0, "trajectory": 0.0}
+    started = time.time(); running = {
+        "loss": 0.0, "x0": 0.0, "trajectory": 0.0, "rigid_distill": 0.0,
+    }
     for step_index in range(1, args.steps + 1):
         si = soft_index[torch.randint(len(soft_index), (half,), generator=index_generator)]
         ri = rigid_index[torch.randint(len(rigid_index), (args.batch - half,), generator=index_generator)]
@@ -203,6 +217,13 @@ def main() -> None:
             batch["physics_boundary_mask"], batch["dino_global"],
         ).clamp(-6, 6)
         x0 = (prediction - clean).square().mean()
+        rigid = ~batch["is_soft"]
+        with torch.no_grad():
+            base_prediction = model.base(
+                noisy, diffusion_step, cond, batch["plane_features"],
+                batch["physics_boundary_mask"],
+            ).clamp(-6, 6)
+        rigid_distill = (prediction[rigid] - base_prediction[rigid]).square().mean()
         token = prediction * state["token_scale"].to(device) + state["token_mean"].to(device)
         com, rotation, _ = decode_boundary_chart(
             token, batch["observed_com"], batch["observed_rotation"], batch["radius"],
@@ -216,14 +237,17 @@ def main() -> None:
             + rotation_geodesic(rotation, batch["rotation"]).square()
         )
         trajectory = (trajectory * valid).sum() / valid.sum().clamp_min(1)
-        loss = x0 + args.trajectory_weight * trajectory
+        loss = (x0 + args.trajectory_weight * trajectory
+                + args.rigid_distill_weight * rigid_distill)
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimizer.step()
-        for key, value in {"loss": loss, "x0": x0, "trajectory": trajectory}.items():
+        for key, value in {"loss": loss, "x0": x0, "trajectory": trajectory,
+                           "rigid_distill": rigid_distill}.items():
             running[key] += float(value.detach())
         if step_index % args.check_every: continue
         metrics = validate(model, validation, state, abar, args.batch, args.samples, device)
-        objective = metrics["soft_x0"] + 0.5 * metrics["rigid_x0"]
+        objective = (metrics["soft_x0"] + 0.5 * metrics["rigid_x0"]
+                     + args.rigid_distill_weight * metrics["rigid_c1_deviation"])
         improved = objective < best - 2e-4
         if improved: best, stale = objective, 0
         else: stale += 1
@@ -240,7 +264,9 @@ def main() -> None:
             "condition_mean": state["condition_mean"].cpu(),
             "condition_scale": state["condition_scale"].cpu(),
             "dino_mean": dino_mean, "dino_scale": dino_scale,
-            "architecture": "protected_c1_direct_dino_path_residual_v1",
+            "architecture": ("protected_c1_direct_dino_path_distilled_v1"
+                             if args.rigid_distill_weight else
+                             "protected_c1_direct_dino_path_residual_v1"),
             "material_labels_are_inputs": False, "sealed_test_used": False,
         }
         torch.save(checkpoint, output.with_name(f"{output.stem}_step{step_index}.pt"))
