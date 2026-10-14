@@ -85,6 +85,7 @@ def main():
     parser.add_argument("--batch", type=int, default=32)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--temperature", type=float, default=0.5)
+    parser.add_argument("--rotation-weight", type=float, default=1.0)
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     train = torch.load(args.train_bank, map_location="cpu", weights_only=False)
     validation = torch.load(args.validation_bank, map_location="cpu", weights_only=False)
@@ -108,7 +109,8 @@ def main():
                 normalize_condition(batch["condition"], normalization), batch["plane_features"],
                 batch["plane_mask"], batch["candidate_token"], batch["physics_features"],
             )
-            quality = batch["rotation_error"] / rotation_scale + batch["com_rmse"] / com_scale
+            quality = (args.rotation_weight * batch["rotation_error"] / rotation_scale
+                       + batch["com_rmse"] / com_scale)
             admissible = batch["valid_candidate"] & (batch["physics_features"][..., 5] > 0.5)
             enough = admissible.sum(-1) >= 2
             target_mask = torch.where(enough[:, None], admissible, batch["valid_candidate"])
