@@ -53,6 +53,34 @@ def support_badness(support_margin, support_area, admissible):
     return 0.7 * (1 - depth_quality) + 0.3 * (1 - area_quality)
 
 
+def select_with_support_fallback(
+    support_valid, physics_valid, support_face, rest, score, minimum_votes=4,
+):
+    """Prefer support-valid samples; fall back only to old-valid samples.
+
+    This makes the compatibility path explicit.  An episode with no candidate
+    meeting the new polygon criterion is not discarded when it still has a
+    nonpenetrating, feasible, persistent-rest candidate under the old policy.
+    """
+    chosen, modes, votes, onset_bin = plurality_fallback_choice(
+        support_valid, support_face, rest, score, minimum_votes=minimum_votes,
+    )
+    has_support = support_valid.any(-1)
+    has_physics = physics_valid.any(-1)
+    for row in range(len(chosen)):
+        if bool(has_support[row]):
+            modes[row] = "support_approved" if modes[row] == "approved" else "support_plurality"
+            continue
+        if bool(has_physics[row]):
+            candidate_score = score[row].masked_fill(~physics_valid[row], torch.inf)
+            chosen[row] = candidate_score.argmin()
+            modes[row] = "small_support_fallback"
+            votes[row] = int(physics_valid[row].sum())
+        else:
+            modes[row] = "invalid_fallback"
+    return chosen, modes, votes, onset_bin
+
+
 def add_metrics(total, per_rotation, com, rotation, gap, feasible, speed, angle,
                 rest_speed, source, chosen, allowed, support_margin, support_area,
                 physics_valid, support_valid):
@@ -308,10 +336,15 @@ def main():
                 support_qualified = support_qualified & (
                     support_area >= args.minimum_support_area
                 )
-            chosen, modes, cluster_votes, onset_bin = plurality_fallback_choice(
-                support_qualified, support_face, rest_group, score, minimum_votes=4,
+            # New support criteria are the primary pool.  When that pool is
+            # empty, retain compatibility with the previous physics-valid
+            # selector and label the small-support fallback explicitly.
+            primary_support = support_valid & support_qualified
+            chosen, modes, cluster_votes, onset_bin = select_with_support_fallback(
+                primary_support, physics_valid, support_face, rest_group, score,
+                minimum_votes=4,
             )
-            allowed = support_qualified.sum(-1) >= 4
+            allowed = physics_valid.sum(-1) >= 4
             physics = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
                 gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
@@ -325,14 +358,17 @@ def main():
                     token.reshape(size, args.samples, frames, 6), physics,
                 )
                 admissible = valid_candidate & predicted_event
-                physics_z = masked_standardize(score, admissible)
+                selector_admissible = torch.where(
+                    support_valid.any(-1, keepdim=True), support_valid, admissible,
+                )
+                physics_z = masked_standardize(score, selector_admissible)
                 baseline_z = physics_z.gather(1, chosen[:, None])
-                trusted = admissible & (
+                trusted = selector_admissible & (
                     physics_z <= baseline_z + args.ranker_physics_margin
                 )
                 blended = (
                     (1 - args.ranker_alpha) * physics_z
-                    + args.ranker_alpha * masked_standardize(learned_energy, admissible)
+                    + args.ranker_alpha * masked_standardize(learned_energy, selector_admissible)
                 ).masked_fill(~trusted, torch.inf)
                 rank_choice = blended.argmin(-1)
                 chosen[allowed] = rank_choice[allowed]

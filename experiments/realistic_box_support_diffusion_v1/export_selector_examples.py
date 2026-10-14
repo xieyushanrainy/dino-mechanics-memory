@@ -17,13 +17,12 @@ from dino_mechanics_memory.model import centered_reference
 from experiments.diffusion_rigid_trace_v1.core import cosine_schedule
 from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import (
     kinematic_rest_mask,
-    plurality_fallback_choice,
 )
 from experiments.kubric_clearance_diffusion_v1.train import repeat
 from experiments.rotation_rigid_prior_twopass_v1.probes.stable_poses import enumerate_stable_poses
 
 from .core import decode_boundary_chart, plane_features, signed_plane_minimum
-from .evaluate import support_badness
+from .evaluate import select_with_support_fallback, support_badness
 from .model import initialize_protected_from_floor, sample_boundary_x0
 from .ranker import CandidateRanker
 from .train import prepare
@@ -223,10 +222,10 @@ def main() -> None:
             score = score + args.support_score_weight * support_badness(
                 support_margin, support_area, admissible,
             )
-            physics_choice, modes, votes, onset_bin = plurality_fallback_choice(
-                predicted_event, support_face, rest, score, minimum_votes=4,
+            physics_choice, modes, votes, onset_bin = select_with_support_fallback(
+                support_valid, admissible, support_face, rest, score, minimum_votes=4,
             )
-            allowed = predicted_event.sum(-1) >= 4
+            allowed = admissible.sum(-1) >= 4
             physics_features = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
                 gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
@@ -238,12 +237,17 @@ def main() -> None:
                 rank_condition, source["plane_features"], source["physics_boundary_mask"],
                 token.reshape(size, args.samples, frames, 6), physics_features,
             )
-            physics_z = masked_standardize(score, admissible)
+            selector_admissible = torch.where(
+                support_valid.any(-1, keepdim=True), support_valid, admissible,
+            )
+            physics_z = masked_standardize(score, selector_admissible)
             baseline_z = physics_z.gather(1, physics_choice[:, None])
-            trusted = admissible & (physics_z <= baseline_z + args.ranker_physics_margin)
+            trusted = selector_admissible & (
+                physics_z <= baseline_z + args.ranker_physics_margin
+            )
             blended = (
                 (1 - args.ranker_alpha) * physics_z
-                + args.ranker_alpha * masked_standardize(learned_energy, admissible)
+                + args.ranker_alpha * masked_standardize(learned_energy, selector_admissible)
             ).masked_fill(~trusted, torch.inf)
             ranker_choice = physics_choice.clone()
             ranker_choice[allowed] = blended.argmin(-1)[allowed]
