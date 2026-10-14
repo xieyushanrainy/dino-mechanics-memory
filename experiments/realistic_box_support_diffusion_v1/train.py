@@ -32,10 +32,61 @@ def normalized_condition(batch, state, device, plan):
     return torch.cat((base, plan), -1)
 
 
+def rest_motion_terms(com, batch):
+    """Learn the seated anti-slide behaviour inside the denoised trajectory.
+
+    This is the diffusion analogue of ``unified_contact_loss``'s successful
+    rest-velocity and late-drift terms.  It does not alter a rollout after
+    sampling: gradients act on the denoiser's clean trajectory estimate.
+    """
+    previous = torch.cat((batch["observed_com"][:, None], com[:, :-1]), 1)
+    velocity = (com - previous) / batch["radius"][:, None, None].clamp_min(1e-6)
+    rest = batch["physics_rest"] & batch["valid"]
+
+    # A plane can support gravity only when its inward normal has a positive
+    # vertical component.  The realistic corpus is Z-up; walls therefore do
+    # not masquerade as the surface that should arrest tangential sliding.
+    normal = torch.nn.functional.normalize(
+        batch["physics_boundary_normal"], dim=-1, eps=1e-8,
+    )
+    support_score = normal[..., 2].masked_fill(~batch["physics_boundary_mask"], -torch.inf)
+    support_index = support_score.argmax(-1)
+    support_normal = normal[
+        torch.arange(len(com), device=com.device), support_index,
+    ][:, None]
+    normal_velocity = (velocity * support_normal).sum(-1, keepdim=True) * support_normal
+    tangential_velocity = velocity - normal_velocity
+
+    rest_weight = rest[..., None].to(com.dtype)
+    divisor = rest_weight.sum().clamp_min(1)
+    tangent = torch.nn.functional.smooth_l1_loss(
+        tangential_velocity, torch.zeros_like(tangential_velocity),
+        reduction="none", beta=0.005,
+    )
+    tangent = (tangent * rest_weight).sum() / divisor
+
+    # Penalise accumulated creep, not only frame-local speed.  Anchor each
+    # episode at its first persistent rest frame and measure in-plane drift.
+    first = rest.to(torch.int64).argmax(-1)
+    anchor = com[torch.arange(len(com), device=com.device), first]
+    displacement = (com - anchor[:, None]) / batch["radius"][:, None, None].clamp_min(1e-6)
+    normal_displacement = (
+        (displacement * support_normal).sum(-1, keepdim=True) * support_normal
+    )
+    tangential_displacement = displacement - normal_displacement
+    drift = torch.nn.functional.smooth_l1_loss(
+        tangential_displacement, torch.zeros_like(tangential_displacement),
+        reduction="none", beta=0.01,
+    )
+    drift = (drift * rest_weight).sum() / divisor
+    return tangent, drift
+
+
 @torch.no_grad()
 def validation_objective(model, data, state, abar, batch_size, device):
     model.eval(); generator = torch.Generator(device=device).manual_seed(314159)
-    totals = {"x0": 0.0, "floor_x0": 0.0, "box_x0": 0.0, "box_gap": 0.0}
+    totals = {"x0": 0.0, "floor_x0": 0.0, "box_x0": 0.0, "box_gap": 0.0,
+              "box_rest_tangent": 0.0, "box_rest_drift": 0.0}
     counts = {"all": 0, "floor": 0, "box": 0}
     for start in range(0, len(data["token"]), batch_size):
         batch = {key: value[start:start + batch_size].to(device) for key, value in data.items()}
@@ -69,12 +120,19 @@ def validation_objective(model, data, state, abar, batch_size, device):
         if box.any():
             totals["box_x0"] += float(per[box].sum()); counts["box"] += int(box.sum())
             totals["box_gap"] += float(torch.relu(-gap[box]).amax(-1).sum())
+            tangent, drift = rest_motion_terms(
+                com[box], {key: value[box] for key, value in batch.items()},
+            )
+            totals["box_rest_tangent"] += float(tangent) * int(box.sum())
+            totals["box_rest_drift"] += float(drift) * int(box.sum())
     model.train()
     return {
         "validation_x0": totals["x0"] / counts["all"],
         "validation_floor_x0": totals["floor_x0"] / counts["floor"],
         "validation_box_x0": totals["box_x0"] / counts["box"],
         "validation_box_max_penetration": totals["box_gap"] / counts["box"],
+        "validation_box_rest_tangent": totals["box_rest_tangent"] / counts["box"],
+        "validation_box_rest_drift": totals["box_rest_drift"] / counts["box"],
     }
 
 
@@ -95,6 +153,8 @@ def main():
     parser.add_argument("--trajectory-weight", type=float, default=0.1)
     parser.add_argument("--contact-weight", type=float, default=0.2)
     parser.add_argument("--angular-weight", type=float, default=1.0)
+    parser.add_argument("--rest-tangent-weight", type=float, default=0.0)
+    parser.add_argument("--rest-drift-weight", type=float, default=0.0)
     parser.add_argument("--protected", action="store_true")
     parser.add_argument("--resume", default="")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
@@ -117,7 +177,9 @@ def main():
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
     curve, best, stale = [], float("inf"), 0
     started = time.time()
-    running = {key: 0.0 for key in ("loss", "x0", "trajectory", "contact", "angular")}
+    running = {key: 0.0 for key in (
+        "loss", "x0", "trajectory", "contact", "angular", "rest_tangent", "rest_drift",
+    )}
     for step_index in range(1, args.steps + 1):
         if args.protected:
             index = box_index[torch.randint(len(box_index), (args.batch,), generator=index_generator)]
@@ -164,12 +226,16 @@ def main():
         target_step = rotation_geodesic(target_previous, batch["rotation"])
         rest = batch["physics_rest"] & batch["valid"]
         angular = ((predicted_step - target_step).square() * rest).sum() / rest.sum().clamp_min(1)
+        rest_tangent, rest_drift = rest_motion_terms(com, batch)
         loss = (x0 + args.trajectory_weight * trajectory
-                + args.contact_weight * contact + args.angular_weight * angular)
+                + args.contact_weight * contact + args.angular_weight * angular
+                + args.rest_tangent_weight * rest_tangent
+                + args.rest_drift_weight * rest_drift)
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimizer.step()
         for key, value in {"loss": loss, "x0": x0, "trajectory": trajectory,
-                           "contact": contact, "angular": angular}.items():
+                           "contact": contact, "angular": angular,
+                           "rest_tangent": rest_tangent, "rest_drift": rest_drift}.items():
             running[key] += float(value.detach())
         if step_index % args.check_every:
             continue
