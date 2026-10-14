@@ -158,6 +158,11 @@ def main():
                         help="soft support badness weight; set 0 to reproduce the old selector")
     parser.add_argument("--support-depth-criterion", type=float, default=0.02)
     parser.add_argument("--support-area-criterion", type=float, default=0.05)
+    parser.add_argument(
+        "--selection-policy", choices=("c1-soft", "c2-support-first"),
+        default="c1-soft",
+        help="C1 softly scores support; C2 first restricts selection to support-valid samples.",
+    )
     args = parser.parse_args(); device = torch.device(args.device)
     if args.split == "test" and not args.acknowledge_sealed_test:
         raise ValueError("test evaluation requires --acknowledge-sealed-test")
@@ -336,15 +341,26 @@ def main():
                 support_qualified = support_qualified & (
                     support_area >= args.minimum_support_area
                 )
-            # New support criteria are the primary pool.  When that pool is
-            # empty, retain compatibility with the previous physics-valid
-            # selector and label the small-support fallback explicitly.
-            primary_support = support_valid & support_qualified
-            chosen, modes, cluster_votes, onset_bin = select_with_support_fallback(
-                primary_support, physics_valid, support_face, rest_group, score,
-                minimum_votes=4,
-            )
-            allowed = physics_valid.sum(-1) >= 4
+            if args.selection_policy == "c1-soft":
+                # Winning policy: support quality changes the score but does
+                # not remove an otherwise physics-valid hypothesis.
+                chosen, modes, cluster_votes, onset_bin = plurality_fallback_choice(
+                    support_qualified, support_face, rest_group, score, minimum_votes=4,
+                )
+                allowed = support_qualified.sum(-1) >= 4
+                selector_admissible = physics_valid
+            else:
+                # C2 ablation: support-valid hypotheses form the primary pool;
+                # fall back explicitly when the generator supplies none.
+                primary_support = support_valid & support_qualified
+                chosen, modes, cluster_votes, onset_bin = select_with_support_fallback(
+                    primary_support, physics_valid, support_face, rest_group, score,
+                    minimum_votes=4,
+                )
+                allowed = physics_valid.sum(-1) >= 4
+                selector_admissible = torch.where(
+                    support_valid.any(-1, keepdim=True), support_valid, physics_valid,
+                )
             physics = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
                 gap[..., -tail:].clamp_min(0).mean(-1), angle.amax(-1) / 180,
@@ -358,9 +374,8 @@ def main():
                     token.reshape(size, args.samples, frames, 6), physics,
                 )
                 admissible = valid_candidate & predicted_event
-                selector_admissible = torch.where(
-                    support_valid.any(-1, keepdim=True), support_valid, admissible,
-                )
+                if args.selection_policy == "c1-soft":
+                    selector_admissible = admissible
                 physics_z = masked_standardize(score, selector_admissible)
                 baseline_z = physics_z.gather(1, chosen[:, None])
                 trusted = selector_admissible & (
@@ -440,6 +455,7 @@ def main():
         "support_score_weight": args.support_score_weight,
         "support_depth_criterion": args.support_depth_criterion,
         "support_area_criterion": args.support_area_criterion,
+        "selection_policy": args.selection_policy,
         "sealed_test_used": args.split == "test", "fallback_counts": dict(fallback),
         "panels": {name: finalize(total) for name, total in panels.items()},
         "records": records,

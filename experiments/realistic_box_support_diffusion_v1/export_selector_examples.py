@@ -63,7 +63,7 @@ def main() -> None:
     parser.add_argument("--support-area-criterion", type=float, default=0.05)
     parser.add_argument(
         "--selection-policy", choices=("c1-soft", "c2-support-first"),
-        default="c2-support-first",
+        default="c1-soft",
         help="C1 softly scores support; C2 first restricts selection to support-valid samples.",
     )
     parser.add_argument("--device", default="mps")

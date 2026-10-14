@@ -23,6 +23,10 @@
 
 ## Rotation, plan v2/v3 (current)
 
+- `REALISTIC_RIGID_DIFFUSION_C1_WINNER_V1.md`: **selected realistic rigid
+  diffusion architecture.** Documents the B4 boundary-aware two-pass generator,
+  C1 soft-support consensus, exact deployable inputs/outputs, architecture
+  diagram, evidence for selecting C1 over C2, and current limitations.
 - `MECHANICS_DIFFUSION_RESULTS_V1.md`: learned-only contact/impulse diffusion
   probe with step-updated plane attention and the boundary GNN. Both oracle-
   contact architectures fail raw-path validity; the result isolates a missing
