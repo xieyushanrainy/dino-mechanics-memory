@@ -82,6 +82,62 @@ def rest_motion_terms(com, batch):
     return tangent, drift
 
 
+def support_stability_terms(
+    rotation, batch, active, directions=16, contact_band=0.02,
+    support_temperature=0.01, target_margin=0.02,
+):
+    """Differentiable support-polygon margin for diffusion training.
+
+    For each tangent direction ``u``, a COM-centred contact patch supports the
+    body only if ``max_i u·p_i >= 0``.  Requiring a small positive margin avoids
+    merely balancing on an edge.  A soft contact assignment and soft extremum
+    keep gradients flowing to rotation.  The caller activates this on null-plan
+    predictions, where rotation can still change the proposed support face.
+    """
+    normal = torch.nn.functional.normalize(
+        batch["physics_boundary_normal"], dim=-1, eps=1e-8,
+    )
+    support_score = normal[..., 2].masked_fill(~batch["physics_boundary_mask"], -torch.inf)
+    support_index = support_score.argmax(-1)
+    n = normal[torch.arange(len(rotation), device=rotation.device), support_index]
+
+    helper_x = torch.tensor([1.0, 0.0, 0.0], device=rotation.device, dtype=rotation.dtype)
+    helper_y = torch.tensor([0.0, 1.0, 0.0], device=rotation.device, dtype=rotation.dtype)
+    helper = helper_x.expand_as(n).clone()
+    helper = torch.where((n[:, :1].abs() > 0.9), helper_y.expand_as(n), helper)
+    tangent_u = torch.nn.functional.normalize(torch.cross(n, helper, dim=-1), dim=-1)
+    tangent_v = torch.cross(n, tangent_u, dim=-1)
+    theta = torch.arange(directions, device=rotation.device, dtype=rotation.dtype)
+    theta = theta * (2 * torch.pi / directions)
+    tangent_direction = (
+        tangent_u[:, None] * torch.cos(theta)[None, :, None]
+        + tangent_v[:, None] * torch.sin(theta)[None, :, None]
+    )
+
+    rotated = torch.einsum("bni,btij->btnj", batch["physics_reference"], rotation)
+    scaled = rotated / batch["radius"][:, None, None, None].clamp_min(1e-6)
+    height = torch.einsum("btnj,bj->btn", scaled, n)
+    relative_height = height - height.amin(-1, keepdim=True)
+    projection = torch.einsum("btnj,bkj->btnk", scaled, tangent_direction)
+
+    # Direction-dependent soft extremum over points near the support plane.
+    logits = projection / support_temperature
+    logits = logits - 0.5 * (relative_height[..., None] / contact_band).square()
+    weight = torch.softmax(logits, dim=2)
+    directional_support = (weight * projection).sum(2)
+    minimum_margin = directional_support.amin(-1)
+    penalty = torch.nn.functional.softplus(
+        (target_margin - directional_support) / support_temperature,
+    ) * support_temperature
+    frame_weight = active[..., None].to(rotation.dtype)
+    divisor = frame_weight.sum().clamp_min(1) * directions
+    loss = (penalty * frame_weight).sum() / divisor
+    active_count = active.sum().clamp_min(1)
+    unstable = ((minimum_margin < 0) & active).sum() / active_count
+    mean_margin = (minimum_margin * active).sum() / active_count
+    return loss, mean_margin.detach(), unstable.detach()
+
+
 @torch.no_grad()
 def validation_objective(model, data, state, abar, batch_size, device):
     model.eval(); generator = torch.Generator(device=device).manual_seed(314159)
@@ -155,6 +211,8 @@ def main():
     parser.add_argument("--angular-weight", type=float, default=1.0)
     parser.add_argument("--rest-tangent-weight", type=float, default=0.0)
     parser.add_argument("--rest-drift-weight", type=float, default=0.0)
+    parser.add_argument("--stability-weight", type=float, default=0.0)
+    parser.add_argument("--stability-margin", type=float, default=0.02)
     parser.add_argument("--protected", action="store_true")
     parser.add_argument("--resume", default="")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
@@ -179,6 +237,7 @@ def main():
     started = time.time()
     running = {key: 0.0 for key in (
         "loss", "x0", "trajectory", "contact", "angular", "rest_tangent", "rest_drift",
+        "stability", "support_margin", "support_unstable",
     )}
     for step_index in range(1, args.steps + 1):
         if args.protected:
@@ -227,15 +286,25 @@ def main():
         rest = batch["physics_rest"] & batch["valid"]
         angular = ((predicted_step - target_step).square() * rest).sum() / rest.sum().clamp_min(1)
         rest_tangent, rest_drift = rest_motion_terms(com, batch)
+        # The conditioned branch is already placed on a discrete support face
+        # by the native chart.  Train support-face proposal on the null branch,
+        # whose terminal rotation determines the deployable face choice.
+        stability_active = rest & dropped[:, None]
+        stability, support_margin, support_unstable = support_stability_terms(
+            rotation, batch, stability_active, target_margin=args.stability_margin,
+        )
         loss = (x0 + args.trajectory_weight * trajectory
                 + args.contact_weight * contact + args.angular_weight * angular
                 + args.rest_tangent_weight * rest_tangent
-                + args.rest_drift_weight * rest_drift)
+                + args.rest_drift_weight * rest_drift
+                + args.stability_weight * stability)
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimizer.step()
         for key, value in {"loss": loss, "x0": x0, "trajectory": trajectory,
                            "contact": contact, "angular": angular,
-                           "rest_tangent": rest_tangent, "rest_drift": rest_drift}.items():
+                           "rest_tangent": rest_tangent, "rest_drift": rest_drift,
+                           "stability": stability, "support_margin": support_margin,
+                           "support_unstable": support_unstable}.items():
             running[key] += float(value.detach())
         if step_index % args.check_every:
             continue

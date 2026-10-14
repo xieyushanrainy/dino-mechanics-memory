@@ -34,7 +34,7 @@ def accumulator():
 
 
 def add_metrics(total, per_rotation, com, rotation, gap, feasible, speed, angle,
-                rest_speed, source, chosen, allowed):
+                rest_speed, source, chosen, allowed, support_margin, support_area):
     batch = torch.arange(len(chosen), device=chosen.device)
     selected_gap = gap[batch, chosen]
     contact = source["physics_contact"] & source["valid"]
@@ -59,6 +59,12 @@ def add_metrics(total, per_rotation, com, rotation, gap, feasible, speed, angle,
         "selected_spike": spike.float(),
         "selected_terminal_gap": selected_gap[:, -1],
         "consensus_approved": allowed.float(),
+        "selected_support_margin": support_margin[batch, chosen],
+        "selected_support_area": support_area[batch, chosen],
+        "selected_weak_support": (
+            (support_margin[batch, chosen] > -0.02)
+            | (support_area[batch, chosen] < 0.05)
+        ).float(),
     }
     total["episodes"] += len(chosen)
     for key, value in values.items(): total[key] += float(value.sum())
@@ -89,6 +95,10 @@ def main():
     parser.add_argument("--ranker", default="")
     parser.add_argument("--ranker-alpha", type=float, default=0.5)
     parser.add_argument("--ranker-physics-margin", type=float, default=float("inf"))
+    parser.add_argument("--minimum-support-depth", type=float, default=0.0,
+                        help="require COM to lie this many radii inside the support polygon")
+    parser.add_argument("--minimum-support-area", type=float, default=0.0,
+                        help="minimum support-face area as a fraction of the largest face")
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     rows = payload[args.split]
@@ -170,6 +180,8 @@ def main():
             raw_rotation_group = raw_rotation.reshape(size, args.samples, frames, 3, 3)
             support_up = torch.zeros(size, args.samples, 3, device=device)
             support_face = torch.full((size, args.samples), -1, dtype=torch.long, device=device)
+            support_margin = torch.zeros(size, args.samples, device=device)
+            support_area = torch.zeros(size, args.samples, device=device)
             for local in range(size):
                 poses = [pose for pose in enumerate_stable_poses(
                     source_cpu["physics_reference"][local].numpy()) if pose["stable"]]
@@ -179,6 +191,14 @@ def main():
                 )
                 face = (raw_rotation_group[local, :, -1, :, 2] @ candidates.T).argmax(-1)
                 support_face[local] = face; support_up[local] = candidates[face]
+                margins = torch.tensor(
+                    [pose["margin"] for pose in poses], device=device, dtype=raw_rotation.dtype,
+                )
+                areas = torch.tensor(
+                    [pose["area"] for pose in poses], device=device, dtype=raw_rotation.dtype,
+                )
+                support_margin[local] = margins[face]
+                support_area[local] = areas[face]
             rest = kinematic_rest_mask(
                 raw_com, raw_rotation, raw_gap, batch["observed_com"],
                 batch["observed_rotation"], batch["radius"], 0.05, 10.0, 2,
@@ -236,10 +256,19 @@ def main():
             score = (speed[..., -tail:].mean(-1) + angle[..., -tail:].mean(-1) / 180
                      + gap[..., -tail:].clamp_min(0).mean(-1) + angle.amax(-1) / 180
                      + (~feasible).any(-1).float() * 100)
+            support_qualified = predicted_event
+            if args.minimum_support_depth > 0:
+                support_qualified = support_qualified & (
+                    support_margin <= -args.minimum_support_depth
+                )
+            if args.minimum_support_area > 0:
+                support_qualified = support_qualified & (
+                    support_area >= args.minimum_support_area
+                )
             chosen, modes, cluster_votes, onset_bin = plurality_fallback_choice(
-                predicted_event, support_face, rest_group, score, minimum_votes=4,
+                support_qualified, support_face, rest_group, score, minimum_votes=4,
             )
-            allowed = predicted_event.sum(-1) >= 4
+            allowed = support_qualified.sum(-1) >= 4
             valid_candidate = ~(gap < -1e-5).any(-1) & feasible.all(-1)
             physics = torch.stack((
                 speed[..., -tail:].mean(-1), angle[..., -tail:].mean(-1) / 180,
@@ -299,7 +328,7 @@ def main():
                 add_metrics(
                     panels[name], per_rotation[mask], com[mask], rotation[mask], gap[mask],
                     feasible[mask], speed[mask], angle[mask], None, subset,
-                    chosen[mask], allowed[mask],
+                    chosen[mask], allowed[mask], support_margin[mask], support_area[mask],
                 )
             for local in range(size):
                 records.append({
@@ -322,6 +351,8 @@ def main():
             args.ranker_physics_margin if args.ranker and math.isfinite(args.ranker_physics_margin)
             else None
         ),
+        "minimum_support_depth": args.minimum_support_depth,
+        "minimum_support_area": args.minimum_support_area,
         "sealed_test_used": False, "fallback_counts": dict(fallback),
         "panels": {name: finalize(total) for name, total in panels.items()},
         "records": records,
