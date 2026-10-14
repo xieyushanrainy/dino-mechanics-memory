@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export matched physics-consensus and trusted-ranker validation trajectories."""
+"""Export matched ground-truth, physics-consensus and trusted-ranker trajectories."""
 from __future__ import annotations
 
 import argparse
@@ -49,6 +49,8 @@ def main() -> None:
     parser.add_argument("--dataset", default="new_datasets")
     parser.add_argument("--output", required=True)
     parser.add_argument("--rows", type=parse_rows, required=True)
+    parser.add_argument("--split", choices=("validation", "test"), default="validation")
+    parser.add_argument("--acknowledge-sealed-test", action="store_true")
     parser.add_argument("--box-scale", type=float, default=1.0)
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--seed", type=int, default=1042)
@@ -57,10 +59,12 @@ def main() -> None:
     parser.add_argument("--ranker-physics-margin", type=float, default=0.05)
     parser.add_argument("--device", default="mps")
     args = parser.parse_args()
+    if args.split == "test" and not args.acknowledge_sealed_test:
+        raise ValueError("test rendering requires --acknowledge-sealed-test")
 
     device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
-    rows = payload["validation"]
+    rows = payload[args.split]
     validation = prepare(rows)
     if min(args.rows) < 0 or max(args.rows) >= len(rows):
         raise ValueError(f"row outside [0, {len(rows) - 1}]")
@@ -235,7 +239,8 @@ def main() -> None:
                 }
 
     source_pool = dataset(
-        args.dataset, load_manifest(args.manifest), "validation", families=("rigid",), seed=42,
+        args.dataset, load_manifest(args.manifest), args.split, families=("rigid",), seed=42,
+        allow_sealed_test=args.split == "test",
     )
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -266,8 +271,18 @@ def main() -> None:
             "source_rollout": int(source_row["rollout"]), "box_scale": args.box_scale,
             "samples": args.samples, "seed": args.seed, "selection_mode": result["selection_mode"],
             "consensus_votes": result["votes"], "oracle_assisted_inference": False,
+            "split": args.split, "sealed_test_used": args.split == "test",
             "selectors": {},
         }
+        ground_truth = torch.cat((prefix, sample["target"]), 0)[None]
+        ground_truth_path = directory / "ground_truth.npz"
+        np.savez_compressed(
+            ground_truth_path,
+            point_positions=ground_truth.numpy().astype(np.float32, copy=False),
+            point_active=active[None].numpy(),
+            times=np.arange(ground_truth.shape[1], dtype=np.float32) * float(sample["dt"]),
+        )
+        record["ground_truth"] = str(ground_truth_path)
         for label, choice in (
             ("physics_consensus", result["physics_choice"]),
             ("learned_ranker", result["ranker_choice"]),
