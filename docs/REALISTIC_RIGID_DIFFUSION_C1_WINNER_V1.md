@@ -1,8 +1,8 @@
-# Selected realistic rigid diffusion model: B4 + C1
+# Winning rigid-only model: B4 + C1
 
 ## Decision
 
-The selected rigid-diffusion deployment is:
+The selected rigid-only deployment is:
 
 ```text
 B4 step-500 boundary-aware diffusion generator
@@ -14,11 +14,43 @@ floor/box experiments.  C1 and C2 are not separately trained generators: they
 select from the same B4 candidate distribution.  C1 wins because it improves
 support quality without C2's large rotation and temporal-spike regressions.
 
+This decision applies to the project's **single rigid-object path**.  It does
+not cover deformable materials or object-object interaction.  Unless a later
+experiment explicitly supersedes this decision, “the rigid model” means the B4
+generator with C1 selection documented here.
+
 The selected checkpoint is
 `runs/realistic_box_support_diffusion_v1/B4_rest_motion_step500.pt`.  Ordinary
 evaluation now defaults to `--selection-policy c1-soft`; C2 remains available
 as `--selection-policy c2-support-first` when support validity is a hard product
 preference.
+
+## Plain-language summary
+
+The model observes two point-cloud frames and generates 16 possible futures for
+the object's centre of mass and rotation.  A first diffusion pass proposes how
+the object may move and settle.  From that proposal, inference estimates a
+**resting-mode guide**: the likely resting face, whether the object settles, and
+the approximate settling time.  The same diffusion network runs a second time
+conditioned on that guide to generate a complete future.
+
+The diffusion output is expressed as small rotation changes and movement
+relative to the supplied floor and walls.  A deterministic, differentiable
+**geometry-aware coordinate conversion** maps those values into world-space COM
+positions and rotations.  It recalculates the object's extent after every
+rotation, so the generated clearance is interpreted using the current object
+shape and orientation.  This is a representation conversion, not a learned
+contact simulator.
+
+C1 then ranks the 16 decoded futures using persistent rest, penetration,
+floating, terminal motion, temporal spikes and support quality.  It returns the
+highest-scoring physically plausible trajectory.  No ground-truth future is
+used during deployment.
+
+The frozen V5 GNN trunk was itself trained with the floor/box boundary data.  It
+therefore supplies a boundary-aware physical prior, not merely a generic visual
+feature.  Its deterministic COM and Kabsch rotation outputs are discarded; only
+its pooled hidden representation conditions diffusion.
 
 ## Architecture at a glance
 
