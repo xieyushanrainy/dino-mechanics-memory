@@ -47,6 +47,8 @@ report both soft-body improvement and rigid-path regression.
     contact anchor, and local boundary normal into every latent denoising step.
 15. **E8d — oracle-contact ablation.** Replace predicted contact with recorded
     contact identity/timing/normal to measure the maximum available signal.
+16. **E8e — contact-relative physics losses.** Fine-tune predicted-contact
+    diffusion with soft inward-compression and event-amplitude objectives.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -89,6 +91,10 @@ sealed until an architecture has been selected on validation.
   0.125/0.186 and best-of-4 RMSE to 0.01630.  Contact is predictive, but the
   remaining gap to the 0.774 reconstruction ceiling shows that contact alone
   does not identify material-dependent deformation propagation.
+- **E8e physical improvement, balanced rejection:** contact-normal compression
+  improves 47% and contact-frame amplitude 24% without inference correction,
+  but RMSE, rigid leakage, and penetration regress.  Keep the loss finding, not
+  the checkpoint, as the path forward.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

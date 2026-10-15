@@ -120,3 +120,21 @@ geometry), or learn a validation-only plausibility/ranking objective that does
 not use the recorded future. More loss reweighting, coordinate changes, or
 normalization sweeps are unlikely to solve the missing information. Continue
 to validate with full reverse samples, not only random-timestep reconstruction.
+
+## Contact-centred follow-up (E8)
+
+E8a--E8e tested the contact representation suggested by the historical
+deformation bank.  A contact-centred autoencoder preserved the representation
+ceiling (0.774 direction), and a learned clean-path contact head reached 0.868
+F1.  Predicted contact did not improve full reverse diffusion because a sampled
+rotation commonly chooses a different canonical contact face from the recorded
+future.  Oracle contact nevertheless raised first/best-of-four direction from
+0.043/0.113 to 0.125/0.186, proving that contact is a meaningful missing
+condition.  Soft contact-normal compression losses increased generated contact
+compression by 47%, but worsened balanced spatial and rigid metrics.
+
+Retain E1b for mixed rigid/soft paths, E5 as the balanced point-deformation
+research checkpoint, and E7b as the compact generative reference.  Retain E8d
+as diagnostic evidence and E8e as a learned-physics loss result; neither is a
+deployable replacement.  A future model should diffuse explicit normal and
+tangential contact coefficients jointly with a residual propagation latent.
