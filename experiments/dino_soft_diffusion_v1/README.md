@@ -43,6 +43,8 @@ report both soft-body improvement and rigid-path regression.
     contact normal, without deformation-bank retrieval.
 13. **E8b — predicted contact.** Learn surface-contact identity and timing from
     path geometry and DINO, then feed the prediction to the frozen E8a decoder.
+14. **E8c — contact-conditioned latent diffusion.** Feed predicted activation,
+    contact anchor, and local boundary normal into every latent denoising step.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -77,6 +79,10 @@ sealed until an architecture has been selected on validation.
 - **E8b feasibility:** under a teacher-forced clean path, learned contact reaches
   0.868 F1 and retains 0.756 deformation direction with 0.00053 rigid leakage.
   Proceed to full reverse latent diffusion with predicted contact.
+- **Rejected:** E8c does not improve full reverse generation over E7b.  Its
+  first/best-of-4 direction is 0.040/0.100 versus E7b's 0.043/0.113, with worse
+  rigid leakage.  An oracle-contact diffusion ablation is required before
+  deciding whether contact or hidden propagation mode is the bottleneck.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

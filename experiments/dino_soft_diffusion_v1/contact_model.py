@@ -121,6 +121,36 @@ class ContactPatchPredictor(nn.Module):
         return weight, active, active_logit, gap
 
 
+class ContactLatentDenoiser(nn.Module):
+    """Denoise compact deformation while seeing contact in every frame."""
+
+    def __init__(self, latent_dim: int, condition_dim: int, frames: int,
+                 width: int = 128, blocks: int = 5):
+        super().__init__()
+        from experiments.diffusion_rigid_trace_v1.core import timestep_embedding
+        self._timestep_embedding = timestep_embedding
+        self.width = width
+        self.frame = nn.Parameter(torch.randn(1, width, frames) * 0.02)
+        # latent + clean path + active/anchor/local normal
+        self.input = nn.Conv1d(latent_dim + 6 + 7, width, 3, padding=1)
+        self.condition = nn.Sequential(
+            nn.Linear(condition_dim + width, width), nn.SiLU(), nn.Linear(width, width),
+        )
+        self.blocks = nn.ModuleList(ResidualBlock(width, width) for _ in range(blocks))
+        self.output = nn.Sequential(
+            nn.GroupNorm(8, width), nn.SiLU(), nn.Conv1d(width, latent_dim, 3, padding=1),
+        )
+
+    def forward(self, noisy_latent, clean_path, contact_sequence, step, condition):
+        time = self._timestep_embedding(step, self.width).to(noisy_latent.dtype)
+        context = self.condition(torch.cat((condition, time), -1))
+        x = torch.cat((noisy_latent, clean_path, contact_sequence), -1).transpose(1, 2)
+        x = self.input(x) + self.frame
+        for block in self.blocks:
+            x = block(x, context)
+        return self.output(x).transpose(1, 2)
+
+
 class ContactDeformationAutoencoder(nn.Module):
     """Compact trajectory latent decoded in a contact-centred coordinate frame."""
 

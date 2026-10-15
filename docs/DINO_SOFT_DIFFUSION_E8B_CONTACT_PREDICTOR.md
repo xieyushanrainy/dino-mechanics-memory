@@ -21,6 +21,11 @@ activation.  Supervision is the E8a geometry-derived patch and the dataset's
 contact label.  The frozen E8a decoder consumes only the predicted patch at
 validation time.
 
+The predictor's point mask is the observed point-cloud mask repeated over time;
+future target-point validity is not an input.  A corrected 1,000-step rerun was
+numerically unchanged at the reported precision (direction 0.755784 versus
+0.755784, F1 0.867694 versus 0.867694).
+
 This experiment is teacher-forced on the recorded clean path.  It removes
 oracle contact, but does not yet test contact prediction under a generated
 diffusion path.
@@ -59,4 +64,4 @@ reconstruction—will determine whether contact makes deformation direction
 identifiable from terminal noise.
 
 Checkpoint:
-`runs/dino_soft_diffusion_v1/E8b_contact_predictor_best.pt`
+`runs/dino_soft_diffusion_v1/E8b_observed_mask_contact_predictor_best.pt`

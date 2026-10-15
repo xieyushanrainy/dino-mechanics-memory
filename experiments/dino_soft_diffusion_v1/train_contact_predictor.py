@@ -30,7 +30,8 @@ def losses_and_metrics(predictor, autoencoder, batch, clean_path, scale):
     weight, active, active_logit, _ = predictor(
         clean_path, batch["point_reference"], batch["point_dino"], batch["point_valid"],
         batch["dino_global"], batch["com"], batch["rotation"], batch["radius"],
-        batch["physics_boundary_point"], batch["target_point_valid"],
+        batch["physics_boundary_point"],
+        batch["point_valid"][:, None].expand_as(batch["target_point_valid"]),
     )
     target_active = (batch["physics_contact"] & batch["valid"]).float()
     valid_frame = batch["valid"].float()
