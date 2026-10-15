@@ -31,6 +31,9 @@ report both soft-body improvement and rigid-path regression.
 8. **E7a — compact deformation autoencoder.** Test whether one continuous
    trajectory latent can represent a coherent deformation mode before trying
    to generate that latent from noise.
+9. **E7b — compact latent diffusion.** Freeze E7a and diffuse its trajectory
+   latent jointly with the protected E1b path, then audit complete reverse
+   samples and a path-first sampling ablation.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -49,6 +52,10 @@ sealed until an architecture has been selected on validation.
   soft deformation with 0.782 direction cosine and 0.00068-radii rigid false
   deformation. This authorizes the E7b latent-diffusion experiment; it is not
   itself a generative result.
+- **E7b partial result:** best-of-4 direction improves to 0.113 and spatial
+  error, rigid leakage, and penetration all improve over E5, but first-sample
+  direction remains 0.043 and amplitude is too low. Path-first sampling does
+  not resolve the gap.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

@@ -5,6 +5,8 @@ from torch import nn
 
 from experiments.diffusion_rigid_trace_v1.core import ResidualBlock, timestep_embedding
 
+from .model import ProtectedDinoPathDenoiser
+
 
 class DeformationAutoencoder(nn.Module):
     """Compact trajectory latent with a continuous point-conditioned decoder."""
@@ -100,3 +102,90 @@ class LatentDenoiser(nn.Module):
         for block in self.blocks:
             x = block(x, context)
         return self.output(x).transpose(1, 2)
+
+
+class JointPathLatentDiffusion(nn.Module):
+    """Protected E1b path plus a coherent DINO-conditioned deformation latent."""
+
+    def __init__(self, path: ProtectedDinoPathDenoiser, latent_dim: int,
+                 condition_dim: int, frames: int):
+        super().__init__()
+        self.path = path
+        self.dino = nn.Sequential(
+            nn.LayerNorm(768), nn.Linear(768, 128), nn.SiLU(), nn.Linear(128, 64),
+        )
+        self.latent = LatentDenoiser(latent_dim, condition_dim + 64, frames)
+        for parameter in self.path.parameters():
+            parameter.requires_grad_(False)
+
+    def forward(self, noisy_path, noisy_latent, step, condition,
+                plane_token, plane_mask, dino_global):
+        with torch.no_grad():
+            clean_path = self.path(
+                noisy_path, step, condition, plane_token, plane_mask, dino_global,
+            ).clamp(-6, 6)
+        visual = self.dino(dino_global)
+        clean_latent = self.latent(
+            noisy_latent, clean_path, step, torch.cat((condition, visual), -1),
+        )
+        return clean_path, clean_latent
+
+
+@torch.no_grad()
+def sample_path_latent(model, abar, inputs, path_shape, latent_shape, generator):
+    path = torch.randn(path_shape, device=inputs["condition"].device, generator=generator)
+    latent = torch.randn(latent_shape, device=path.device, generator=generator)
+    for index in range(len(abar) - 1, -1, -1):
+        step = torch.full((path_shape[0],), index, device=path.device, dtype=torch.long)
+        clean_path, clean_latent = model(path, latent, step, **inputs)
+        clean_path = clean_path.clamp(-6, 6)
+        clean_latent = clean_latent.clamp(-6, 6)
+        a = abar[index]
+        path_epsilon = (path - torch.sqrt(a) * clean_path) / torch.sqrt(1 - a).clamp_min(1e-6)
+        latent_epsilon = (latent - torch.sqrt(a) * clean_latent) / torch.sqrt(1 - a).clamp_min(1e-6)
+        if index:
+            path = torch.sqrt(abar[index - 1]) * clean_path + torch.sqrt(
+                1 - abar[index - 1]
+            ) * path_epsilon
+            latent = torch.sqrt(abar[index - 1]) * clean_latent + torch.sqrt(
+                1 - abar[index - 1]
+            ) * latent_epsilon
+        else:
+            path, latent = clean_path, clean_latent
+    return path, latent
+
+
+@torch.no_grad()
+def sample_sequential_latent(model, abar, inputs, path_shape, latent_shape, generator):
+    """Generate the path first, then diffuse deformation against a fixed path."""
+    path = torch.randn(path_shape, device=inputs["condition"].device, generator=generator)
+    for index in range(len(abar) - 1, -1, -1):
+        step = torch.full((path_shape[0],), index, device=path.device, dtype=torch.long)
+        clean_path = model.path(
+            path, step, inputs["condition"], inputs["plane_token"],
+            inputs["plane_mask"], inputs["dino_global"],
+        ).clamp(-6, 6)
+        a = abar[index]
+        epsilon = (path - torch.sqrt(a) * clean_path) / torch.sqrt(1 - a).clamp_min(1e-6)
+        if index:
+            path = torch.sqrt(abar[index - 1]) * clean_path + torch.sqrt(
+                1 - abar[index - 1]
+            ) * epsilon
+        else:
+            path = clean_path
+
+    latent = torch.randn(latent_shape, device=path.device, generator=generator)
+    visual = model.dino(inputs["dino_global"])
+    latent_condition = torch.cat((inputs["condition"], visual), -1)
+    for index in range(len(abar) - 1, -1, -1):
+        step = torch.full((latent_shape[0],), index, device=path.device, dtype=torch.long)
+        clean_latent = model.latent(latent, path, step, latent_condition).clamp(-6, 6)
+        a = abar[index]
+        epsilon = (latent - torch.sqrt(a) * clean_latent) / torch.sqrt(1 - a).clamp_min(1e-6)
+        if index:
+            latent = torch.sqrt(abar[index - 1]) * clean_latent + torch.sqrt(
+                1 - abar[index - 1]
+            ) * epsilon
+        else:
+            latent = clean_latent
+    return path, latent
