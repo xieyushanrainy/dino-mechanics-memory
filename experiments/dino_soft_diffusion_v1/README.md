@@ -18,6 +18,9 @@ report both soft-body improvement and rigid-path regression.
 3. **E2 — joint path/deformation diffusion.** Diffuse path tokens and compact
    deformation tokens together, then decode deformation with an implicit
    point-conditioned field.  There is no material gate or retrieval bank.
+4. **E3 — high-noise generative refinement.** Correct the gap between ordinary
+   denoising validation and full reverse sampling by emphasizing the initial,
+   near-pure-noise diffusion steps.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
