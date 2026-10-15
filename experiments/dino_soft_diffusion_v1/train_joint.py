@@ -164,6 +164,7 @@ def main():
     parser.add_argument("--resume", default="")
     parser.add_argument("--high-noise-fraction", type=float, default=0.0)
     parser.add_argument("--high-noise-start", type=int, default=20)
+    parser.add_argument("--clean-path-condition", action="store_true")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare_joint(payload["train"]), prepare_joint(payload["validation"])
@@ -182,7 +183,9 @@ def main():
         base, 6, condition_dim, train["dino_global"].shape[-1], frames,
     ).to(device)
     path.load_state_dict(path_state["model"])
-    model = JointPathDeformationDiffusion(path, condition_dim).to(device).train()
+    model = JointPathDeformationDiffusion(
+        path, condition_dim, clean_path_condition=args.clean_path_condition,
+    ).to(device).train()
     if args.resume:
         resumed = torch.load(args.resume, map_location=device, weights_only=False)
         model.load_state_dict(resumed["model"])
@@ -329,7 +332,10 @@ def main():
             "condition_scale": state["condition_scale"].cpu(),
             "dino_mean": path_state["dino_mean"], "dino_scale": path_state["dino_scale"],
             "deformation_scale": deformation_scale,
-            "architecture": "joint_path_point_deformation_diffusion_v1",
+            "architecture": ("joint_clean_path_point_deformation_diffusion_v2"
+                             if args.clean_path_condition else
+                             "joint_path_point_deformation_diffusion_v1"),
+            "clean_path_condition": args.clean_path_condition,
             "material_labels_are_inputs": False, "deformation_bank": False,
             "sealed_test_used": False,
         }

@@ -64,7 +64,10 @@ def main():
         base, 6, condition_dim, validation["dino_global"].shape[-1], frames,
     ).to(device)
     path.load_state_dict(path_state["model"])
-    model = JointPathDeformationDiffusion(path, condition_dim).to(device)
+    model = JointPathDeformationDiffusion(
+        path, condition_dim,
+        clean_path_condition=bool(checkpoint.get("clean_path_condition", False)),
+    ).to(device)
     model.load_state_dict(checkpoint["model"]); model.eval()
     deformation_scale = checkpoint["deformation_scale"].to(device)
     _, abar = cosine_schedule(30, device)

@@ -59,9 +59,11 @@ class PointDeformationDenoiser(nn.Module):
 class JointPathDeformationDiffusion(nn.Module):
     """One reverse process for material-dependent path and deformation."""
 
-    def __init__(self, path: ProtectedDinoPathDenoiser, condition_dim: int):
+    def __init__(self, path: ProtectedDinoPathDenoiser, condition_dim: int,
+                 clean_path_condition: bool = False):
         super().__init__()
         self.path = path
+        self.clean_path_condition = bool(clean_path_condition)
         # A separate projection prevents the new point-field objective from
         # destabilizing E1b's already learned path conditioner.
         self.deformation_dino = nn.Sequential(
@@ -80,7 +82,9 @@ class JointPathDeformationDiffusion(nn.Module):
         )
         global_dino = self.deformation_dino(dino_global)
         deformation, pooled = self.deformation(
-            noisy_deformation, noisy_path, step,
+            noisy_deformation,
+            path if self.clean_path_condition else noisy_path,
+            step,
             torch.cat((condition, global_dino), -1), point_reference,
             point_dino, point_valid,
         )
