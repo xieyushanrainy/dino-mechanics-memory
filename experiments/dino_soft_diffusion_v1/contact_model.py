@@ -46,6 +46,81 @@ def oracle_floor_contact_features(batch, patch_temperature: float = 0.08):
     return feature, profile, normal, weight, gap
 
 
+def contact_features_from_prediction(reference, rotation, weight, active):
+    """Convert predicted contact probabilities into decoder features."""
+    anchor = torch.einsum("btn,bni->bti", weight, reference.float())
+    delta = reference[:, None].float() - anchor[:, :, None]
+    distance = torch.linalg.vector_norm(delta, dim=-1, keepdim=True)
+    profile = torch.exp(-0.5 * (distance / 0.45).square()) * active[..., None, None]
+    world_normal = rotation.new_zeros(*rotation.shape[:2], 3)
+    world_normal[..., 2] = 1
+    local_normal = torch.einsum("bti,btji->btj", world_normal, rotation.float())
+    normal = local_normal[:, :, None].expand(-1, -1, reference.shape[1], -1)
+    feature = torch.cat((
+        weight[..., None] * reference.shape[1], delta, distance, normal,
+        active[..., None, None].expand(-1, -1, reference.shape[1], -1),
+    ), -1)
+    return feature, profile, normal
+
+
+class ContactPatchPredictor(nn.Module):
+    """Predict contact timing and a soft surface patch from deployable inputs."""
+
+    def __init__(self, dino_width: int = 16, global_width: int = 32, hidden: int = 96):
+        super().__init__()
+        self.point_dino = nn.Sequential(
+            nn.LayerNorm(384), nn.Linear(384, 48), nn.SiLU(), nn.Linear(48, dino_width),
+        )
+        self.global_dino = nn.Sequential(
+            nn.LayerNorm(768), nn.Linear(768, 64), nn.SiLU(), nn.Linear(64, global_width),
+        )
+        point_dim = 3 + dino_width + 2 + 3 + 6 + global_width + 1
+        self.point_head = nn.Sequential(
+            nn.Linear(point_dim, hidden), nn.SiLU(), nn.Linear(hidden, hidden),
+            nn.SiLU(), nn.Linear(hidden, 1),
+        )
+        self.active_head = nn.Sequential(
+            nn.Linear(6 + global_width + 3, hidden), nn.SiLU(),
+            nn.Linear(hidden, hidden), nn.SiLU(), nn.Linear(hidden, 1),
+        )
+
+    def forward(self, clean_path, reference, point_dino, point_valid, dino_global,
+                com, rotation, radius, boundary_point, target_valid):
+        batch, frames, _ = clean_path.shape; points = reference.shape[1]
+        canonical = reference[:, None].float() * radius[:, None, None, None]
+        rigid = com[:, :, None].float() + torch.einsum(
+            "btni,btij->btnj", canonical, rotation.float(),
+        )
+        floor = boundary_point[:, :1, 2].float()
+        gap = (rigid[..., 2] - floor[:, None]) / radius[:, None, None].clamp_min(1e-6)
+        mask = point_valid[:, None] & target_valid
+        minimum = gap.masked_fill(~mask, torch.inf).amin(-1, keepdim=True)
+        relative = (gap - minimum).clamp_min(0)
+        world_normal = rotation.new_zeros(*rotation.shape[:2], 3); world_normal[..., 2] = 1
+        local_normal = torch.einsum("bti,btji->btj", world_normal, rotation.float())
+        visual = self.point_dino(point_dino.float())[:, None].expand(-1, frames, -1, -1)
+        global_visual = self.global_dino(dino_global.float())[:, None, None].expand(-1, frames, points, -1)
+        path = clean_path[:, :, None].expand(-1, -1, points, -1)
+        ref = reference[:, None].float().expand(-1, frames, -1, -1)
+        normal = local_normal[:, :, None].expand(-1, -1, points, -1)
+        time = torch.linspace(0, 1, frames, device=clean_path.device, dtype=clean_path.dtype)
+        time = time[None, :, None, None].expand(batch, -1, points, -1)
+        logits = self.point_head(torch.cat((
+            ref, visual, gap[..., None], relative[..., None], normal, path,
+            global_visual, time,
+        ), -1)).squeeze(-1).masked_fill(~mask, -1e4)
+        weight = torch.softmax(logits, -1)
+        approach = torch.diff(minimum.squeeze(-1), dim=1, prepend=minimum[:, :1, 0])
+        active_input = torch.cat((
+            clean_path, self.global_dino(dino_global.float())[:, None].expand(-1, frames, -1),
+            minimum, approach[..., None],
+            time[:, :, 0],
+        ), -1)
+        active_logit = self.active_head(active_input).squeeze(-1)
+        active = torch.sigmoid(active_logit) * target_valid.any(-1)
+        return weight, active, active_logit, gap
+
+
 class ContactDeformationAutoencoder(nn.Module):
     """Compact trajectory latent decoded in a contact-centred coordinate frame."""
 

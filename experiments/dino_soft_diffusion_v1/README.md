@@ -41,6 +41,8 @@ report both soft-body improvement and rigid-path regression.
 12. **E8a — contact-centred representation.** Decode the compact deformation
     latent using an oracle surface contact patch and rotation-dependent local
     contact normal, without deformation-bank retrieval.
+13. **E8b — predicted contact.** Learn surface-contact identity and timing from
+    path geometry and DINO, then feed the prediction to the frozen E8a decoder.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -72,6 +74,9 @@ sealed until an architecture has been selected on validation.
   quality (0.774 direction cosine, 0.00976 RMSE) and reduce rigid leakage, but
   do not raise the target-derived representation ceiling.  Contact is retained
   as conditioning; a hard maximum-deformation-at-contact rule is rejected.
+- **E8b feasibility:** under a teacher-forced clean path, learned contact reaches
+  0.868 F1 and retains 0.756 deformation direction with 0.00053 rigid leakage.
+  Proceed to full reverse latent diffusion with predicted contact.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
