@@ -7,10 +7,13 @@ to produce different rigid and soft path dynamics without a material gate or
 a deformation-retrieval bank. The strongest result is E1b: it learns soft
 rebound while preserving the established C1 rigid trajectory prior.
 
-The same conclusion does not yet extend to detailed point deformation. E5 is
-the best balanced deformation checkpoint: it predicts deformation magnitude,
-mostly leaves rigid objects undeformed, and rarely penetrates the floor, but
-full reverse samples do not recover a coherent spatial deformation direction.
+The same conclusion does not yet fully extend to detailed point deformation.
+E5 is the best balanced deformation checkpoint: it predicts deformation
+magnitude, mostly leaves rigid objects undeformed, and rarely penetrates the
+floor, but full reverse samples do not recover a coherent spatial deformation
+direction. E7 proves that a compact learned latent can represent the missing
+spatial mode and improves best-of-four candidate diversity, but the conditional
+diffusion process still cannot reliably select that mode from observation.
 
 All model selection and audits used the UID-disjoint validation split. The
 test split remains sealed.
@@ -96,16 +99,24 @@ Checkpoint:
   penetration, but does not resolve the spatial mode.
 - World-frame deformation targets are worse than canonical object-frame
   targets overall; E6 is rejected.
+- A compact 24-channel-per-frame latent can reconstruct validation deformation
+  with 0.782 direction cosine, so decoder capacity is not the main bottleneck.
+- Diffusing that latent improves best-of-4 direction from 0.057 to 0.113 and
+  reduces spatial error, rigid leakage, and penetration, but first-sample
+  direction remains about 0.043 and amplitude is too low.
+- Path-first sampling, velocity prediction, and per-frame latent normalization
+  do not close the gap.
 
 ## Recommendation
 
 Retain E1b as the path result and E5 as a documented deformation research
 checkpoint. Do not present E5 as a solved deformation generator.
 
-The next deformation experiment should reduce the high-dimensional reverse
-problem before adding more losses: learn a compact continuous deformation
-latent from the complete trajectory, diffuse that latent jointly with the
-path, and decode it with point coordinates and DINO. This would remain a
-learned, bank-free model while allowing one global sample to select a coherent
-deformation mode shared by all points. Validate it using full reverse samples,
-not only random-timestep reconstruction.
+The compact-latent experiment has now isolated the remaining problem as
+conditional mode inference rather than decoder capacity. The next experiment
+should add observation evidence that is predictive of deformation direction
+(for example local image features aligned to visible surface points and impact
+geometry), or learn a validation-only plausibility/ranking objective that does
+not use the recorded future. More loss reweighting, coordinate changes, or
+normalization sweeps are unlikely to solve the missing information. Continue
+to validate with full reverse samples, not only random-timestep reconstruction.

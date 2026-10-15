@@ -108,6 +108,8 @@ def main():
     parser.add_argument("--patience", type=int, default=3)
     parser.add_argument("--high-noise-fraction", type=float, default=0.6)
     parser.add_argument("--prediction-type", choices=("x0", "v"), default="x0")
+    parser.add_argument("--latent-normalization", choices=("global", "per_frame"),
+                        default="global")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
 
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
@@ -123,8 +125,12 @@ def main():
     deformation_scale = ae_state["deformation_scale"].to(device)
     encoded_train = encode_all(autoencoder, train, state, deformation_scale, args.batch, device)
     encoded_validation = encode_all(autoencoder, validation, state, deformation_scale, args.batch, device)
-    latent_mean = encoded_train.mean((0, 1), keepdim=True).to(device)
-    latent_scale = encoded_train.std((0, 1), keepdim=True).clamp_min(0.05).to(device)
+    if args.latent_normalization == "per_frame":
+        latent_mean = encoded_train.mean(0, keepdim=True).to(device)
+        latent_scale = encoded_train.std(0, keepdim=True).clamp_min(0.05).to(device)
+    else:
+        latent_mean = encoded_train.mean((0, 1), keepdim=True).to(device)
+        latent_scale = encoded_train.std((0, 1), keepdim=True).clamp_min(0.05).to(device)
 
     frames = train["token"].shape[1]; condition_dim = train["condition"].shape[-1] + 5
     base = load_c1(state, condition_dim, frames, device)
@@ -223,6 +229,7 @@ def main():
             "dino_mean": path_state["dino_mean"], "dino_scale": path_state["dino_scale"],
             "architecture": "joint_path_compact_deformation_latent_diffusion_v1",
             "prediction_type": args.prediction_type,
+            "latent_normalization": args.latent_normalization,
             "material_labels_are_inputs": False, "deformation_bank": False,
             "sealed_test_used": False,
         }

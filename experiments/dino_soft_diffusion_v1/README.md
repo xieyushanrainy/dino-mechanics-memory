@@ -36,6 +36,8 @@ report both soft-body improvement and rigid-path regression.
    samples and a path-first sampling ablation.
 10. **E7c — velocity prediction.** Replace direct clean-latent regression with
     diffusion velocity prediction to improve terminal-noise conditioning.
+11. **E7d — per-frame normalization.** Normalize impact, rebound, and rest
+    latent frames separately rather than mixing their distributions.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -60,6 +62,9 @@ sealed until an architecture has been selected on validation.
   not resolve the gap.
 - **Rejected:** E7c raises first-sample direction to 0.056 but worsens spatial
   error, rigid leakage, rebound calibration, and best-of-4 diversity.
+- **Rejected:** E7d is effectively tied with E7b; it slightly improves
+  best-of-4 RMSE and penetration but does not improve deformation direction or
+  amplitude.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

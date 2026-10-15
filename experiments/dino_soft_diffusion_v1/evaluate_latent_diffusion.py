@@ -189,6 +189,7 @@ def main():
         "inference": "joint unguided null-plan reverse diffusion; no oracle material/contact",
         "sampling_order": "path_then_latent" if args.sequential else "joint",
         "prediction_type": checkpoint.get("prediction_type", "x0"),
+        "latent_normalization": checkpoint.get("latent_normalization", "global"),
         "sealed_test_used": False,
     })
     Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
