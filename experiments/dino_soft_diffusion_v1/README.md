@@ -45,6 +45,8 @@ report both soft-body improvement and rigid-path regression.
     path geometry and DINO, then feed the prediction to the frozen E8a decoder.
 14. **E8c — contact-conditioned latent diffusion.** Feed predicted activation,
     contact anchor, and local boundary normal into every latent denoising step.
+15. **E8d — oracle-contact ablation.** Replace predicted contact with recorded
+    contact identity/timing/normal to measure the maximum available signal.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -83,6 +85,10 @@ sealed until an architecture has been selected on validation.
   first/best-of-4 direction is 0.040/0.100 versus E7b's 0.043/0.113, with worse
   rigid leakage.  An oracle-contact diffusion ablation is required before
   deciding whether contact or hidden propagation mode is the bottleneck.
+- **E8d diagnostic success:** oracle contact raises first/best-of-4 direction to
+  0.125/0.186 and best-of-4 RMSE to 0.01630.  Contact is predictive, but the
+  remaining gap to the 0.774 reconstruction ceiling shows that contact alone
+  does not identify material-dependent deformation propagation.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

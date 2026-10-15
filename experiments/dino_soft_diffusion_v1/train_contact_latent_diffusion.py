@@ -62,11 +62,21 @@ def predicted_contact(predictor, path_token, batch, state, dropped):
     return sequence, weight, active, com, rotation
 
 
+def oracle_contact(batch):
+    """Diagnostic-only contact condition from recorded future geometry."""
+    _, _, normal, weight, _ = oracle_floor_contact_features(batch)
+    active = (batch["physics_contact"] & batch["valid"]).float()
+    anchor = torch.einsum("btn,bni->bti", weight, batch["point_reference"].float())
+    sequence = torch.cat((active[..., None], anchor, normal[:, :, 0]), -1)
+    return sequence, weight, active, batch["com"], batch["rotation"]
+
+
 @torch.no_grad()
 def validate(denoiser, path, predictor, autoencoder, data, encoded, state, abar,
-             latent_mean, latent_scale, scale, batch_size, device):
+             latent_mean, latent_scale, scale, batch_size, device,
+             use_oracle_contact=False):
     denoiser.eval(); generator = torch.Generator(device=device).manual_seed(271828)
-    totals = {}; counts = {"soft": 0, "rigid": 0}
+    totals = {}; counts = {"soft": 0, "rigid": 0}; contact_sum = 0.; amplitude_sum = 0.; contact_count = 0
     for start in range(0, len(data["token"]), batch_size):
         batch = {key: value[start:start + batch_size].to(device) for key, value in data.items()}
         size = len(batch["token"]); clean_path = (batch["token"] - state["token_mean"].to(device)) / state["token_scale"].to(device)
@@ -77,7 +87,12 @@ def validate(denoiser, path, predictor, autoencoder, data, encoded, state, abar,
         dropped = torch.ones(size, device=device, dtype=torch.bool); plan = null_plan_like(batch["support_condition"])
         cond = condition(batch, state, device, plan)
         predicted_path = path(noisy_path, step, cond, batch["plane_features"], batch["physics_boundary_mask"], batch["dino_global"]).clamp(-6, 6)
-        contact, weight, active, _, rotation = predicted_contact(predictor, predicted_path, batch, state, dropped)
+        if use_oracle_contact:
+            contact, weight, active, _, rotation = oracle_contact(batch)
+        else:
+            contact, weight, active, _, rotation = predicted_contact(
+                predictor, predicted_path, batch, state, dropped,
+            )
         predicted_latent = denoiser(noisy_latent, predicted_path, contact, step, torch.cat((cond, predictor.global_dino(batch["dino_global"])), -1)).clamp(-6, 6)
         feature, profile, normal = contact_features_from_prediction(batch["point_reference"], rotation, weight, active)
         deformation, _ = autoencoder.decode(
@@ -87,12 +102,24 @@ def validate(denoiser, path, predictor, autoencoder, data, encoded, state, abar,
         )
         mask = batch["target_point_valid"] & batch["point_valid"][:, None]
         metrics = deformation_metrics(deformation * scale, batch["deformation"], mask, batch["is_soft"])
+        physical = deformation * scale
+        compression = ((physical * normal).sum(-1) * weight).sum(-1)
+        frame_amplitude = torch.sqrt(
+            (physical.square() * mask[..., None]).sum((2, 3))
+            / (mask.sum(2).clamp_min(1) * 3)
+        )
+        event = batch["is_soft"][:, None] & (active >= 0.5) & batch["valid"]
+        if event.any():
+            contact_sum += float(compression[event].sum()); amplitude_sum += float(frame_amplitude[event].sum()); contact_count += int(event.sum())
         for key, value in metrics.items():
             cohort = "soft" if key.startswith("soft") else "rigid"
             number = int(batch["is_soft"].sum()) if cohort == "soft" else int((~batch["is_soft"]).sum())
             if number: totals[key] = totals.get(key, 0.) + float(value) * number
         counts["soft"] += int(batch["is_soft"].sum()); counts["rigid"] += int((~batch["is_soft"]).sum())
-    denoiser.train(); return {key: value / max(counts["soft" if key.startswith("soft") else "rigid"], 1) for key, value in totals.items()}
+    result = {key: value / max(counts["soft" if key.startswith("soft") else "rigid"], 1) for key, value in totals.items()}
+    result["soft_contact_normal_compression"] = contact_sum / max(contact_count, 1)
+    result["soft_contact_frame_amplitude"] = amplitude_sum / max(contact_count, 1)
+    denoiser.train(); return result
 
 
 def main():
@@ -107,6 +134,10 @@ def main():
     parser.add_argument("--batch", type=int, default=16); parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--check-every", type=int, default=500); parser.add_argument("--minimum-steps", type=int, default=1500)
     parser.add_argument("--patience", type=int, default=3); parser.add_argument("--high-noise-fraction", type=float, default=0.6)
+    parser.add_argument("--oracle-contact", action="store_true")
+    parser.add_argument("--resume", default="")
+    parser.add_argument("--contact-compression-weight", type=float, default=0.0)
+    parser.add_argument("--contact-amplitude-weight", type=float, default=0.0)
     args = parser.parse_args(); seed_all(44); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare_joint(payload["train"]), prepare_joint(payload["validation"])
@@ -126,6 +157,8 @@ def main():
     path.load_state_dict(path_state["model"]); path.eval()
     for parameter in path.parameters(): parameter.requires_grad_(False)
     denoiser = ContactLatentDenoiser(ae_state["latent_dim"], condition_dim + 32, frames).to(device).train()
+    if args.resume:
+        denoiser.load_state_dict(torch.load(args.resume, map_location=device, weights_only=False)["model"])
     optimizer = torch.optim.AdamW(denoiser.parameters(), lr=args.lr, weight_decay=1e-4)
     _, abar = cosine_schedule(30, device); noise = torch.Generator(device=device).manual_seed(44); indices = torch.Generator().manual_seed(44)
     soft_index = train["is_soft"].nonzero().flatten(); rigid_index = (~train["is_soft"]).nonzero().flatten(); half = args.batch // 2
@@ -140,7 +173,10 @@ def main():
         dropped=(torch.rand(args.batch,generator=indices)<0.5).to(device); plan=batch["support_condition"].clone(); plan[dropped]=null_plan_like(plan[dropped]); cond=condition(batch,state,device,plan)
         with torch.no_grad():
             predicted_path=path(noisy_path,diffusion_step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"]).clamp(-6,6)
-            contact,weight,active,_,rotation=predicted_contact(predictor,predicted_path,batch,state,dropped)
+            if args.oracle_contact:
+                contact,weight,active,_,rotation=oracle_contact(batch)
+            else:
+                contact,weight,active,_,rotation=predicted_contact(predictor,predicted_path,batch,state,dropped)
             global_condition=torch.cat((cond,predictor.global_dino(batch["dino_global"])), -1)
         predicted_latent=denoiser(noisy_latent,predicted_path,contact,diffusion_step,global_condition)
         latent_loss=(predicted_latent-clean_latent).square().mean(); feature,profile,normal=contact_features_from_prediction(batch["point_reference"],rotation,weight,active)
@@ -148,15 +184,19 @@ def main():
         target=batch["deformation"]/scale; mask=batch["target_point_valid"]&batch["point_valid"][:,None]; w=mask[...,None]
         reconstruction=((decoded-target).square()*w).sum()/(w.sum().clamp_min(1)*3); soft=batch["is_soft"]
         direction=(1-torch.nn.functional.cosine_similarity((decoded[soft]*w[soft]).flatten(1),(target[soft]*w[soft]).flatten(1),dim=-1,eps=1e-4)).mean()
-        loss=latent_loss+0.5*reconstruction+0.05*direction; optimizer.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(denoiser.parameters(),1.0); optimizer.step()
+        physical=decoded*scale; compression=((physical*normal).sum(-1)*weight).sum(-1); frame_amplitude=torch.sqrt((physical.square()*w).sum((2,3))/(w.sum(2).squeeze(-1).clamp_min(1)*3)+1e-8)
+        event=soft[:,None]&(active>=0.5)&batch["valid"]
+        compression_loss=torch.relu(0.025-compression[event]).square().mean() if event.any() else compression.sum()*0
+        amplitude_loss=torch.relu(0.015-frame_amplitude[event]).square().mean() if event.any() else frame_amplitude.sum()*0
+        loss=latent_loss+0.5*reconstruction+0.05*direction+args.contact_compression_weight*compression_loss+args.contact_amplitude_weight*amplitude_loss; optimizer.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(denoiser.parameters(),1.0); optimizer.step()
         if step_index%args.check_every: continue
-        metrics=validate(denoiser,path,predictor,autoencoder,validation,encoded_validation,state,abar,latent_mean,latent_scale,scale,args.batch,device)
-        objective=metrics["soft_deformation_rmse"]+0.1*(1-metrics["soft_direction_cosine"])+2*metrics["rigid_false_deformation"]
+        metrics=validate(denoiser,path,predictor,autoencoder,validation,encoded_validation,state,abar,latent_mean,latent_scale,scale,args.batch,device,args.oracle_contact)
+        objective=metrics["soft_deformation_rmse"]+0.1*(1-metrics["soft_direction_cosine"])+2*metrics["rigid_false_deformation"]+0.5*max(0,0.015-metrics["soft_contact_frame_amplitude"])+0.5*max(0,0.025-metrics["soft_contact_normal_compression"])
         improved=objective<best-1e-4
         if improved: best,stale=objective,0
         else: stale+=1
         metrics.update(step=step_index,selection_objective=objective,elapsed_minutes=(time.time()-started)/60); curve.append(metrics); print(json.dumps(metrics),flush=True)
-        checkpoint={"model":denoiser.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":"predicted_contact_compact_latent_diffusion_v1","sealed_test_used":False}
+        checkpoint={"model":denoiser.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":"oracle_contact_compact_latent_diffusion_v1" if args.oracle_contact else "predicted_contact_compact_latent_diffusion_v1","oracle_contact":args.oracle_contact,"sealed_test_used":False}
         torch.save(checkpoint,output.with_name(f"{output.stem}_step{step_index}.pt"));
         if improved: torch.save(checkpoint,output.with_name(f"{output.stem}_best.pt"))
         output.write_text(json.dumps({"experiment":"E8c_contact_latent_diffusion","curve":curve,"best_step":min(curve,key=lambda row:row["selection_objective"])["step"],"sealed_test_used":False},indent=2)+"\n")
