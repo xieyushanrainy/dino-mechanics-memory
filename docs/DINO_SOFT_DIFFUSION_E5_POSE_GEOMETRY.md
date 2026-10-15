@@ -35,6 +35,24 @@ calibration, but only marginally improves the spatial deformation direction.
 The remaining direction failure is not explained by a lack of floor-gap or
 contact-timing features.
 
+### Causal DINO control
+
+The matched and scene-shuffled DINO conditions were also compared with the
+same two-sample reverse-diffusion protocol and random seed:
+
+| Metric | Matched DINO | Scene-shuffled DINO |
+|---|---:|---:|
+| Soft rebound / radius | **0.331** | 0.226 |
+| Soft target rebound / radius | 0.340 | 0.340 |
+| Rigid false deformation / radius | **0.00107** | 0.00247 |
+| Soft deformation RMSE / radius | **0.01906** | 0.01962 |
+| Soft deformation direction cosine | 0.041 | 0.049 |
+
+The large rebound loss and 2.3x rise in rigid false deformation establish
+that the joint model uses the matched visual descriptor to choose broad
+material behaviour. DINO does not, however, determine the correct detailed
+deformation direction; that metric remains near zero in both conditions.
+
 ## Next change
 
 Canonical deformation rotates with the object.  The same world-normal

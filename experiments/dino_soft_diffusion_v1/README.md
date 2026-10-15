@@ -21,7 +21,28 @@ report both soft-body improvement and rigid-path regression.
 4. **E3 — high-noise generative refinement.** Correct the gap between ordinary
    denoising validation and full reverse sampling by emphasizing the initial,
    near-pure-noise diffusion steps.
+5. **E4 — clean-path conditioning.** Give the deformation branch the path
+   denoiser's current clean estimate at every reverse step.
+6. **E5 — pose/contact geometry.** Decode that estimate into point-to-floor
+   gaps, approach motion, contact proximity, and time, then feed these features
+   back to the learned deformation denoiser.
+7. **E6 — world-frame deformation.** Test whether expressing deformation in a
+   fixed contact frame makes the sampled spatial mode easier to learn.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
 sealed until an architecture has been selected on validation.
+
+## Current selection
+
+- **Path dynamics:** E1b is retained. It learns DINO-dependent soft rebound
+  while preserving the C1 rigid path.
+- **Deformation research checkpoint:** E5 is retained. It learns material-
+  dependent deformation magnitude with low rigid false deformation and low
+  penetration, but its sampled spatial deformation direction remains weak.
+- **Rejected:** E6. World-frame targets reduce penetration slightly but
+  degrade direction, spatial error, rigid preservation, and path calibration.
+
+This is therefore a successful bank-free material-conditioned path model and
+a promising, but not deployment-ready, point-deformation model. The sealed
+test split has not been used.

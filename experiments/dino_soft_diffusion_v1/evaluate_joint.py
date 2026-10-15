@@ -48,6 +48,7 @@ def main():
     parser.add_argument("--device", default="mps")
     parser.add_argument("--samples", type=int, default=4)
     parser.add_argument("--batch", type=int, default=4)
+    parser.add_argument("--shuffle-dino", action="store_true")
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = prepare_joint(payload["validation"])
@@ -57,6 +58,11 @@ def main():
     validation = normalized_dino(
         validation, checkpoint["dino_mean"], checkpoint["dino_scale"],
     )
+    if args.shuffle_dino:
+        generator_cpu = torch.Generator().manual_seed(20261015)
+        order = torch.randperm(len(validation["dino_global"]), generator=generator_cpu)
+        validation["dino_global"] = validation["dino_global"][order]
+        validation["point_dino"] = validation["point_dino"][order]
     state = torch.load(args.c1, map_location=device, weights_only=False)
     path_state = torch.load(args.path, map_location="cpu", weights_only=False)
     frames = validation["token"].shape[1]
@@ -211,6 +217,7 @@ def main():
         "experiment": "E2_joint_sample_audit", "checkpoint": args.checkpoint,
         "samples": args.samples, "validation_episodes": len(validation["token"]),
         "inference": "joint unguided null-plan reverse diffusion; no oracle material/contact",
+        "dino_condition": "scene_shuffled" if args.shuffle_dino else "matched",
         "sealed_test_used": False,
     })
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
