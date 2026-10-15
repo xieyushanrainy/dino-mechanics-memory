@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+from experiments.diffusion_rigid_trace_v1.core import ResidualBlock
+
+
+def oracle_floor_contact_features(batch, patch_temperature: float = 0.08):
+    """Build a soft contact coordinate system from recorded geometry only.
+
+    The construction deliberately does not inspect the deformation target.  It
+    uses the target pose and the dataset's frame-level contact label to locate
+    the part of the canonical reference surface that is closest to the floor.
+    """
+    reference = batch["point_reference"].float()
+    radius = batch["radius"].float()
+    com = batch["com"].float()
+    rotation = batch["rotation"].float()
+    point_valid = batch["point_valid"][:, None] & batch["target_point_valid"]
+    canonical = reference[:, None] * radius[:, None, None, None]
+    rigid_position = com[:, :, None] + torch.einsum(
+        "btni,btij->btnj", canonical, rotation,
+    )
+    floor = batch["physics_boundary_point"][:, :1, 2].float()
+    gap = (rigid_position[..., 2] - floor[:, None]) / radius[:, None, None].clamp_min(1e-6)
+    minimum = gap.masked_fill(~point_valid, torch.inf).amin(-1, keepdim=True)
+    relative_gap = (gap - minimum).clamp_min(0)
+    weight = torch.exp(-0.5 * (relative_gap / patch_temperature).square()) * point_valid
+    active = batch["physics_contact"] & batch["valid"]
+    weight = weight * active[..., None]
+    weight = weight / weight.sum(-1, keepdim=True).clamp_min(1e-8)
+
+    anchor = torch.einsum("btn,bni->bti", weight, reference)
+    delta = reference[:, None] - anchor[:, :, None]
+    distance = torch.linalg.vector_norm(delta, dim=-1, keepdim=True)
+    profile = torch.exp(-0.5 * (distance / 0.45).square()) * active[..., None, None]
+    world_normal = rotation.new_zeros(*rotation.shape[:2], 3)
+    world_normal[..., 2] = 1
+    local_normal = torch.einsum("bti,btji->btj", world_normal, rotation)
+    normal = local_normal[:, :, None].expand(-1, -1, reference.shape[1], -1)
+    feature = torch.cat((
+        weight[..., None] * reference.shape[1], delta, distance, normal,
+        active[..., None, None].expand(-1, -1, reference.shape[1], -1).float(),
+    ), -1)
+    return feature, profile, normal, weight, gap
+
+
+class ContactDeformationAutoencoder(nn.Module):
+    """Compact trajectory latent decoded in a contact-centred coordinate frame."""
+
+    def __init__(self, latent_dim: int = 24, width: int = 64, dino_width: int = 24):
+        super().__init__()
+        self.latent_dim = latent_dim
+        self.width = width
+        self.point_dino = nn.Sequential(
+            nn.LayerNorm(384), nn.Linear(384, 64), nn.SiLU(), nn.Linear(64, dino_width),
+        )
+        # deformation, reference, DINO, contact weight/delta/distance/normal/active
+        self.encoder_in = nn.Conv1d(3 + 3 + dino_width + 9, width, 3, padding=1)
+        self.encoder_blocks = nn.ModuleList(ResidualBlock(width, width) for _ in range(3))
+        self.encoder_context = nn.Parameter(torch.zeros(1, width))
+        self.encoder_out = nn.Conv1d(width * 2, latent_dim, 3, padding=1)
+
+        self.decoder_in = nn.Conv1d(latent_dim + 6 + 3 + dino_width + 9, width, 3, padding=1)
+        self.decoder_blocks = nn.ModuleList(ResidualBlock(width, width) for _ in range(4))
+        self.decoder_context = nn.Sequential(
+            nn.Linear(latent_dim, width), nn.SiLU(), nn.Linear(width, width),
+        )
+        # Three unconstrained residual channels plus contact-normal compression.
+        self.decoder_out = nn.Sequential(
+            nn.GroupNorm(8, width), nn.SiLU(), nn.Conv1d(width, 4, 3, padding=1),
+        )
+
+    def _static(self, point_reference, point_dino, frames):
+        visual = self.point_dino(point_dino.float())
+        static = torch.cat((point_reference.float(), visual), -1)
+        return static[:, None].expand(-1, frames, -1, -1).contiguous()
+
+    def encode(self, deformation, point_reference, point_dino, point_valid, contact_feature):
+        batch, frames, points, _ = deformation.shape
+        feature = torch.cat((deformation, self._static(point_reference, point_dino, frames),
+                             contact_feature), -1)
+        x = feature.permute(0, 2, 3, 1).reshape(batch * points, -1, frames)
+        x = self.encoder_in(x)
+        context = self.encoder_context.expand(batch * points, -1).contiguous()
+        for block in self.encoder_blocks:
+            x = block(x, context)
+        x = x.reshape(batch, points, self.width, frames)
+        mask = point_valid[:, :, None, None]
+        mean = (x * mask).sum(1) / mask.sum(1).clamp_min(1)
+        maximum = x.masked_fill(~mask, -torch.inf).amax(1)
+        maximum = torch.where(torch.isfinite(maximum), maximum, torch.zeros_like(maximum))
+        return self.encoder_out(torch.cat((mean, maximum), 1)).transpose(1, 2)
+
+    def decode(self, latent, clean_path, point_reference, point_dino, point_valid,
+               contact_feature, contact_profile, contact_normal):
+        batch, frames, _ = latent.shape
+        points = point_reference.shape[1]
+        dynamic = torch.cat((latent, clean_path), -1)
+        dynamic = dynamic[:, :, None].expand(-1, -1, points, -1).contiguous()
+        feature = torch.cat((dynamic, self._static(point_reference, point_dino, frames),
+                             contact_feature), -1)
+        x = feature.permute(0, 2, 3, 1).reshape(batch * points, -1, frames)
+        x = self.decoder_in(x)
+        context = self.decoder_context(latent.mean(1))
+        context = context[:, None].expand(-1, points, -1).contiguous().reshape(batch * points, -1)
+        for block in self.decoder_blocks:
+            x = block(x, context)
+        output = self.decoder_out(x).reshape(batch, points, 4, frames).permute(0, 3, 1, 2)
+        residual, compression = output[..., :3], output[..., 3:]
+        prediction = residual + compression * contact_profile * contact_normal
+        mask = point_valid[:, None, :, None].to(prediction.dtype)
+        prediction = prediction * mask
+        centre = prediction.sum(2, keepdim=True) / mask.sum(2, keepdim=True).clamp_min(1)
+        return (prediction - centre) * mask, compression
+
+    def forward(self, deformation, clean_path, point_reference, point_dino, point_valid,
+                contact_feature, contact_profile, contact_normal):
+        latent = self.encode(
+            deformation, point_reference, point_dino, point_valid, contact_feature,
+        )
+        prediction, compression = self.decode(
+            latent, clean_path, point_reference, point_dino, point_valid,
+            contact_feature, contact_profile, contact_normal,
+        )
+        return prediction, latent, compression

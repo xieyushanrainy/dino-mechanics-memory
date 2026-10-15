@@ -38,6 +38,9 @@ report both soft-body improvement and rigid-path regression.
     diffusion velocity prediction to improve terminal-noise conditioning.
 11. **E7d — per-frame normalization.** Normalize impact, rebound, and rest
     latent frames separately rather than mixing their distributions.
+12. **E8a — contact-centred representation.** Decode the compact deformation
+    latent using an oracle surface contact patch and rotation-dependent local
+    contact normal, without deformation-bank retrieval.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -65,6 +68,10 @@ sealed until an architecture has been selected on validation.
 - **Rejected:** E7d is effectively tied with E7b; it slightly improves
   best-of-4 RMSE and penetration but does not improve deformation direction or
   amplitude.
+- **E8a feasibility:** explicit contact coordinates preserve E7a reconstruction
+  quality (0.774 direction cosine, 0.00976 RMSE) and reduce rigid leakage, but
+  do not raise the target-derived representation ceiling.  Contact is retained
+  as conditioning; a hard maximum-deformation-at-contact rule is rejected.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
