@@ -67,6 +67,9 @@ def main():
     model = JointPathDeformationDiffusion(
         path, condition_dim,
         clean_path_condition=bool(checkpoint.get("clean_path_condition", False)),
+        geometry_condition=bool(checkpoint.get("geometry_condition", False)),
+        token_mean=state["token_mean"].to(device),
+        token_scale=state["token_scale"].to(device),
     ).to(device)
     model.load_state_dict(checkpoint["model"]); model.eval()
     deformation_scale = checkpoint["deformation_scale"].to(device)
@@ -98,6 +101,13 @@ def main():
             "point_reference": batch["point_reference"],
             "point_dino": batch["point_dino"],
             "point_valid": batch["point_valid"],
+            "observed_com": batch["observed_com"],
+            "observed_rotation": batch["observed_rotation"],
+            "radius": batch["radius"],
+            "physics_reference": batch["physics_reference"],
+            "boundary_point": batch["physics_boundary_point"],
+            "boundary_normal": batch["physics_boundary_normal"],
+            "boundary_mask": batch["physics_boundary_mask"],
         }
         path_token, deformation_token = sample_joint(
             model, abar, inputs,

@@ -98,6 +98,12 @@ def validate(model, data, state, abar, deformation_scale, batch_size, device,
             noisy_path, noisy_deformation, step, cond, batch["plane_features"],
             batch["physics_boundary_mask"], batch["dino_global"],
             batch["point_reference"], batch["point_dino"], batch["point_valid"],
+            observed_com=batch["observed_com"],
+            observed_rotation=batch["observed_rotation"], radius=batch["radius"],
+            physics_reference=batch["physics_reference"],
+            boundary_point=batch["physics_boundary_point"],
+            boundary_normal=batch["physics_boundary_normal"],
+            boundary_mask=batch["physics_boundary_mask"],
         )
         predicted_path = predicted_path.clamp(-6, 6)
         predicted_deformation = predicted_deformation.clamp(-6, 6)
@@ -165,6 +171,7 @@ def main():
     parser.add_argument("--high-noise-fraction", type=float, default=0.0)
     parser.add_argument("--high-noise-start", type=int, default=20)
     parser.add_argument("--clean-path-condition", action="store_true")
+    parser.add_argument("--geometry-condition", action="store_true")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare_joint(payload["train"]), prepare_joint(payload["validation"])
@@ -185,10 +192,19 @@ def main():
     path.load_state_dict(path_state["model"])
     model = JointPathDeformationDiffusion(
         path, condition_dim, clean_path_condition=args.clean_path_condition,
+        geometry_condition=args.geometry_condition,
+        token_mean=state["token_mean"].to(device),
+        token_scale=state["token_scale"].to(device),
     ).to(device).train()
     if args.resume:
         resumed = torch.load(args.resume, map_location=device, weights_only=False)
-        model.load_state_dict(resumed["model"])
+        resumed_state = resumed["model"]
+        input_key = "deformation.input.weight"
+        if resumed_state[input_key].shape != model.state_dict()[input_key].shape:
+            expanded = torch.zeros_like(model.state_dict()[input_key])
+            expanded[:, :resumed_state[input_key].shape[1]] = resumed_state[input_key]
+            resumed_state[input_key] = expanded
+        model.load_state_dict(resumed_state, strict=False)
     optimizer = torch.optim.AdamW(
         [parameter for parameter in model.parameters() if parameter.requires_grad],
         lr=args.lr, weight_decay=1e-4,
@@ -234,6 +250,12 @@ def main():
             noisy_path, noisy_deformation, diffusion_step, cond, batch["plane_features"],
             batch["physics_boundary_mask"], batch["dino_global"],
             batch["point_reference"], batch["point_dino"], batch["point_valid"],
+            observed_com=batch["observed_com"],
+            observed_rotation=batch["observed_rotation"], radius=batch["radius"],
+            physics_reference=batch["physics_reference"],
+            boundary_point=batch["physics_boundary_point"],
+            boundary_normal=batch["physics_boundary_normal"],
+            boundary_mask=batch["physics_boundary_mask"],
         )
         predicted_path = predicted_path.clamp(-6, 6)
         predicted_deformation = predicted_deformation.clamp(-6, 6)
@@ -332,10 +354,15 @@ def main():
             "condition_scale": state["condition_scale"].cpu(),
             "dino_mean": path_state["dino_mean"], "dino_scale": path_state["dino_scale"],
             "deformation_scale": deformation_scale,
-            "architecture": ("joint_clean_path_point_deformation_diffusion_v2"
-                             if args.clean_path_condition else
-                             "joint_path_point_deformation_diffusion_v1"),
+            "architecture": (
+                "joint_pose_geometry_point_deformation_diffusion_v3"
+                if args.geometry_condition else
+                "joint_clean_path_point_deformation_diffusion_v2"
+                if args.clean_path_condition else
+                "joint_path_point_deformation_diffusion_v1"
+            ),
             "clean_path_condition": args.clean_path_condition,
+            "geometry_condition": args.geometry_condition,
             "material_labels_are_inputs": False, "deformation_bank": False,
             "sealed_test_used": False,
         }
