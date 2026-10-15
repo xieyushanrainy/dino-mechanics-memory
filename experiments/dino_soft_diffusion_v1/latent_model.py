@@ -132,13 +132,19 @@ class JointPathLatentDiffusion(nn.Module):
 
 
 @torch.no_grad()
-def sample_path_latent(model, abar, inputs, path_shape, latent_shape, generator):
+def sample_path_latent(model, abar, inputs, path_shape, latent_shape, generator,
+                       prediction_type="x0"):
     path = torch.randn(path_shape, device=inputs["condition"].device, generator=generator)
     latent = torch.randn(latent_shape, device=path.device, generator=generator)
     for index in range(len(abar) - 1, -1, -1):
         step = torch.full((path_shape[0],), index, device=path.device, dtype=torch.long)
-        clean_path, clean_latent = model(path, latent, step, **inputs)
+        clean_path, latent_output = model(path, latent, step, **inputs)
         clean_path = clean_path.clamp(-6, 6)
+        clean_latent = (
+            torch.sqrt(abar[index]) * latent
+            - torch.sqrt(1 - abar[index]) * latent_output
+            if prediction_type == "v" else latent_output
+        )
         clean_latent = clean_latent.clamp(-6, 6)
         a = abar[index]
         path_epsilon = (path - torch.sqrt(a) * clean_path) / torch.sqrt(1 - a).clamp_min(1e-6)
@@ -156,7 +162,8 @@ def sample_path_latent(model, abar, inputs, path_shape, latent_shape, generator)
 
 
 @torch.no_grad()
-def sample_sequential_latent(model, abar, inputs, path_shape, latent_shape, generator):
+def sample_sequential_latent(model, abar, inputs, path_shape, latent_shape, generator,
+                             prediction_type="x0"):
     """Generate the path first, then diffuse deformation against a fixed path."""
     path = torch.randn(path_shape, device=inputs["condition"].device, generator=generator)
     for index in range(len(abar) - 1, -1, -1):
@@ -179,7 +186,12 @@ def sample_sequential_latent(model, abar, inputs, path_shape, latent_shape, gene
     latent_condition = torch.cat((inputs["condition"], visual), -1)
     for index in range(len(abar) - 1, -1, -1):
         step = torch.full((latent_shape[0],), index, device=path.device, dtype=torch.long)
-        clean_latent = model.latent(latent, path, step, latent_condition).clamp(-6, 6)
+        latent_output = model.latent(latent, path, step, latent_condition)
+        clean_latent = (
+            torch.sqrt(abar[index]) * latent
+            - torch.sqrt(1 - abar[index]) * latent_output
+            if prediction_type == "v" else latent_output
+        ).clamp(-6, 6)
         a = abar[index]
         epsilon = (latent - torch.sqrt(a) * clean_latent) / torch.sqrt(1 - a).clamp_min(1e-6)
         if index:

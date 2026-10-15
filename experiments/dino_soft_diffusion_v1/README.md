@@ -34,6 +34,8 @@ report both soft-body improvement and rigid-path regression.
 9. **E7b — compact latent diffusion.** Freeze E7a and diffuse its trajectory
    latent jointly with the protected E1b path, then audit complete reverse
    samples and a path-first sampling ablation.
+10. **E7c — velocity prediction.** Replace direct clean-latent regression with
+    diffusion velocity prediction to improve terminal-noise conditioning.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -56,6 +58,8 @@ sealed until an architecture has been selected on validation.
   error, rigid leakage, and penetration all improve over E5, but first-sample
   direction remains 0.043 and amplitude is too low. Path-first sampling does
   not resolve the gap.
+- **Rejected:** E7c raises first-sample direction to 0.056 but worsens spatial
+  error, rigid leakage, rebound calibration, and best-of-4 diversity.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

@@ -36,7 +36,8 @@ def encode_all(autoencoder, data, state, scale, batch_size, device):
 
 @torch.no_grad()
 def validate(model, autoencoder, data, encoded, state, abar, latent_mean,
-             latent_scale, deformation_scale, batch_size, device, fixed_step):
+             latent_scale, deformation_scale, batch_size, device, fixed_step,
+             prediction_type="x0"):
     model.eval()
     totals = {key: 0.0 for key in (
         "soft_latent_x0", "rigid_latent_x0", "soft_deformation_rmse",
@@ -55,14 +56,17 @@ def validate(model, autoencoder, data, encoded, state, abar, latent_mean,
         noisy_path = torch.sqrt(a) * clean_path + torch.sqrt(1 - a) * torch.randn(
             clean_path.shape, device=device, generator=generator,
         )
-        noisy_latent = torch.sqrt(a) * clean_latent + torch.sqrt(1 - a) * torch.randn(
-            clean_latent.shape, device=device, generator=generator,
-        )
+        latent_noise = torch.randn(clean_latent.shape, device=device, generator=generator)
+        noisy_latent = torch.sqrt(a) * clean_latent + torch.sqrt(1 - a) * latent_noise
         plan = null_plan_like(batch["support_condition"])
         cond = condition(batch, state, device, plan)
-        predicted_path, predicted_latent = model(
+        predicted_path, latent_output = model(
             noisy_path, noisy_latent, step, cond, batch["plane_features"],
             batch["physics_boundary_mask"], batch["dino_global"],
+        )
+        predicted_latent = (
+            torch.sqrt(a) * noisy_latent - torch.sqrt(1 - a) * latent_output
+            if prediction_type == "v" else latent_output
         )
         latent_error = (predicted_latent - clean_latent).square().mean((1, 2))
         decoded_latent = predicted_latent * latent_scale + latent_mean
@@ -103,6 +107,7 @@ def main():
     parser.add_argument("--minimum-steps", type=int, default=1500)
     parser.add_argument("--patience", type=int, default=3)
     parser.add_argument("--high-noise-fraction", type=float, default=0.6)
+    parser.add_argument("--prediction-type", choices=("x0", "v"), default="x0")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
 
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
@@ -158,17 +163,22 @@ def main():
         noisy_path = torch.sqrt(a) * clean_path + torch.sqrt(1 - a) * torch.randn(
             clean_path.shape, device=device, generator=noise_generator,
         )
-        noisy_latent = torch.sqrt(a) * clean_latent + torch.sqrt(1 - a) * torch.randn(
-            clean_latent.shape, device=device, generator=noise_generator,
-        )
+        latent_noise = torch.randn(clean_latent.shape, device=device, generator=noise_generator)
+        noisy_latent = torch.sqrt(a) * clean_latent + torch.sqrt(1 - a) * latent_noise
         dropped = (torch.rand(args.batch, generator=index_generator) < 0.5).to(device)
         plan = batch["support_condition"].clone(); plan[dropped] = null_plan_like(plan[dropped])
         cond = condition(batch, state, device, plan)
-        predicted_path, predicted_latent = model(
+        predicted_path, latent_output = model(
             noisy_path, noisy_latent, diffusion_step, cond, batch["plane_features"],
             batch["physics_boundary_mask"], batch["dino_global"],
         )
-        latent_loss = (predicted_latent - clean_latent).square().mean()
+        if args.prediction_type == "v":
+            latent_target = torch.sqrt(a) * latent_noise - torch.sqrt(1 - a) * clean_latent
+            latent_loss = (latent_output - latent_target).square().mean()
+            predicted_latent = torch.sqrt(a) * noisy_latent - torch.sqrt(1 - a) * latent_output
+        else:
+            predicted_latent = latent_output
+            latent_loss = (predicted_latent - clean_latent).square().mean()
         decoded = autoencoder.decode(
             predicted_latent * latent_scale + latent_mean, predicted_path,
             batch["point_reference"], batch["point_dino"], batch["point_valid"],
@@ -194,6 +204,7 @@ def main():
         metrics = validate(
             model, autoencoder, validation, encoded_validation, state, abar,
             latent_mean, latent_scale, deformation_scale, args.batch, device, 29,
+            args.prediction_type,
         )
         objective = (metrics["soft_deformation_rmse"]
                      + 0.1 * (1 - metrics["soft_direction_cosine"])
@@ -211,6 +222,7 @@ def main():
             "deformation_scale": deformation_scale.cpu(), "latent_dim": ae_state["latent_dim"],
             "dino_mean": path_state["dino_mean"], "dino_scale": path_state["dino_scale"],
             "architecture": "joint_path_compact_deformation_latent_diffusion_v1",
+            "prediction_type": args.prediction_type,
             "material_labels_are_inputs": False, "deformation_bank": False,
             "sealed_test_used": False,
         }

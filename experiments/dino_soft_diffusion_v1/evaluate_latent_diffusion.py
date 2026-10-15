@@ -93,6 +93,7 @@ def main():
             },
             (size * samples, frames, 6),
             (size * samples, frames, checkpoint["latent_dim"]), generator,
+            checkpoint.get("prediction_type", "x0"),
         )
         token = path_token * state["token_scale"].to(device) + state["token_mean"].to(device)
         com, rotation, _ = decode_boundary_chart(
@@ -187,6 +188,7 @@ def main():
         "samples": args.samples, "validation_episodes": len(validation["token"]),
         "inference": "joint unguided null-plan reverse diffusion; no oracle material/contact",
         "sampling_order": "path_then_latent" if args.sequential else "joint",
+        "prediction_type": checkpoint.get("prediction_type", "x0"),
         "sealed_test_used": False,
     })
     Path(args.output).write_text(json.dumps(result, indent=2) + "\n")
