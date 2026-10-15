@@ -67,7 +67,8 @@ def reconstruction_penetration(deformation, com, rotation, batch):
 
 
 @torch.no_grad()
-def validate(model, data, state, abar, deformation_scale, batch_size, device):
+def validate(model, data, state, abar, deformation_scale, batch_size, device,
+             fixed_step=None):
     model.eval(); generator = torch.Generator(device=device).manual_seed(271828)
     totals = {key: 0.0 for key in (
         "soft_path_x0", "rigid_path_x0", "soft_deformation_x0", "rigid_deformation_x0",
@@ -80,7 +81,11 @@ def validate(model, data, state, abar, deformation_scale, batch_size, device):
         size = len(batch["token"]); soft = batch["is_soft"]
         clean_path = (batch["token"] - state["token_mean"].to(device)) / state["token_scale"].to(device)
         clean_deformation = batch["deformation"] / deformation_scale
-        step = torch.randint(len(abar), (size,), device=device, generator=generator)
+        step = (
+            torch.randint(len(abar), (size,), device=device, generator=generator)
+            if fixed_step is None else
+            torch.full((size,), int(fixed_step), device=device, dtype=torch.long)
+        )
         path_noise = torch.randn(clean_path.shape, device=device, generator=generator)
         deformation_noise = torch.randn(clean_deformation.shape, device=device, generator=generator)
         a = abar[step][:, None, None]
@@ -156,6 +161,9 @@ def main():
     parser.add_argument("--direction-weight", type=float, default=0.1)
     parser.add_argument("--penetration-weight", type=float, default=0.2)
     parser.add_argument("--rigid-distill-weight", type=float, default=2.0)
+    parser.add_argument("--resume", default="")
+    parser.add_argument("--high-noise-fraction", type=float, default=0.0)
+    parser.add_argument("--high-noise-start", type=int, default=20)
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare_joint(payload["train"]), prepare_joint(payload["validation"])
@@ -175,6 +183,9 @@ def main():
     ).to(device)
     path.load_state_dict(path_state["model"])
     model = JointPathDeformationDiffusion(path, condition_dim).to(device).train()
+    if args.resume:
+        resumed = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(resumed["model"])
     optimizer = torch.optim.AdamW(
         [parameter for parameter in model.parameters() if parameter.requires_grad],
         lr=args.lr, weight_decay=1e-4,
@@ -198,6 +209,15 @@ def main():
         clean_path = (batch["token"] - state["token_mean"].to(device)) / state["token_scale"].to(device)
         clean_deformation = batch["deformation"] / deformation_scale.to(device)
         diffusion_step = torch.randint(30, (args.batch,), device=device, generator=noise_generator)
+        if args.high_noise_fraction:
+            choose_high = torch.rand(
+                args.batch, device=device, generator=noise_generator,
+            ) < args.high_noise_fraction
+            high_step = torch.randint(
+                args.high_noise_start, 30, (args.batch,), device=device,
+                generator=noise_generator,
+            )
+            diffusion_step = torch.where(choose_high, high_step, diffusion_step)
         path_noise = torch.randn(clean_path.shape, device=device, generator=noise_generator)
         deformation_noise = torch.randn(clean_deformation.shape, device=device, generator=noise_generator)
         a = abar[diffusion_step][:, None, None]
@@ -280,9 +300,18 @@ def main():
         metrics = validate(
             model, validation, state, abar, deformation_scale.to(device), args.batch, device,
         )
-        objective = (metrics["soft_deformation_x0"] + 0.5 * metrics["soft_path_x0"]
-                     + 2.0 * metrics["rigid_false_deformation"]
-                     + args.rigid_distill_weight * metrics["rigid_c1_deviation"])
+        terminal = validate(
+            model, validation, state, abar, deformation_scale.to(device), args.batch,
+            device, fixed_step=len(abar) - 1,
+        )
+        metrics.update({f"terminal_{key}": value for key, value in terminal.items()})
+        objective = (
+            terminal["soft_deformation_x0"]
+            + 0.5 * terminal["soft_path_x0"]
+            + 0.2 * (1 - terminal["soft_direction_cosine"])
+            + 2.0 * terminal["rigid_false_deformation"]
+            + args.rigid_distill_weight * terminal["rigid_c1_deviation"]
+        )
         improved = objective < best - 2e-4
         if improved: best, stale = objective, 0
         else: stale += 1
