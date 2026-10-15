@@ -31,6 +31,14 @@ def prepare_joint(rows):
     return data
 
 
+def to_world_deformation(data):
+    """Rotate canonical residual vectors into the fixed world frame."""
+    data["deformation"] = torch.einsum(
+        "btni,btij->btnj", data["deformation"], data["rotation"],
+    )
+    return data
+
+
 def deformation_metrics(prediction, target, mask, soft):
     valid = mask[..., None].to(prediction.dtype)
     squared = ((prediction - target).square() * valid).sum((1, 2, 3))
@@ -54,10 +62,19 @@ def deformation_metrics(prediction, target, mask, soft):
     }
 
 
-def reconstruction_penetration(deformation, com, rotation, batch):
-    canonical = (batch["point_reference"][:, None] + deformation)
-    canonical = canonical * batch["radius"][:, None, None, None]
-    position = com[:, :, None] + torch.einsum("btni,btij->btnj", canonical, rotation)
+def reconstruction_penetration(deformation, com, rotation, batch,
+                               world_deformation=False):
+    canonical = batch["point_reference"][:, None] * batch["radius"][:, None, None, None]
+    rigid_position = com[:, :, None] + torch.einsum(
+        "btni,btij->btnj", canonical, rotation,
+    )
+    if world_deformation:
+        position = rigid_position + deformation * batch["radius"][:, None, None, None]
+    else:
+        position = com[:, :, None] + torch.einsum(
+            "btni,btij->btnj",
+            canonical + deformation * batch["radius"][:, None, None, None], rotation,
+        )
     floor = batch["physics_boundary_point"][:, :1, 2]
     gap = (position[..., 2] - floor[:, None]) / batch["radius"][:, None, None].clamp_min(1e-6)
     mask = batch["target_point_valid"] & batch["point_valid"][:, None]
@@ -68,7 +85,7 @@ def reconstruction_penetration(deformation, com, rotation, batch):
 
 @torch.no_grad()
 def validate(model, data, state, abar, deformation_scale, batch_size, device,
-             fixed_step=None):
+             fixed_step=None, world_deformation=False):
     model.eval(); generator = torch.Generator(device=device).manual_seed(271828)
     totals = {key: 0.0 for key in (
         "soft_path_x0", "rigid_path_x0", "soft_deformation_x0", "rigid_deformation_x0",
@@ -123,7 +140,9 @@ def validate(model, data, state, abar, deformation_scale, batch_size, device,
             batch["physics_reference"], batch["physics_boundary_point"],
             batch["physics_boundary_normal"], batch["physics_boundary_mask"],
         )
-        _, penetration = reconstruction_penetration(physical_deformation, com, rotation, batch)
+        _, penetration = reconstruction_penetration(
+            physical_deformation, com, rotation, batch, world_deformation,
+        )
         base = model.path.base(
             noisy_path, step, cond, batch["plane_features"], batch["physics_boundary_mask"],
         ).clamp(-6, 6)
@@ -172,9 +191,12 @@ def main():
     parser.add_argument("--high-noise-start", type=int, default=20)
     parser.add_argument("--clean-path-condition", action="store_true")
     parser.add_argument("--geometry-condition", action="store_true")
+    parser.add_argument("--world-deformation", action="store_true")
     args = parser.parse_args(); seed_all(42); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare_joint(payload["train"]), prepare_joint(payload["validation"])
+    if args.world_deformation:
+        train, validation = to_world_deformation(train), to_world_deformation(validation)
     path_state = torch.load(args.path, map_location="cpu", weights_only=False)
     train = normalized_dino(train, path_state["dino_mean"], path_state["dino_scale"])
     validation = normalized_dino(validation, path_state["dino_mean"], path_state["dino_scale"])
@@ -290,7 +312,9 @@ def main():
             batch["physics_boundary_normal"], batch["physics_boundary_mask"],
             batch["support_condition"][..., :3], batch["physics_rest"] & ~dropped[:, None],
         )
-        penetration, _ = reconstruction_penetration(physical, com, rotation, batch)
+        penetration, _ = reconstruction_penetration(
+            physical, com, rotation, batch, args.world_deformation,
+        )
         with torch.no_grad():
             base_path = model.path.base(
                 noisy_path, diffusion_step, cond, batch["plane_features"],
@@ -324,10 +348,12 @@ def main():
         if step_index % args.check_every: continue
         metrics = validate(
             model, validation, state, abar, deformation_scale.to(device), args.batch, device,
+            world_deformation=args.world_deformation,
         )
         terminal = validate(
             model, validation, state, abar, deformation_scale.to(device), args.batch,
             device, fixed_step=len(abar) - 1,
+            world_deformation=args.world_deformation,
         )
         metrics.update({f"terminal_{key}": value for key, value in terminal.items()})
         objective = (
@@ -355,6 +381,8 @@ def main():
             "dino_mean": path_state["dino_mean"], "dino_scale": path_state["dino_scale"],
             "deformation_scale": deformation_scale,
             "architecture": (
+                "joint_world_deformation_diffusion_v4"
+                if args.world_deformation else
                 "joint_pose_geometry_point_deformation_diffusion_v3"
                 if args.geometry_condition else
                 "joint_clean_path_point_deformation_diffusion_v2"
@@ -363,6 +391,7 @@ def main():
             ),
             "clean_path_condition": args.clean_path_condition,
             "geometry_condition": args.geometry_condition,
+            "world_deformation": args.world_deformation,
             "material_labels_are_inputs": False, "deformation_bank": False,
             "sealed_test_used": False,
         }

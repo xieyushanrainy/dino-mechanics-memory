@@ -16,7 +16,7 @@ from experiments.realistic_box_support_diffusion_v1.core import decode_boundary_
 
 from .joint_model import JointPathDeformationDiffusion, sample_joint
 from .model import ProtectedDinoPathDenoiser, load_c1
-from .train_joint import prepare_joint
+from .train_joint import prepare_joint, to_world_deformation
 from .train_path import condition, normalized_dino, rebound
 
 
@@ -52,6 +52,8 @@ def main():
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     validation = prepare_joint(payload["validation"])
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    if checkpoint.get("world_deformation", False):
+        validation = to_world_deformation(validation)
     validation = normalized_dino(
         validation, checkpoint["dino_mean"], checkpoint["dino_scale"],
     )
@@ -122,9 +124,17 @@ def main():
             batch["physics_boundary_normal"], batch["physics_boundary_mask"],
         )
         deformation = deformation_token * deformation_scale
-        canonical = (batch["point_reference"][:, None] + deformation)
-        canonical = canonical * batch["radius"][:, None, None, None]
-        position = com[:, :, None] + torch.einsum("btni,btij->btnj", canonical, rotation)
+        canonical = batch["point_reference"][:, None] * batch["radius"][:, None, None, None]
+        rigid_position = com[:, :, None] + torch.einsum(
+            "btni,btij->btnj", canonical, rotation,
+        )
+        if checkpoint.get("world_deformation", False):
+            position = rigid_position + deformation * batch["radius"][:, None, None, None]
+        else:
+            position = com[:, :, None] + torch.einsum(
+                "btni,btij->btnj",
+                canonical + deformation * batch["radius"][:, None, None, None], rotation,
+            )
         floor = batch["physics_boundary_point"][:, :1, 2]
         gap = (position[..., 2] - floor[:, None]) / batch["radius"][:, None, None]
         point_mask = batch["target_point_valid"] & batch["point_valid"][:, None]
