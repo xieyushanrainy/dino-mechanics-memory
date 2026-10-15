@@ -28,6 +28,9 @@ report both soft-body improvement and rigid-path regression.
    back to the learned deformation denoiser.
 7. **E6 — world-frame deformation.** Test whether expressing deformation in a
    fixed contact frame makes the sampled spatial mode easier to learn.
+8. **E7a — compact deformation autoencoder.** Test whether one continuous
+   trajectory latent can represent a coherent deformation mode before trying
+   to generate that latent from noise.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -42,6 +45,10 @@ sealed until an architecture has been selected on validation.
   penetration, but its sampled spatial deformation direction remains weak.
 - **Rejected:** E6. World-frame targets reduce penetration slightly but
   degrade direction, spatial error, rigid preservation, and path calibration.
+- **E7a feasibility:** a 24-channel per-frame latent reconstructs validation
+  soft deformation with 0.782 direction cosine and 0.00068-radii rigid false
+  deformation. This authorizes the E7b latent-diffusion experiment; it is not
+  itself a generative result.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
