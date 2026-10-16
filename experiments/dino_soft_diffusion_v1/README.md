@@ -49,6 +49,9 @@ report both soft-body improvement and rigid-path regression.
     contact identity/timing/normal to measure the maximum available signal.
 16. **E8e — contact-relative physics losses.** Fine-tune predicted-contact
     diffusion with soft inward-compression and event-amplitude objectives.
+17. **E9a — explicit contact state.** Factor deformation into normal,
+    tangential, and spread coefficients plus a compact residual latent before
+    attempting joint diffusion.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -95,6 +98,10 @@ sealed until an architecture has been selected on validation.
   improves 47% and contact-frame amplitude 24% without inference correction,
   but RMSE, rigid leakage, and penetration regress.  Keep the loss finding, not
   the checkpoint, as the path forward.
+- **E9a soft representation success, rigid failure:** the explicit coefficient
+  plus 16-channel residual representation reaches 0.793 soft direction and
+  0.00952 RMSE, but rigid leakage rises to 0.00293.  A rigid-suppression
+  fine-tune is required before diffusion.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
