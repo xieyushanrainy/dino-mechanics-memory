@@ -52,6 +52,8 @@ report both soft-body improvement and rigid-path regression.
 17. **E9a — explicit contact state.** Factor deformation into normal,
     tangential, and spread coefficients plus a compact residual latent before
     attempting joint diffusion.
+18. **E9a2 — rigid suppression.** Fine-tune the explicit representation with a
+    stronger rigid zero-target loss before authorizing diffusion.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -102,6 +104,9 @@ sealed until an architecture has been selected on validation.
   plus 16-channel residual representation reaches 0.793 soft direction and
   0.00952 RMSE, but rigid leakage rises to 0.00293.  A rigid-suppression
   fine-tune is required before diffusion.
+- **E9a2 partial repair:** five-times rigid suppression improves soft direction
+  to 0.807 and lowers leakage to 0.00221, but remains above the 0.00050 E8a
+  reference.  Test stronger suppression before diffusion.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
