@@ -66,6 +66,9 @@ report both soft-body improvement and rigid-path regression.
 23. **E10b--E10e — graph generation gates.** Audit the graph under oracle,
     predicted, and sampled-pose contact, then fine-tune the deployable latent
     denoiser on sampled-pose contact.
+24. **E11a — coupled candidate ranking.** Rank complete path/contact/deformation
+    samples using candidate dynamics, global observed DINO, and contact-local
+    pointwise DINO ablations.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -142,6 +145,12 @@ sealed until an architecture has been selected on validation.
   deployable graph result is 0.043/0.105 first/best-of-four direction, below
   E7b's 0.113 best-of-four.  Contact timing is learnable, but the sampled or
   predicted contact anchor remains about half a radius from the recorded mode.
+- **E11a partial success:** deployable global-DINO ranking raises selected
+  best-of-16 direction from 0.043 to 0.062.  Candidate-only ranking also lowers
+  RMSE and halves rigid leakage.  Contact-local DINO reaches 0.059 direction
+  and worsens RMSE, so local appearance pooling does not resolve the detailed
+  contact/deformation phase.  Test a shared path/contact/deformation diffusion
+  state rather than adding another ranker feature.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
