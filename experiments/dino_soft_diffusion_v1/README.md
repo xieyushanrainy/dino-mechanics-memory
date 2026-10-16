@@ -61,6 +61,8 @@ report both soft-body improvement and rigid-path regression.
 21. **E10a — multiscale graph representation.** Propagate contact-seeded
     messages over short- and long-range surface graphs before compressing and
     decoding a deformation trajectory latent.
+22. **E10a2 — residual graph refiner.** Freeze E8a and learn only a
+    zero-initialized short-/long-range graph residual over its decoded field.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -126,6 +128,10 @@ sealed until an architecture has been selected on validation.
   0.774/0.856.  Graph messages do not restore spatial phase after global
   pooling.  Test a zero-initialized graph residual around the proven E8a
   decoder rather than replacing its representation.
+- **E10a2 representation success:** a zero-initialized multiscale graph
+  residual improves E8a direction from 0.774 to 0.779, RMSE from 0.00976 to
+  0.00967, and amplitude fraction from 0.856 to 0.860 while retaining 0.00051
+  rigid leakage.  Proceed to an oracle-contact full-reverse generative gate.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
