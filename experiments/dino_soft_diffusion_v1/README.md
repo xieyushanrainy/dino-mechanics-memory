@@ -58,6 +58,9 @@ report both soft-body improvement and rigid-path regression.
     reconstruction tradeoff before the oracle coefficient-diffusion probe.
 20. **E9b — explicit-state diffusion.** Jointly diffuse normal, tangent, spread,
     and residual propagation variables under oracle contact.
+21. **E10a — multiscale graph representation.** Propagate contact-seeded
+    messages over short- and long-range surface graphs before compressing and
+    decoding a deformation trajectory latent.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -118,6 +121,11 @@ sealed until an architecture has been selected on validation.
   direction and 0.01183 amplitude, but worsens E8d spatial error and rigid
   leakage.  Explicit-only deformation is clean but carries too little energy.
   Do not proceed to predicted-contact E9c.
+- **Rejected:** E10a trains stably but reaches only 0.327 validation
+  reconstruction direction and 0.456 amplitude fraction versus E8a's
+  0.774/0.856.  Graph messages do not restore spatial phase after global
+  pooling.  Test a zero-initialized graph residual around the proven E8a
+  decoder rather than replacing its representation.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
