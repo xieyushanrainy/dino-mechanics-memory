@@ -304,6 +304,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", default="runs/dino_soft_diffusion_v1/mixed_floor_cache.pt")
     parser.add_argument("--candidate-cache", default="runs/dino_soft_diffusion_v1/E11a_candidates.pt")
+    parser.add_argument("--candidate-generator-label", default="E1b path + E10e self-contact latent + E10a2 graph decoder")
+    parser.add_argument("--experiment-label", default="E11a_observation_aligned_coupled_candidate_ranking")
     parser.add_argument("--c1", default="runs/realistic_box_support_diffusion_v1/B4_rest_motion_step500.pt")
     parser.add_argument("--path", default="runs/dino_soft_diffusion_v1/E1b_distilled_path_best.pt")
     parser.add_argument("--autoencoder", default="runs/dino_soft_diffusion_v1/E8a_contact_autoencoder_best.pt")
@@ -346,8 +348,8 @@ def main():
         for mode in ("candidate", "global", "local")
     }
     report = {
-        "experiment": "E11a_observation_aligned_coupled_candidate_ranking",
-        "candidate_generator": "E1b path + E10e self-contact latent + E10a2 graph decoder",
+        "experiment": args.experiment_label,
+        "candidate_generator": args.candidate_generator_label,
         "train_samples": args.train_samples, "validation_samples": args.validation_samples,
         "results": results, "oracle_inputs_at_inference": False,
         "training_labels_use_recorded_future": True, "sealed_test_used": False,

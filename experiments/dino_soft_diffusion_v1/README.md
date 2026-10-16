@@ -75,6 +75,9 @@ report both soft-body improvement and rigid-path regression.
 26. **E11c — amplitude-preserving fine-tune.** Add direct soft amplitude,
     stronger reconstruction, and direction supervision to the selected E11b
     checkpoint, then audit early and selected checkpoints.
+27. **E11d — joint-candidate ranking.** Freeze E11b, generate sixteen coupled
+    candidates, and repeat the candidate/global/local evidence ranking
+    ablation on the improved distribution.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -168,6 +171,12 @@ sealed until an architecture has been selected on validation.
   first-sample RMSE worsens beyond 0.018.  The tradeoff is already present at
   step 250.  Retain E11b and rank its diverse coupled samples instead of
   forcing their mean amplitude upward.
+- **Selected E11 result:** E11b plus E11d candidate-only ranking raises
+  best-of-16 selected direction from a 0.055 first sample to 0.088, raises
+  amplitude from 0.00655 to 0.00739, and reduces rigid leakage from 0.00086 to
+  0.00060, at a small RMSE cost.  Global and contact-local DINO rankers are
+  weaker because E11b already incorporates DINO inside joint generation.  The
+  stack is deployable and uses no oracle future or point projection.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
