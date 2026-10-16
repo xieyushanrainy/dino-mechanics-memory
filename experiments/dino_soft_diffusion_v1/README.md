@@ -69,6 +69,9 @@ report both soft-body improvement and rigid-path regression.
 24. **E11a — coupled candidate ranking.** Rank complete path/contact/deformation
     samples using candidate dynamics, global observed DINO, and contact-local
     pointwise DINO ablations.
+25. **E11b — coupled generation.** Jointly diffuse rigid path, contact patch,
+    and graph deformation latent in one shared temporal state while retaining
+    E1b as a zero-initialized path prior.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -151,6 +154,12 @@ sealed until an architecture has been selected on validation.
   and worsens RMSE, so local appearance pooling does not resolve the detailed
   contact/deformation phase.  Test a shared path/contact/deformation diffusion
   state rather than adding another ranker feature.
+- **E11b generative success:** shared path/contact/deformation diffusion raises
+  first/best-of-four direction from E10e's 0.043/0.105 to 0.054/0.118, improves
+  first/best RMSE to 0.01663/0.01607, raises contact F1 from 0.790 to 0.917,
+  lowers anchor error, and reduces rigid leakage.  Its remaining regression is
+  conservative soft amplitude (0.00631 versus 0.00872), so test a targeted
+  amplitude-preserving fine-tune before selection.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
