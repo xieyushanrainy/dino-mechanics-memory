@@ -138,3 +138,21 @@ research checkpoint, and E7b as the compact generative reference.  Retain E8d
 as diagnostic evidence and E8e as a learned-physics loss result; neither is a
 deployable replacement.  A future model should diffuse explicit normal and
 tangential contact coefficients jointly with a residual propagation latent.
+
+## Explicit coefficient follow-up (E9)
+
+E9 tested that recommendation directly.  Normal compression, two tangential
+coefficients, and spread plus a 16-channel residual reconstruct soft validation
+deformation well (0.809 direction), but the analytic contact basis explains
+only 1.67% of total deformation energy.  Under oracle-contact full reverse
+sampling, the explicit-state model reaches 0.105/0.176 first/best-of-four
+direction and 0.01183 amplitude, but underperforms E8d on error, direction, and
+rigid leakage.  Removing the residual gives excellent rigid preservation but
+collapses amplitude to 0.00130.
+
+Therefore explicit coefficients are useful diagnostics and amplitude carriers,
+not the principal deformation representation.  The remaining research target
+is contact-rooted propagation through the object, ideally using a multiscale
+graph or spectral basis with pointwise visual conditioning.  Predicted-contact
+E9c was not run because the oracle-contact upper bound failed the acceptance
+gate.

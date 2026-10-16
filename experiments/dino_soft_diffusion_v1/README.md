@@ -56,6 +56,8 @@ report both soft-body improvement and rigid-path regression.
     stronger rigid zero-target loss before authorizing diffusion.
 19. **E9a3 — strong rigid suppression.** Establish the best attainable mixed
     reconstruction tradeoff before the oracle coefficient-diffusion probe.
+20. **E9b — explicit-state diffusion.** Jointly diffuse normal, tangent, spread,
+    and residual propagation variables under oracle contact.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -112,6 +114,10 @@ sealed until an architecture has been selected on validation.
 - **E9a3 diagnostic decoder:** 20-times suppression reaches 0.809 direction,
   0.00911 RMSE, and 0.00164 rigid leakage.  It authorizes only an oracle-contact
   diffusion diagnostic, not a deployable replacement.
+- **Rejected:** E9b oracle-contact diffusion reaches 0.105/0.176 first/best-of-4
+  direction and 0.01183 amplitude, but worsens E8d spatial error and rigid
+  leakage.  Explicit-only deformation is clean but carries too little energy.
+  Do not proceed to predicted-contact E9c.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
