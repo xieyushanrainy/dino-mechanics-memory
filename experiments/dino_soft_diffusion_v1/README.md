@@ -72,6 +72,9 @@ report both soft-body improvement and rigid-path regression.
 25. **E11b — coupled generation.** Jointly diffuse rigid path, contact patch,
     and graph deformation latent in one shared temporal state while retaining
     E1b as a zero-initialized path prior.
+26. **E11c — amplitude-preserving fine-tune.** Add direct soft amplitude,
+    stronger reconstruction, and direction supervision to the selected E11b
+    checkpoint, then audit early and selected checkpoints.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -160,6 +163,11 @@ sealed until an architecture has been selected on validation.
   lowers anchor error, and reduces rigid leakage.  Its remaining regression is
   conservative soft amplitude (0.00631 versus 0.00872), so test a targeted
   amplitude-preserving fine-tune before selection.
+- **Rejected:** E11c raises amplitude to 0.0094--0.0100 and slightly improves
+  contact/rigid metrics, but the direction gain collapses to 0.035--0.038 and
+  first-sample RMSE worsens beyond 0.018.  The tradeoff is already present at
+  step 250.  Retain E11b and rank its diverse coupled samples instead of
+  forcing their mean amplitude upward.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

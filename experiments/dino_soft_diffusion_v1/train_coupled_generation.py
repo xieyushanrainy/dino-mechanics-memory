@@ -93,7 +93,7 @@ def decode_deformation(graph, latent, path, contact, batch, deformation_scale):
 def denoising_validation(model, graph, data, clean_latent, clean_contact, state, abar,
                          latent_mean, latent_scale, contact_mean, contact_scale,
                          deformation_scale, batch_size, device):
-    model.eval(); total = {"soft_direction": 0., "soft_rmse": 0., "rigid_leakage": 0., "path_x0": 0.}
+    model.eval(); total = {"soft_direction": 0., "soft_rmse": 0., "soft_amplitude": 0., "soft_target_amplitude": 0., "rigid_leakage": 0., "path_x0": 0.}
     counts = {"soft": 0, "rigid": 0, "all": 0}
     generator = torch.Generator(device=device).manual_seed(112358)
     for start in range(0, len(data["token"]), batch_size):
@@ -122,6 +122,9 @@ def denoising_validation(model, graph, data, clean_latent, clean_contact, state,
         soft = batch["is_soft"]; rigid = ~soft
         if soft.any():
             total["soft_direction"] += float(direction[soft].sum()); total["soft_rmse"] += float(rmse[soft].sum())
+            total["soft_amplitude"] += float(amplitude[soft].sum())
+            _, _, target_amplitude = deformation_metrics(batch["deformation"], batch)
+            total["soft_target_amplitude"] += float(target_amplitude[soft].sum())
         if rigid.any(): total["rigid_leakage"] += float(amplitude[rigid].sum())
         total["path_x0"] += float((path - clean_path).square().mean((1, 2)).sum())
         counts["soft"] += int(soft.sum()); counts["rigid"] += int(rigid.sum()); counts["all"] += size
@@ -129,6 +132,8 @@ def denoising_validation(model, graph, data, clean_latent, clean_contact, state,
     return {
         "soft_direction": total["soft_direction"] / counts["soft"],
         "soft_rmse": total["soft_rmse"] / counts["soft"],
+        "soft_amplitude": total["soft_amplitude"] / counts["soft"],
+        "soft_target_amplitude": total["soft_target_amplitude"] / counts["soft"],
         "rigid_leakage": total["rigid_leakage"] / counts["rigid"],
         "path_x0": total["path_x0"] / counts["all"],
     }
@@ -226,6 +231,11 @@ def main():
     parser.add_argument("--check-every", type=int, default=250); parser.add_argument("--minimum-steps", type=int, default=1250)
     parser.add_argument("--patience", type=int, default=4); parser.add_argument("--samples", type=int, default=4)
     parser.add_argument("--high-noise-fraction", type=float, default=0.6); parser.add_argument("--seed", type=int, default=1102)
+    parser.add_argument("--resume", default="")
+    parser.add_argument("--eval-only", action="store_true")
+    parser.add_argument("--reconstruction-weight", type=float, default=0.5)
+    parser.add_argument("--direction-weight", type=float, default=0.05)
+    parser.add_argument("--amplitude-weight", type=float, default=0.0)
     args = parser.parse_args(); seed_all(args.seed); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train_rows = payload["train"][:args.train_limit or None]
@@ -252,9 +262,20 @@ def main():
     prior = ProtectedDinoPathDenoiser(load_c1(state, condition_dim, frames, device), 6, condition_dim, train["dino_global"].shape[-1], frames).to(device)
     prior.load_state_dict(path_state["model"]); prior.eval()
     model = CoupledPathContactLatentDenoiser(prior, ae_state["latent_dim"], condition_dim, train["dino_global"].shape[-1], frames).to(device).train()
+    if args.resume:
+        model.load_state_dict(torch.load(args.resume, map_location=device, weights_only=False)["model"])
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=args.lr, weight_decay=1e-4)
     _, abar = cosine_schedule(30, device); noise = torch.Generator(device=device).manual_seed(args.seed); indices = torch.Generator().manual_seed(args.seed)
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True); curve, best, stale = [], float("inf"), 0; started = time.time()
+    if args.eval_only:
+        audit = full_audit(model, graph, validation, state, abar, latent_mean, latent_scale,
+                           contact_mean, contact_scale, deformation_scale,
+                           args.samples, args.batch, device)
+        report = {"experiment": "E11_joint_generation_checkpoint_audit",
+                  "checkpoint": args.resume, "full_reverse_samples": args.samples,
+                  "audit": audit, "oracle_inputs_at_inference": False,
+                  "posthoc_projection": False, "sealed_test_used": False}
+        output.write_text(json.dumps(report, indent=2) + "\n"); print(json.dumps(report, indent=2)); return
     for step_index in range(1, args.steps + 1):
         index = torch.randint(len(train["token"]), (args.batch,), generator=indices)
         batch = {key: value[index].to(device) for key, value in train.items()}
@@ -270,14 +291,25 @@ def main():
         deformation = decode_deformation(graph, predicted_latent * latent_scale + latent_mean, predicted_path, decoded_contact, batch, deformation_scale)
         rmse, direction, amplitude = deformation_metrics(deformation, batch); soft = batch["is_soft"]; rigid = ~soft
         reconstruction = rmse.square().mean(); direction_loss = (1 - direction[soft]).mean(); rigid_loss = amplitude[rigid].square().mean()
-        loss = path_loss + contact_loss + latent_loss + 0.5 * reconstruction + 0.05 * direction_loss + 5 * rigid_loss
+        _, _, target_amplitude = deformation_metrics(batch["deformation"], batch)
+        amplitude_loss = F.smooth_l1_loss(
+            torch.log(amplitude[soft].clamp_min(1e-4)),
+            torch.log(target_amplitude[soft].clamp_min(1e-4)),
+        )
+        loss = (path_loss + contact_loss + latent_loss
+                + args.reconstruction_weight * reconstruction
+                + args.direction_weight * direction_loss
+                + args.amplitude_weight * amplitude_loss + 5 * rigid_loss)
         optimizer.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); optimizer.step()
         if step_index % args.check_every: continue
         metrics = denoising_validation(model, graph, validation, validation_latent, validation_contact, state, abar, latent_mean, latent_scale, contact_mean, contact_scale, deformation_scale, args.batch, device)
-        objective = metrics["soft_rmse"] + 0.1 * (1 - metrics["soft_direction"]) + 2 * metrics["rigid_leakage"] + 0.05 * metrics["path_x0"]
+        amplitude_deficit = max(0., metrics["soft_target_amplitude"] - metrics["soft_amplitude"])
+        objective = (metrics["soft_rmse"] + 0.1 * (1 - metrics["soft_direction"])
+                     + 2 * metrics["rigid_leakage"] + 0.05 * metrics["path_x0"]
+                     + args.amplitude_weight * amplitude_deficit)
         improved = objective < best - 1e-4; stale = 0 if improved else stale + 1; best = min(best, objective)
         metrics.update(step=step_index, objective=objective, elapsed_minutes=(time.time() - started) / 60); curve.append(metrics); print(json.dumps(metrics), flush=True)
-        checkpoint = {"model": model.state_dict(), "curve": curve, "latent_mean": latent_mean.cpu(), "latent_scale": latent_scale.cpu(), "contact_mean": contact_mean.cpu(), "contact_scale": contact_scale.cpu(), "latent_dim": ae_state["latent_dim"], "architecture": "joint_path_contact_graph_latent_diffusion_v1", "oracle_inputs_at_inference": False, "sealed_test_used": False}
+        checkpoint = {"model": model.state_dict(), "curve": curve, "args": vars(args), "latent_mean": latent_mean.cpu(), "latent_scale": latent_scale.cpu(), "contact_mean": contact_mean.cpu(), "contact_scale": contact_scale.cpu(), "latent_dim": ae_state["latent_dim"], "architecture": "joint_path_contact_graph_latent_diffusion_v1", "oracle_inputs_at_inference": False, "sealed_test_used": False}
         torch.save(checkpoint, output.with_name(f"{output.stem}_step{step_index}.pt"))
         if improved: torch.save(checkpoint, output.with_name(f"{output.stem}_best.pt"))
         if step_index >= args.minimum_steps and stale >= args.patience: break
