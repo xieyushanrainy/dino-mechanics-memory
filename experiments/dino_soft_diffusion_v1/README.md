@@ -63,6 +63,9 @@ report both soft-body improvement and rigid-path regression.
     decoding a deformation trajectory latent.
 22. **E10a2 — residual graph refiner.** Freeze E8a and learn only a
     zero-initialized short-/long-range graph residual over its decoded field.
+23. **E10b--E10e — graph generation gates.** Audit the graph under oracle,
+    predicted, and sampled-pose contact, then fine-tune the deployable latent
+    denoiser on sampled-pose contact.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -132,6 +135,13 @@ sealed until an architecture has been selected on validation.
   residual improves E8a direction from 0.774 to 0.779, RMSE from 0.00976 to
   0.00967, and amplitude fraction from 0.856 to 0.860 while retaining 0.00051
   rigid leakage.  Proceed to an oracle-contact full-reverse generative gate.
+- **E10b oracle diagnostic success:** on identical E8d samples, the graph raises
+  first/best-of-four direction from 0.125/0.186 to 0.130/0.190 and slightly
+  improves amplitude, best RMSE, and rigid leakage.
+- **Rejected:** E10c--E10e do not solve non-oracle mode selection.  The best
+  deployable graph result is 0.043/0.105 first/best-of-four direction, below
+  E7b's 0.113 best-of-four.  Contact timing is learnable, but the sampled or
+  predicted contact anchor remains about half a radius from the recorded mode.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

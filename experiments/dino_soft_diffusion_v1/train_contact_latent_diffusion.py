@@ -18,6 +18,7 @@ from .contact_model import (
     ContactDeformationAutoencoder, ContactLatentDenoiser, ContactPatchPredictor,
     contact_features_from_prediction, oracle_floor_contact_features,
 )
+from .graph_model import ContactGraphRefiner, multiscale_knn
 from .model import ProtectedDinoPathDenoiser, load_c1
 from .train_joint import deformation_metrics, prepare_joint
 from .train_path import condition, normalized_dino
@@ -72,9 +73,33 @@ def oracle_contact(batch):
 
 
 @torch.no_grad()
+def geometry_contact(path_token, batch, state, dropped,
+                     patch_temperature=0.08, activation_temperature=0.02,
+                     contact_threshold=0.03):
+    """Contact patch implied by the sampled pose; no recorded future is read."""
+    com, rotation = decode_pose(path_token, batch, state, dropped)
+    reference = batch["point_reference"].float()
+    canonical = reference[:, None] * batch["radius"][:, None, None, None]
+    rigid = com[:, :, None] + torch.einsum("btni,btij->btnj", canonical, rotation)
+    floor = batch["physics_boundary_point"][:, :1, 2].float()
+    gap = (rigid[..., 2] - floor[:, None]) / batch["radius"][:, None, None].clamp_min(1e-6)
+    mask = batch["point_valid"][:, None].expand_as(gap)
+    minimum = gap.masked_fill(~mask, torch.inf).amin(-1, keepdim=True)
+    relative = (gap - minimum).clamp_min(0)
+    logits = (-relative / patch_temperature).masked_fill(~mask, -1e4)
+    weight = torch.softmax(logits, -1)
+    active = torch.sigmoid((contact_threshold - minimum.squeeze(-1)) / activation_temperature)
+    anchor = torch.einsum("btn,bni->bti", weight, reference)
+    world_normal = rotation.new_zeros(*rotation.shape[:2], 3); world_normal[..., 2] = 1
+    normal = torch.einsum("bti,btji->btj", world_normal, rotation)
+    sequence = torch.cat((active[..., None], anchor, normal), -1)
+    return sequence, weight, active, com, rotation
+
+
+@torch.no_grad()
 def validate(denoiser, path, predictor, autoencoder, data, encoded, state, abar,
              latent_mean, latent_scale, scale, batch_size, device,
-             use_oracle_contact=False):
+             use_oracle_contact=False, graph_refiner=None, use_self_contact=False):
     denoiser.eval(); generator = torch.Generator(device=device).manual_seed(271828)
     totals = {}; counts = {"soft": 0, "rigid": 0}; contact_sum = 0.; amplitude_sum = 0.; contact_count = 0
     for start in range(0, len(data["token"]), batch_size):
@@ -89,17 +114,28 @@ def validate(denoiser, path, predictor, autoencoder, data, encoded, state, abar,
         predicted_path = path(noisy_path, step, cond, batch["plane_features"], batch["physics_boundary_mask"], batch["dino_global"]).clamp(-6, 6)
         if use_oracle_contact:
             contact, weight, active, _, rotation = oracle_contact(batch)
+        elif use_self_contact:
+            contact, weight, active, _, rotation = geometry_contact(
+                predicted_path, batch, state, dropped,
+            )
         else:
             contact, weight, active, _, rotation = predicted_contact(
                 predictor, predicted_path, batch, state, dropped,
             )
         predicted_latent = denoiser(noisy_latent, predicted_path, contact, step, torch.cat((cond, predictor.global_dino(batch["dino_global"])), -1)).clamp(-6, 6)
         feature, profile, normal = contact_features_from_prediction(batch["point_reference"], rotation, weight, active)
-        deformation, _ = autoencoder.decode(
-            predicted_latent * latent_scale + latent_mean, predicted_path,
-            batch["point_reference"], batch["point_dino"], batch["point_valid"],
-            feature, profile, normal,
-        )
+        if graph_refiner is None:
+            deformation, _ = autoencoder.decode(
+                predicted_latent * latent_scale + latent_mean, predicted_path,
+                batch["point_reference"], batch["point_dino"], batch["point_valid"],
+                feature, profile, normal,
+            )
+        else:
+            deformation = graph_refiner.decode(
+                predicted_latent * latent_scale + latent_mean, predicted_path,
+                batch["point_reference"], batch["point_dino"], batch["point_valid"],
+                feature, profile, normal, batch["graph_short"], batch["graph_long"],
+            )
         mask = batch["target_point_valid"] & batch["point_valid"][:, None]
         metrics = deformation_metrics(deformation * scale, batch["deformation"], mask, batch["is_soft"])
         physical = deformation * scale
@@ -138,6 +174,8 @@ def main():
     parser.add_argument("--resume", default="")
     parser.add_argument("--contact-compression-weight", type=float, default=0.0)
     parser.add_argument("--contact-amplitude-weight", type=float, default=0.0)
+    parser.add_argument("--graph-refiner", default="")
+    parser.add_argument("--self-contact", action="store_true")
     args = parser.parse_args(); seed_all(44); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train, validation = prepare_joint(payload["train"]), prepare_joint(payload["validation"])
@@ -146,8 +184,17 @@ def main():
     state = torch.load(args.c1, map_location=device, weights_only=False)
     ae_state = torch.load(args.autoencoder, map_location="cpu", weights_only=False)
     autoencoder = ContactDeformationAutoencoder(ae_state["latent_dim"]).to(device); autoencoder.load_state_dict(ae_state["model"]); autoencoder.eval()
+    graph_refiner = None
+    if args.graph_refiner:
+        graph_refiner = ContactGraphRefiner(autoencoder).to(device)
+        graph_refiner.load_state_dict(torch.load(args.graph_refiner, map_location="cpu", weights_only=False)["model"])
+        graph_refiner.eval()
+        for data in (train, validation):
+            short, long = multiscale_knn(data["point_reference"], data["point_valid"])
+            data["graph_short"], data["graph_long"] = short.cpu(), long.cpu()
+        autoencoder = graph_refiner.base
     predictor = ContactPatchPredictor().to(device); predictor.load_state_dict(torch.load(args.contact, map_location="cpu", weights_only=False)["model"]); predictor.eval()
-    for module in (autoencoder, predictor):
+    for module in tuple(item for item in (autoencoder, predictor, graph_refiner) if item is not None):
         for parameter in module.parameters(): parameter.requires_grad_(False)
     scale = ae_state["deformation_scale"].to(device)
     encoded_train = encode_all(autoencoder, train, scale, args.batch, device); encoded_validation = encode_all(autoencoder, validation, scale, args.batch, device)
@@ -175,12 +222,17 @@ def main():
             predicted_path=path(noisy_path,diffusion_step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"]).clamp(-6,6)
             if args.oracle_contact:
                 contact,weight,active,_,rotation=oracle_contact(batch)
+            elif args.self_contact:
+                contact,weight,active,_,rotation=geometry_contact(predicted_path,batch,state,dropped)
             else:
                 contact,weight,active,_,rotation=predicted_contact(predictor,predicted_path,batch,state,dropped)
             global_condition=torch.cat((cond,predictor.global_dino(batch["dino_global"])), -1)
         predicted_latent=denoiser(noisy_latent,predicted_path,contact,diffusion_step,global_condition)
         latent_loss=(predicted_latent-clean_latent).square().mean(); feature,profile,normal=contact_features_from_prediction(batch["point_reference"],rotation,weight,active)
-        decoded,_=autoencoder.decode(predicted_latent*latent_scale+latent_mean,predicted_path,batch["point_reference"],batch["point_dino"],batch["point_valid"],feature,profile,normal)
+        if graph_refiner is None:
+            decoded,_=autoencoder.decode(predicted_latent*latent_scale+latent_mean,predicted_path,batch["point_reference"],batch["point_dino"],batch["point_valid"],feature,profile,normal)
+        else:
+            decoded=graph_refiner.decode(predicted_latent*latent_scale+latent_mean,predicted_path,batch["point_reference"],batch["point_dino"],batch["point_valid"],feature,profile,normal,batch["graph_short"],batch["graph_long"])
         target=batch["deformation"]/scale; mask=batch["target_point_valid"]&batch["point_valid"][:,None]; w=mask[...,None]
         reconstruction=((decoded-target).square()*w).sum()/(w.sum().clamp_min(1)*3); soft=batch["is_soft"]
         direction=(1-torch.nn.functional.cosine_similarity((decoded[soft]*w[soft]).flatten(1),(target[soft]*w[soft]).flatten(1),dim=-1,eps=1e-4)).mean()
@@ -190,13 +242,13 @@ def main():
         amplitude_loss=torch.relu(0.015-frame_amplitude[event]).square().mean() if event.any() else frame_amplitude.sum()*0
         loss=latent_loss+0.5*reconstruction+0.05*direction+args.contact_compression_weight*compression_loss+args.contact_amplitude_weight*amplitude_loss; optimizer.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(denoiser.parameters(),1.0); optimizer.step()
         if step_index%args.check_every: continue
-        metrics=validate(denoiser,path,predictor,autoencoder,validation,encoded_validation,state,abar,latent_mean,latent_scale,scale,args.batch,device,args.oracle_contact)
+        metrics=validate(denoiser,path,predictor,autoencoder,validation,encoded_validation,state,abar,latent_mean,latent_scale,scale,args.batch,device,args.oracle_contact,graph_refiner,args.self_contact)
         objective=metrics["soft_deformation_rmse"]+0.1*(1-metrics["soft_direction_cosine"])+2*metrics["rigid_false_deformation"]+0.5*max(0,0.015-metrics["soft_contact_frame_amplitude"])+0.5*max(0,0.025-metrics["soft_contact_normal_compression"])
         improved=objective<best-1e-4
         if improved: best,stale=objective,0
         else: stale+=1
         metrics.update(step=step_index,selection_objective=objective,elapsed_minutes=(time.time()-started)/60); curve.append(metrics); print(json.dumps(metrics),flush=True)
-        checkpoint={"model":denoiser.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":"oracle_contact_compact_latent_diffusion_v1" if args.oracle_contact else "predicted_contact_compact_latent_diffusion_v1","oracle_contact":args.oracle_contact,"sealed_test_used":False}
+        checkpoint={"model":denoiser.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":"self_contact_graph_latent_diffusion_v1" if args.self_contact and graph_refiner is not None else "oracle_contact_compact_latent_diffusion_v1" if args.oracle_contact else "predicted_contact_compact_latent_diffusion_v1","oracle_contact":args.oracle_contact,"self_contact":args.self_contact,"graph_refiner":args.graph_refiner or None,"sealed_test_used":False}
         torch.save(checkpoint,output.with_name(f"{output.stem}_step{step_index}.pt"));
         if improved: torch.save(checkpoint,output.with_name(f"{output.stem}_best.pt"))
         output.write_text(json.dumps({"experiment":"E8c_contact_latent_diffusion","curve":curve,"best_step":min(curve,key=lambda row:row["selection_objective"])["step"],"sealed_test_used":False},indent=2)+"\n")

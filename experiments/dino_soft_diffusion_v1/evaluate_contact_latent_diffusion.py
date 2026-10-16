@@ -16,8 +16,9 @@ from .contact_model import (
     contact_features_from_prediction, oracle_floor_contact_features,
 )
 from .evaluate_joint import point_amplitude, repeat
+from .graph_model import ContactGraphRefiner, multiscale_knn
 from .model import ProtectedDinoPathDenoiser, load_c1
-from .train_contact_latent_diffusion import decode_pose, oracle_contact, predicted_contact
+from .train_contact_latent_diffusion import decode_pose, geometry_contact, oracle_contact, predicted_contact
 from .train_joint import prepare_joint
 from .train_path import condition, normalized_dino, rebound
 
@@ -34,6 +35,8 @@ def main():
     parser.add_argument("--output", default="runs/dino_soft_diffusion_v1/E8c_contact_latent_sample_audit.json")
     parser.add_argument("--device", default="mps"); parser.add_argument("--samples", type=int, default=4); parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--oracle-contact", action="store_true")
+    parser.add_argument("--graph-refiner", default="")
+    parser.add_argument("--self-contact", action="store_true")
     args = parser.parse_args(); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False); validation = prepare_joint(payload["validation"])
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False); path_state = torch.load(args.path, map_location="cpu", weights_only=False)
@@ -41,7 +44,18 @@ def main():
     frames = validation["token"].shape[1]; condition_dim = validation["condition"].shape[-1] + 5
     base = load_c1(state, condition_dim, frames, device); path = ProtectedDinoPathDenoiser(base,6,condition_dim,validation["dino_global"].shape[-1],frames).to(device)
     path.load_state_dict(path_state["model"]); path.eval()
-    ae_state=torch.load(args.autoencoder,map_location="cpu",weights_only=False); autoencoder=ContactDeformationAutoencoder(ae_state["latent_dim"]).to(device); autoencoder.load_state_dict(ae_state["model"]); autoencoder.eval()
+    ae_state=torch.load(args.autoencoder,map_location="cpu",weights_only=False); autoencoder=ContactDeformationAutoencoder(ae_state["latent_dim"]); autoencoder.load_state_dict(ae_state["model"])
+    graph_refiner = None
+    if args.graph_refiner:
+        graph_refiner = ContactGraphRefiner(autoencoder).to(device)
+        graph_refiner.load_state_dict(torch.load(args.graph_refiner,map_location="cpu",weights_only=False)["model"])
+        graph_refiner.eval()
+        short,long=multiscale_knn(validation["point_reference"],validation["point_valid"])
+        validation["graph_short"],validation["graph_long"]=short.cpu(),long.cpu()
+        autoencoder=graph_refiner.base
+    else:
+        autoencoder=autoencoder.to(device)
+    autoencoder.eval()
     predictor=ContactPatchPredictor().to(device); predictor.load_state_dict(torch.load(args.contact,map_location="cpu",weights_only=False)["model"]); predictor.eval()
     denoiser=ContactLatentDenoiser(checkpoint["latent_dim"],condition_dim+32,frames).to(device); denoiser.load_state_dict(checkpoint["model"]); denoiser.eval()
     latent_mean=checkpoint["latent_mean"].to(device); latent_scale=checkpoint["latent_scale"].to(device); scale=ae_state["deformation_scale"].to(device)
@@ -61,6 +75,8 @@ def main():
         generated_com,generated_rotation=decode_pose(path_token,batch,state,dropped)
         if args.oracle_contact:
             contact,weight,active,_,contact_rotation=oracle_contact(batch)
+        elif args.self_contact:
+            contact,weight,active,_,contact_rotation=geometry_contact(path_token,batch,state,dropped)
         else:
             contact,weight,active,_,contact_rotation=predicted_contact(predictor,path_token,batch,state,dropped)
         _,_,_,target_weight,_=oracle_floor_contact_features(batch)
@@ -76,7 +92,11 @@ def main():
             epsilon=(latent-torch.sqrt(a)*clean)/torch.sqrt(1-a).clamp_min(1e-6)
             latent=torch.sqrt(abar[index-1])*clean+torch.sqrt(1-abar[index-1])*epsilon if index else clean
         feature,profile,normal=contact_features_from_prediction(batch["point_reference"],contact_rotation,weight,active)
-        deformation,_=autoencoder.decode(latent*latent_scale+latent_mean,path_token,batch["point_reference"],batch["point_dino"],batch["point_valid"],feature,profile,normal); deformation=deformation*scale
+        if graph_refiner is None:
+            deformation,_=autoencoder.decode(latent*latent_scale+latent_mean,path_token,batch["point_reference"],batch["point_dino"],batch["point_valid"],feature,profile,normal)
+        else:
+            deformation=graph_refiner.decode(latent*latent_scale+latent_mean,path_token,batch["point_reference"],batch["point_dino"],batch["point_valid"],feature,profile,normal,batch["graph_short"],batch["graph_long"])
+        deformation=deformation*scale
         generated_mask=batch["target_point_valid"]&batch["point_valid"][:,None]
         normal_compression=((deformation*normal).sum(-1)*weight).sum(-1)
         event_amplitude=torch.sqrt((deformation.square()*generated_mask[...,None]).sum((2,3))/(generated_mask.sum(2).clamp_min(1)*3))
@@ -100,7 +120,13 @@ def main():
         rigid=~source["is_soft"]
         if rigid.any(): sums["rigid_false_deformation"]+=float(amplitude[rigid,0].sum())
         sums["penetration_fraction"]+=float(penetration.sum()); counts["all"]+=size; print(f"  {min(start+size,len(validation['token']))}/{len(validation['token'])}",flush=True)
-    result={key:value/max(counts["soft"] if key.startswith("soft") else counts["rigid"] if key.startswith("rigid") else counts["all"],1) for key,value in sums.items()}; precision=contact_totals["tp"]/max(contact_totals["tp"]+contact_totals["fp"],1); recall=contact_totals["tp"]/max(contact_totals["tp"]+contact_totals["fn"],1); result.update({"soft_contact_normal_compression":physical_totals["compression"]/max(physical_totals["events"],1),"soft_contact_frame_amplitude":physical_totals["amplitude"]/max(physical_totals["events"],1),"contact_precision":precision,"contact_recall":recall,"contact_f1":2*precision*recall/max(precision+recall,1e-8),"contact_anchor_error_radius":contact_totals["anchor_error"]/max(contact_totals["events"],1),"experiment":"E8d_oracle_contact_latent_full_reverse_audit" if args.oracle_contact else "E8c_contact_latent_full_reverse_audit","checkpoint":args.checkpoint,"samples":args.samples,"validation_episodes":len(validation["token"]),"inference":"diagnostic oracle contact identity/timing/normal" if args.oracle_contact else "path-first unguided null-plan reverse diffusion with predicted contact; no oracle material/contact/target validity","sealed_test_used":False}); Path(args.output).write_text(json.dumps(result,indent=2)+"\n"); print(json.dumps(result,indent=2))
+    graph_experiment = (
+        "E10b_oracle_contact_graph_decode_audit" if args.oracle_contact else
+        "E10e_self_contact_graph_diffusion_audit" if checkpoint.get("self_contact", False) else
+        "E10d_self_contact_graph_decode_audit" if args.self_contact else
+        "E10c_predicted_contact_graph_decode_audit"
+    )
+    result={key:value/max(counts["soft"] if key.startswith("soft") else counts["rigid"] if key.startswith("rigid") else counts["all"],1) for key,value in sums.items()}; precision=contact_totals["tp"]/max(contact_totals["tp"]+contact_totals["fp"],1); recall=contact_totals["tp"]/max(contact_totals["tp"]+contact_totals["fn"],1); result.update({"soft_contact_normal_compression":physical_totals["compression"]/max(physical_totals["events"],1),"soft_contact_frame_amplitude":physical_totals["amplitude"]/max(physical_totals["events"],1),"contact_precision":precision,"contact_recall":recall,"contact_f1":2*precision*recall/max(precision+recall,1e-8),"contact_anchor_error_radius":contact_totals["anchor_error"]/max(contact_totals["events"],1),"experiment":graph_experiment if args.graph_refiner else "E8d_oracle_contact_latent_full_reverse_audit" if args.oracle_contact else "E8c_contact_latent_full_reverse_audit","checkpoint":args.checkpoint,"graph_refiner":args.graph_refiner or None,"samples":args.samples,"validation_episodes":len(validation["token"]),"inference":"diagnostic oracle contact identity/timing/normal" if args.oracle_contact else "path-first unguided null-plan reverse diffusion with sampled-pose geometric contact; no oracle material/contact/target validity" if args.self_contact else "path-first unguided null-plan reverse diffusion with predicted contact; no oracle material/contact/target validity","sealed_test_used":False}); Path(args.output).write_text(json.dumps(result,indent=2)+"\n"); print(json.dumps(result,indent=2))
 
 
 if __name__ == "__main__": main()
