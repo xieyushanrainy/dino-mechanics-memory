@@ -78,6 +78,11 @@ report both soft-body improvement and rigid-path regression.
 27. **E11d — joint-candidate ranking.** Freeze E11b, generate sixteen coupled
     candidates, and repeat the candidate/global/local evidence ranking
     ablation on the improved distribution.
+28. **E12a — C1-constrained mixed selection.** Decode C1-style rest, jitter,
+    gap and stable-support diagnostics from the unchanged E11b candidates,
+    then restrict E11d ranking to a physics-quality trust region.  This
+    restores rigid support but shows that a universal rest gate incorrectly
+    suppresses soft trajectories that are still rebounding at the horizon.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
