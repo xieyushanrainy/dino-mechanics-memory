@@ -94,6 +94,11 @@ report both soft-body improvement and rigid-path regression.
     No correction is applied to sampled poses.  Full reverse validation
     improves all three physics losses, but weakens first-sample deformation
     direction; retain it as a model-side physics improvement pending E13b.
+31. **E13b — physics-head-only adaptation.** Freeze E11b's shared temporal
+    representation and deformation-latent head, then adapt only path and
+    contact outputs with the E13a losses.  This preserves more first-sample
+    deformation direction and nearly matches E13a's apex/support gains, but
+    does not improve terminal relaxation.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -206,6 +211,11 @@ sealed until an architecture has been selected on validation.
   from 0.0536 to 0.0469, while best-of-four remains nearly unchanged
   (0.1181 to 0.1170).  Next test physics-only path/contact-head adaptation so
   the deformation representation cannot drift.
+- **E13b conservative generator:** path/contact-head-only adaptation reduces
+  successive-apex loss 39.2% and deformed-support loss 6.2% versus E11b while
+  retaining 93.9% of first-sample direction.  Terminal relaxation is 8.0%
+  worse, so E13a remains the better settling model and E13b is the safer
+  deformation-preserving ablation.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed

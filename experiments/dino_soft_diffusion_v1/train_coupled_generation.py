@@ -357,6 +357,7 @@ def main():
     parser.add_argument("--apex-weight", type=float, default=0.0)
     parser.add_argument("--relaxation-weight", type=float, default=0.0)
     parser.add_argument("--support-weight", type=float, default=0.0)
+    parser.add_argument("--physics-heads-only", action="store_true")
     args = parser.parse_args(); seed_all(args.seed); device = torch.device(args.device)
     payload = torch.load(args.cache, map_location="cpu", weights_only=False)
     train_rows = payload["train"][:args.train_limit or None]
@@ -386,6 +387,12 @@ def main():
     model = CoupledPathContactLatentDenoiser(prior, ae_state["latent_dim"], condition_dim, train["dino_global"].shape[-1], frames).to(device).train()
     if args.resume:
         model.load_state_dict(torch.load(args.resume, map_location=device, weights_only=False)["model"])
+    if args.physics_heads_only:
+        for parameter in model.parameters():
+            parameter.requires_grad_(False)
+        for head in (model.path_residual, model.contact):
+            for parameter in head.parameters():
+                parameter.requires_grad_(True)
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=args.lr, weight_decay=1e-4)
     _, abar = cosine_schedule(30, device); noise = torch.Generator(device=device).manual_seed(args.seed); indices = torch.Generator().manual_seed(args.seed)
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True); curve, best, stale = [], float("inf"), 0; started = time.time()
@@ -444,7 +451,7 @@ def main():
             train_support=float(physics["support"].detach()),
             elapsed_minutes=(time.time() - started) / 60,
         ); curve.append(metrics); print(json.dumps(metrics), flush=True)
-        checkpoint = {"model": model.state_dict(), "curve": curve, "args": vars(args), "latent_mean": latent_mean.cpu(), "latent_scale": latent_scale.cpu(), "contact_mean": contact_mean.cpu(), "contact_scale": contact_scale.cpu(), "latent_dim": ae_state["latent_dim"], "architecture": "joint_path_contact_graph_latent_diffusion_v1", "oracle_inputs_at_inference": False, "sealed_test_used": False}
+        checkpoint = {"model": model.state_dict(), "curve": curve, "args": vars(args), "latent_mean": latent_mean.cpu(), "latent_scale": latent_scale.cpu(), "contact_mean": contact_mean.cpu(), "contact_scale": contact_scale.cpu(), "latent_dim": ae_state["latent_dim"], "architecture": ("joint_path_contact_graph_latent_diffusion_physics_heads_v1" if args.physics_heads_only else "joint_path_contact_graph_latent_diffusion_v1"), "oracle_inputs_at_inference": False, "sealed_test_used": False}
         torch.save(checkpoint, output.with_name(f"{output.stem}_step{step_index}.pt"))
         if improved: torch.save(checkpoint, output.with_name(f"{output.stem}_best.pt"))
         if step_index >= args.minimum_steps and stale >= args.patience: break
