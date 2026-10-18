@@ -88,6 +88,12 @@ report both soft-body improvement and rigid-path regression.
     horizon, and apply C1 rest/support energy in proportion to that probability
     while retaining a universal jitter term.  This restores most rigid C1
     behaviour while preserving 96.5% of E11d's soft direction gain.
+30. **E13a — dissipative generator fine-tune.** Fine-tune E11b through its
+    decoded clean path and deformation with robust successive-apex decay,
+    terminal motion relaxation, and deformed contact-patch support losses.
+    No correction is applied to sampled poses.  Full reverse validation
+    improves all three physics losses, but weakens first-sample deformation
+    direction; retain it as a model-side physics improvement pending E13b.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -193,6 +199,13 @@ sealed until an architecture has been selected on validation.
   0.00060, at a small RMSE cost.  Global and contact-local DINO rankers are
   weaker because E11b already incorporates DINO inside joint generation.  The
   stack is deployable and uses no oracle future or point projection.
+- **E13a model-side physics success with a shape trade-off:** on a matched
+  four-sample full-reverse audit, successive-apex loss falls 40.0%, terminal
+  relaxation loss 6.8%, and deformed-support loss 7.0% relative to E11b.
+  Soft/rigid rebound also falls.  First-sample deformation direction drops
+  from 0.0536 to 0.0469, while best-of-four remains nearly unchanged
+  (0.1181 to 0.1170).  Next test physics-only path/contact-head adaptation so
+  the deformation representation cannot drift.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
