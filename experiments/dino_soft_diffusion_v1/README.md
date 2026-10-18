@@ -83,12 +83,23 @@ report both soft-body improvement and rigid-path regression.
     then restrict E11d ranking to a physics-quality trust region.  This
     restores rigid support but shows that a universal rest gate incorrectly
     suppresses soft trajectories that are still rebounding at the horizon.
+29. **E12b — state-aware physics ranking.** Keep E11d's learned deformation
+    score, predict from DINO whether the trajectory should have settled by the
+    horizon, and apply C1 rest/support energy in proportion to that probability
+    while retaining a universal jitter term.  This restores most rigid C1
+    behaviour while preserving 96.5% of E11d's soft direction gain.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
 sealed until an architecture has been selected on validation.
 
 ## Current selection
+
+- **Mixed candidate selection:** E12b replaces plain E11d selection when final
+  physics matters.  It raises rigid persistent-rest validity from 85.58% to
+  96.15% and stable-support validity from 63.46% to 87.50%, while soft
+  deformation direction changes from 0.0883 to 0.0852.  Inference uses DINO
+  and generated-candidate geometry only; there is no oracle or pose projection.
 
 - **Path dynamics:** E1b is retained. It learns DINO-dependent soft rebound
   while preserving the C1 rigid path.

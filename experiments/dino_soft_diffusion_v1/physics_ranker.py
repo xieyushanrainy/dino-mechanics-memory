@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import torch
+from torch import nn
 
 from dino_mechanics_memory.canonical_geometry import rotation_geodesic
 from experiments.kubric_clearance_diffusion_v1.evaluate_support_chart import kinematic_rest_mask
@@ -171,3 +172,60 @@ def constrained_choice(
     fallback = energy.argmin(-1)
     learned = learned_score.masked_fill(~trusted, -torch.inf).argmax(-1)
     return torch.where(trusted.any(-1), learned, fallback)
+
+
+class SettlingExpectationHead(nn.Module):
+    """Predict whether the observation should have settled by the horizon."""
+
+    def __init__(self, visual_dim: int, width: int = 64):
+        super().__init__()
+        self.network = nn.Sequential(
+            nn.LayerNorm(visual_dim), nn.Linear(visual_dim, width), nn.SiLU(),
+            nn.Dropout(0.1), nn.Linear(width, width), nn.SiLU(), nn.Linear(width, 1),
+        )
+
+    def forward(self, global_visual: torch.Tensor) -> torch.Tensor:
+        return self.network(global_visual).squeeze(-1)
+
+
+def state_aware_choice(
+    learned_score: torch.Tensor,
+    physics: dict[str, torch.Tensor],
+    settling_probability: torch.Tensor,
+    jitter_weight: float,
+    settling_weight: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Blend deformation evidence with universal and state-aware C1 terms.
+
+    Penetration and isolated angular spikes are undesirable for every material.
+    Persistent rest, low tail motion, low floating and broad support are weighted
+    by an observation-conditioned probability that the forecast should already
+    have settled.  This keeps early soft rebounds while recovering rigid rest.
+    """
+    angle = physics["angle"]
+    mean_angle = angle.mean(-1)
+    spike = (angle.amax(-1) - 3 * (mean_angle + 1.0)).clamp_min(0) / 180
+    invalid = (~physics["valid_candidate"]).float()
+    universal = spike + invalid
+
+    frames = physics["speed"].shape[-1]
+    tail = max(1, frames // 4)
+    tail_speed = physics["speed"][..., -tail:].mean(-1)
+    tail_angle = physics["angle"][..., -tail:].mean(-1) / 180
+    tail_gap = physics["gap"][..., -tail:].clamp_min(0).mean(-1)
+    no_rest = (~physics["rest"].any(-1)).float()
+    weak_support = physics["rest"].any(-1) & ~physics["support_valid"]
+    settling = (
+        tail_speed + tail_angle + tail_gap
+        + 0.2 * no_rest + 0.1 * weak_support.float()
+    )
+
+    mask = torch.ones_like(learned_score, dtype=torch.bool)
+    learned_z = masked_standardize(learned_score, mask)
+    universal_z = masked_standardize(universal, mask)
+    settling_z = masked_standardize(settling, mask)
+    score = (
+        learned_z - jitter_weight * universal_z
+        - settling_weight * settling_probability[:, None] * settling_z
+    )
+    return score.argmax(-1), score
