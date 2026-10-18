@@ -99,6 +99,12 @@ report both soft-body improvement and rigid-path regression.
     contact outputs with the E13a losses.  This preserves more first-sample
     deformation direction and nearly matches E13a's apex/support gains, but
     does not improve terminal relaxation.
+32. **E13c — intrinsic admissibility plus candidate ranking.** Generate sixteen
+    E13a futures, require nonpenetration and robust apex decay, require a valid
+    deformed support patch only when a candidate has actually settled, and
+    retrain the candidate-only ranker inside that admissible set.  A small
+    terminal-relaxation tie-break replaces the E12b DINO settle-probability
+    head.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -216,6 +222,16 @@ sealed until an architecture has been selected on validation.
   retaining 93.9% of first-sample direction.  Terminal relaxation is 8.0%
   worse, so E13a remains the better settling model and E13b is the safer
   deformation-preserving ablation.
+- **Selected physics-aware E13 result:** E13a plus E13c selects an admissible
+  candidate in 98.56% of validation episodes, with 99.52% apex validity, 100%
+  nonpenetration, and 99.04% valid deformed support whenever the candidate is
+  settled.  The admissibility-aware ranker recovers 0.0642 soft direction
+  (versus 0.0539 with the old ranker inside the same gate) and keeps rigid
+  false deformation at 0.00053.  It uses generated geometry and motion only,
+  with no oracle, pose correction, or learned settle-probability gate.  Its
+  remaining limitation is timing: only 48.08% of selected rigid candidates
+  meet the strict terminal-settled threshold because unsupported pseudo-rests
+  are now rejected.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
