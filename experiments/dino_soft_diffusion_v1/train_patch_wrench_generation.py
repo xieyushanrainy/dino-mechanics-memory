@@ -278,8 +278,9 @@ def refine_with_dynamic_feedback(predicted, batch, state, patch_mean, patch_scal
 def truncated_reverse_prediction(model, clean, start_step, unroll_steps, cond,
                                  batch, state, abar, noise, patch_mean,
                                  patch_scale, contact_mean, contact_scale,
-                                 pressure_decoder, geometry_feedback):
-    """Differentiate through a short consecutive DDIM window during training."""
+                                 pressure_decoder, geometry_feedback,
+                                 rollin_steps=0):
+    """Roll into generated states, then differentiate through a short DDIM window."""
     first = torch.full(
         (len(batch["token"]),), start_step, device=clean[0].device, dtype=torch.long,
     )
@@ -289,26 +290,23 @@ def truncated_reverse_prediction(model, clean, start_step, unroll_steps, cond,
         + torch.sqrt(1 - a) * torch.randn(value.shape, device=value.device, generator=noise)
         for value in clean
     ]
-    predicted = None
-    decoded = None
-    for offset in range(unroll_steps):
-        index = max(start_step - offset, 0)
+    def predict(values, index):
         step = torch.full_like(first, index)
-        predicted = model(
-            *current, step, cond, batch["plane_features"],
+        result = model(
+            *values, step, cond, batch["plane_features"],
             batch["physics_boundary_mask"], batch["dino_global"],
         )
-        predicted, decoded = refine_with_dynamic_feedback(
-            predicted, batch, state, patch_mean, patch_scale, contact_mean,
+        return refine_with_dynamic_feedback(
+            result, batch, state, patch_mean, patch_scale, contact_mean,
             contact_scale, pressure_decoder, geometry_feedback,
         )
-        if offset + 1 == unroll_steps or index == 0:
-            break
+
+    def advance(values, predicted, index):
         next_index = index - 1
         source_a = abar[index]
         target_a = abar[next_index]
         updated = []
-        for value, x0 in zip(current, predicted):
+        for value, x0 in zip(values, predicted):
             bounded = x0.clamp(-6, 6)
             epsilon = (value - torch.sqrt(source_a) * bounded) / torch.sqrt(
                 1 - source_a,
@@ -316,7 +314,24 @@ def truncated_reverse_prediction(model, clean, start_step, unroll_steps, cond,
             updated.append(
                 torch.sqrt(target_a) * bounded + torch.sqrt(1 - target_a) * epsilon,
             )
-        current = updated
+        return updated
+
+    for offset in range(rollin_steps):
+        index = start_step - offset
+        with torch.no_grad():
+            predicted, _ = predict(current, index)
+            current = advance(current, predicted, index)
+        current = [value.detach() for value in current]
+
+    predicted = None
+    decoded = None
+    differentiable_start = start_step - rollin_steps
+    for offset in range(unroll_steps):
+        index = max(differentiable_start - offset, 0)
+        predicted, decoded = predict(current, index)
+        if offset + 1 == unroll_steps or index == 0:
+            break
+        current = advance(current, predicted, index)
     return predicted, decoded
 
 
@@ -456,6 +471,7 @@ def main():
     parser.add_argument("--point-pressure",action="store_true"); parser.add_argument("--point-weight",type=float,default=0.)
     parser.add_argument("--dynamic-pressure",action="store_true"); parser.add_argument("--dynamic-feedback",action="store_true")
     parser.add_argument("--unroll-steps",type=int,default=1)
+    parser.add_argument("--rollin-steps",type=int,default=0)
     parser.add_argument("--target-torque-weight",type=float,default=0.); parser.add_argument("--target-centroid-weight",type=float,default=0.)
     parser.add_argument("--moment-weight",type=float,default=.5); parser.add_argument("--impulse-weight",type=float,default=.5); parser.add_argument("--linear-weight",type=float,default=.5); parser.add_argument("--angular-weight",type=float,default=.05); parser.add_argument("--air-weight",type=float,default=.1); parser.add_argument("--area-weight",type=float,default=0.)
     args=parser.parse_args(); seed_all(args.seed); device=torch.device(args.device); payload=torch.load(args.cache,map_location="cpu",weights_only=False)
@@ -485,8 +501,12 @@ def main():
     for step_index in range(1,args.steps+1):
         index=torch.randint(len(train["token"]),(args.batch,),generator=indices); batch={k:v[index].to(device) for k,v in train.items()}; clean_path=(batch["token"]-state["token_mean"].to(device))/state["token_scale"].to(device); clean=(clean_path,train_contact[index].to(device),(train_latent[index].to(device)-latent_mean)/latent_scale,train_patch[index].to(device)); cond=condition(batch,state,device,null_plan_like(batch["support_condition"]));
         if args.unroll_steps > 1:
-            if args.unroll_steps > 30: raise ValueError("--unroll-steps must be at most 30")
-            high=bool(torch.rand((),device=device,generator=noise)<args.high_noise_fraction); low=max(args.unroll_steps-1,20 if high else args.unroll_steps-1); start_step=int(torch.randint(low,30,(),device=device,generator=noise)); predicted,pd=truncated_reverse_prediction(model,clean,start_step,args.unroll_steps,cond,batch,state,abar,noise,patch_mean,patch_scale,contact_mean,contact_scale,pressure_decoder,geometry_feedback)
+            if args.unroll_steps+args.rollin_steps > 30: raise ValueError("roll-in plus unroll steps must be at most 30")
+            if args.rollin_steps:
+                start_step=29
+            else:
+                high=bool(torch.rand((),device=device,generator=noise)<args.high_noise_fraction); low=max(args.unroll_steps-1,20 if high else args.unroll_steps-1); start_step=int(torch.randint(low,30,(),device=device,generator=noise))
+            predicted,pd=truncated_reverse_prediction(model,clean,start_step,args.unroll_steps,cond,batch,state,abar,noise,patch_mean,patch_scale,contact_mean,contact_scale,pressure_decoder,geometry_feedback,args.rollin_steps)
         else:
             step=torch.randint(30,(args.batch,),device=device,generator=noise); high=torch.rand(args.batch,device=device,generator=noise)<args.high_noise_fraction; step=torch.where(high,torch.randint(20,30,(args.batch,),device=device,generator=noise),step); a=abar[step][:,None,None]; noisy=[torch.sqrt(a)*v+torch.sqrt(1-a)*torch.randn(v.shape,device=device,generator=noise) for v in clean]; predicted=model(*noisy,step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"]); predicted,pd=refine_with_dynamic_feedback(predicted,batch,state,patch_mean,patch_scale,contact_mean,contact_scale,pressure_decoder,geometry_feedback)
         path,contact,latent,patch=predicted
@@ -495,7 +515,7 @@ def main():
         optimizer.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(parameters,1.0); optimizer.step()
         if step_index%args.check_every: continue
         metrics=validate(model,graph,pressure_decoder,geometry_feedback,validation,validation_latent,validation_contact,validation_patch,state,abar,latent_mean,latent_scale,contact_mean,contact_scale,patch_mean,patch_scale,deformation_scale,args.batch,device); objective=metrics["soft_rmse"]+.1*(1-metrics["soft_direction"])+2*metrics["rigid_leakage"]+.05*metrics["path_x0"]+.25*metrics["patch_moment"]+.25*metrics["impulse"]+.1*args.area_weight*metrics["area_log"]+.02*args.point_weight*metrics["pressure_ce"]+.05*args.target_torque_weight*metrics["target_torque"]+.05*args.target_centroid_weight*metrics["target_centroid"]+.1*metrics["linear"]+.02*metrics["angular"]+.25*metrics["support"]+.25*metrics["relaxation"]; improved=objective<best-1e-4; stale=0 if improved else stale+1; best=min(best,objective); metrics.update(step=step_index,objective=objective,elapsed_minutes=(time.time()-started)/60); curve.append(metrics); print(json.dumps(metrics),flush=True)
-        architecture=("E15_truncated_reverse_dynamic_pressure_diffusion" if args.unroll_steps>1 else "E15_dynamic_point_pressure_wrench_feedback_diffusion" if args.dynamic_pressure else "E14_pointwise_pressure_wrench_feedback_diffusion" if args.point_pressure else "E14_patch_wrench_same_step_feedback_diffusion" if args.feedback_resume else "E14_patch_covariance_pressure_centroid_wrench_coupled_diffusion"); checkpoint={"model":model.state_dict(),"pressure_decoder":None if pressure_decoder is None else pressure_decoder.state_dict(),"geometry_feedback":None if geometry_feedback is None else geometry_feedback.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"contact_mean":contact_mean.cpu(),"contact_scale":contact_scale.cpu(),"patch_mean":patch_mean.cpu(),"patch_scale":patch_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":architecture,"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; torch.save(checkpoint,output.with_name(f"{output.stem}_step{step_index}.pt"));
+        architecture=("E15_generated_state_rollin_pressure_diffusion" if args.rollin_steps else "E15_truncated_reverse_dynamic_pressure_diffusion" if args.unroll_steps>1 else "E15_dynamic_point_pressure_wrench_feedback_diffusion" if args.dynamic_pressure else "E14_pointwise_pressure_wrench_feedback_diffusion" if args.point_pressure else "E14_patch_wrench_same_step_feedback_diffusion" if args.feedback_resume else "E14_patch_covariance_pressure_centroid_wrench_coupled_diffusion"); checkpoint={"model":model.state_dict(),"pressure_decoder":None if pressure_decoder is None else pressure_decoder.state_dict(),"geometry_feedback":None if geometry_feedback is None else geometry_feedback.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"contact_mean":contact_mean.cpu(),"contact_scale":contact_scale.cpu(),"patch_mean":patch_mean.cpu(),"patch_scale":patch_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":architecture,"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; torch.save(checkpoint,output.with_name(f"{output.stem}_step{step_index}.pt"));
         if improved: torch.save(checkpoint,output.with_name(f"{output.stem}_best.pt"))
         if step_index>=args.minimum_steps and stale>=args.patience: break
     checkpoint=torch.load(output.with_name(f"{output.stem}_best.pt"),map_location=device,weights_only=False); model.load_state_dict(checkpoint["model"])

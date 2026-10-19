@@ -147,3 +147,51 @@ Checkpoint and reports:
 - `runs/dino_soft_diffusion_v1/E15c_truncated_reverse_best.pt`;
 - `runs/dino_soft_diffusion_v1/E15c_truncated_reverse.json`;
 - `runs/dino_soft_diffusion_v1/E15c_truncated_reverse_audit.json`.
+
+## E15d — generated-state roll-in
+
+E15c still starts each short window from analytically noised ground truth. E15d
+instead starts at diffusion step 29, runs 27 DDIM steps without storing
+gradients, and differentiates through steps 2, 1, and 0. The loss therefore
+sees the late states produced by the model's own reverse process while memory
+remains close to a three-step unroll. E15d initializes from E15c and uses a
+lower learning rate of 1e-5.
+
+The ordinary denoising objective selected step 50 (0.7226); step 100 was only
+0.00025 worse. Both were given full matched reverse audits because that
+one-step objective does not directly measure the purpose of roll-in training.
+
+| Metric | E15c | E15d step 50 | E15d step 100 |
+|---|---:|---:|---:|
+| Patch-area ratio | 2.9663 | **2.9457** | 2.9920 |
+| Pressure-centre error (radii) | 0.5710 | 0.5686 | **0.5669** |
+| COM RMSE (radii) | 0.5408 | 0.5355 | **0.5332** |
+| Rotation error (degrees) | 55.17 | 54.67 | **54.41** |
+| Angular consistency | 0.000587 | 0.000564 | **0.000549** |
+| Contact F1 | 0.9279 | 0.9299 | **0.9299** |
+| Soft deformation direction | 0.0616 | **0.0619** | 0.0610 |
+| Rigid deformation leakage | 0.001351 | 0.001351 | **0.001334** |
+
+The roll-in hypothesis is supported: step 50 improves every reported metric
+over E15c without a trade-off. Continuing to step 100 further improves the
+pressure centre, COM, rotation, angular consistency, contact F1, and rigid
+leakage, but gives back patch area and soft direction. Step 50 is the balanced
+E15d checkpoint; step 100 is preferable when path/wrench accuracy is the
+priority. Neither is yet a project-wide replacement for E13a + E13c because
+the inferred pressure centre remains less accurate than E14c's compact
+Gaussian summary, despite producing a substantially better generated path.
+
+This last discrepancy is partly a target-definition issue. The recorded
+pressure centre belongs to the recorded future, while a generated trajectory
+may select another plausible rotation/contact face. The final planned ablation
+therefore reduces direct recorded-centre supervision and emphasizes wrench
+self-consistency with the generated future; it must retain the area and path
+gains to be accepted.
+
+Checkpoints and reports:
+
+- `runs/dino_soft_diffusion_v1/E15d_generated_rollin_best.pt` (step 50);
+- `runs/dino_soft_diffusion_v1/E15d_generated_rollin_step100.pt`;
+- `runs/dino_soft_diffusion_v1/E15d_generated_rollin.json`;
+- `runs/dino_soft_diffusion_v1/E15d_generated_rollin_audit.json`;
+- `runs/dino_soft_diffusion_v1/E15d_generated_rollin_step100_audit.json`.
