@@ -23,8 +23,8 @@ from .graph_model import ContactGraphRefiner, multiscale_knn
 from .model import ProtectedDinoPathDenoiser, load_c1
 from .patch_wrench_generation import (
     PATCH_WRENCH_DIM, PatchWrenchDenoiser, PatchWrenchFeedbackDenoiser,
-    PointPressureDecoder, covariance_to_state, decode_patch_wrench, inverse_3x3,
-    state_to_covariance,
+    DynamicPointPressureDecoder, GeometryWrenchFeedback, PointPressureDecoder,
+    covariance_to_state, decode_patch_wrench, inverse_3x3, state_to_covariance,
 )
 from .train_contact_latent_diffusion import decode_pose
 from .train_coupled_generation import (
@@ -104,10 +104,28 @@ def patch_wrench_targets(data, patch_tolerance=.03, contact_tolerance=.05):
     pressure_local = centroid[:, 1:-1] + offset * (.6 / length.clamp_min(.6))
     pressure = centroid.clone(); pressure[:, 1:-1] = pressure_local
 
+    candidate = valid_point & (gap <= minimum[..., None] + .08) & active[..., None]
+    pressure_distance = (reference[:, None] - pressure[:, :, None]).square().sum(-1)
+    dynamic_logits = (-pressure_distance / .02).masked_fill(~candidate, -1e4)
+    dynamic_weight = torch.softmax(dynamic_logits, -1) * candidate
+    dynamic_weight = dynamic_weight / dynamic_weight.sum(-1, keepdim=True).clamp_min(1e-8)
+    fitted_centroid = torch.einsum("btn,bni->bti", dynamic_weight, reference)
+    fitted_error = torch.linalg.vector_norm(fitted_centroid - pressure, dim=-1)
+    impulse_strength = torch.linalg.vector_norm(impulse, dim=-1)
+    reliability = (
+        active.float() * (candidate.sum(-1) >= 3).float()
+        * (impulse_strength / .01).clamp(0, 1) * torch.exp(-fitted_error / .2)
+    )
+    torque_target = torch.zeros_like(data["com"]); torque_target[:, 1:-1] = torque
+
     state = torch.cat((covariance_to_state(covariance), pressure, impulse), -1)
     data["gravity_normalized"] = gravity
     data["patch_active"] = active
     data["patch_weight_target"] = weight
+    data["dynamic_pressure_target"] = dynamic_weight
+    data["pressure_reliability"] = reliability
+    data["dynamic_pressure_centroid"] = pressure
+    data["target_torque_normalized"] = torque_target
     return state
 
 
@@ -168,27 +186,93 @@ def patch_area_loss(predicted_covariance, target_state, active):
     ) if active.any() else predicted_area.sum() * 0
 
 
+def predicted_point_geometry(path, batch, state):
+    com, rotation = decode_pose(
+        path, batch, state, torch.ones(len(path), device=path.device, dtype=torch.bool),
+    )
+    reference = batch["point_reference"].float()
+    world_relative = torch.einsum("bni,btij->btnj", reference, rotation)
+    world = com[:, :, None] + batch["radius"][:, None, None, None] * world_relative
+    floor = batch["physics_boundary_point"][:, 0, 2].float()
+    signed_gap = (world[..., 2] - floor[:, None, None]) / batch["radius"][:, None, None].clamp_min(1e-6)
+    velocity = torch.zeros_like(world_relative)
+    velocity[:, 1:] = world_relative[:, 1:] - world_relative[:, :-1]
+    return world_relative, signed_gap, velocity
+
+
 def decode_generated_patch(patch, contact, patch_mean, patch_scale,
-                           contact_mean, contact_scale, batch, pressure_decoder):
+                           contact_mean, contact_scale, batch, pressure_decoder,
+                           path=None, trajectory_state=None):
     if pressure_decoder is None:
         return decode_patch_wrench(
             patch, patch_mean, patch_scale, batch["point_reference"], batch["point_valid"],
         )
     patch_state = patch * patch_scale + patch_mean
     contact_state = contact * contact_scale + contact_mean
+    if isinstance(pressure_decoder, DynamicPointPressureDecoder):
+        world_relative, signed_gap, velocity = predicted_point_geometry(
+            path, batch, trajectory_state,
+        )
+        return pressure_decoder(
+            contact_state, patch_state, batch["point_reference"],
+            batch["point_dino"], batch["point_valid"], world_relative,
+            signed_gap, velocity,
+        )
     return pressure_decoder(
         contact_state, patch_state, batch["point_reference"],
         batch["point_dino"], batch["point_valid"],
     )
 
 
-def pressure_distribution_loss(decoded, batch):
+def pressure_distribution_loss(decoded, batch, dynamic=False):
     active = batch["patch_active"]
-    target = torch.nan_to_num(batch["patch_weight_target"], nan=0.)
+    target = torch.nan_to_num(
+        batch["dynamic_pressure_target"] if dynamic else batch["patch_weight_target"], nan=0.,
+    )
     predicted = torch.nan_to_num(decoded[4], nan=0.).clamp_min(1e-8)
     term = torch.where(target > 0, -target * predicted.log(), torch.zeros_like(target))
     cross_entropy = torch.nan_to_num(term, nan=0., posinf=100., neginf=0.).sum(-1)
+    if dynamic:
+        reliability = batch["pressure_reliability"]
+        return (cross_entropy * reliability).sum() / reliability.sum().clamp_min(1e-6)
     return cross_entropy[active].mean() if active.any() else cross_entropy.sum() * 0
+
+
+def dynamic_wrench_supervision(decoded, path, batch, state):
+    reliability = batch["pressure_reliability"]
+    _, rotation = decode_pose(
+        path, batch, state, torch.ones(len(path), device=path.device, dtype=torch.bool),
+    )
+    lever = torch.einsum("bti,btij->btj", decoded[2], rotation)
+    torque = torch.linalg.cross(lever, decoded[3])
+    torque_error = F.smooth_l1_loss(
+        torque, batch["target_torque_normalized"], reduction="none",
+    ).mean(-1)
+    centroid_error = F.smooth_l1_loss(
+        decoded[2], batch["dynamic_pressure_centroid"], reduction="none",
+    ).mean(-1)
+    denominator = reliability.sum().clamp_min(1e-6)
+    return {
+        "target_torque": (torque_error * reliability).sum() / denominator,
+        "target_centroid": (centroid_error * reliability).sum() / denominator,
+    }
+
+
+def refine_with_dynamic_feedback(predicted, batch, state, patch_mean, patch_scale,
+                                 contact_mean, contact_scale, pressure_decoder,
+                                 geometry_feedback):
+    path, contact, latent, patch = predicted
+    decoded = decode_generated_patch(
+        patch, contact, patch_mean, patch_scale, contact_mean, contact_scale,
+        batch, pressure_decoder, path, state,
+    )
+    if geometry_feedback is not None:
+        path, patch = geometry_feedback(path, contact, patch, decoded)
+        decoded = decode_generated_patch(
+            patch, contact, patch_mean, patch_scale, contact_mean, contact_scale,
+            batch, pressure_decoder, path, state,
+        )
+    return (path, contact, latent, patch), decoded
 
 
 def make_model(args, train, state, path_state, latent_dim, device):
@@ -218,12 +302,13 @@ def make_model(args, train, state, path_state, latent_dim, device):
 
 
 @torch.no_grad()
-def validate(model, graph, pressure_decoder, data, clean_latent, clean_contact, clean_patch, state, abar,
+def validate(model, graph, pressure_decoder, geometry_feedback, data, clean_latent, clean_contact, clean_patch, state, abar,
              latent_mean, latent_scale, contact_mean, contact_scale, patch_mean, patch_scale,
              deformation_scale, batch_size, device):
     model.eval(); sums = {key: 0. for key in (
         "path_x0", "patch_moment", "impulse", "linear", "angular", "soft_direction",
         "soft_rmse", "rigid_leakage", "support", "relaxation", "area_log", "pressure_ce",
+        "target_torque", "target_centroid",
     )}; counts = {"all": 0, "soft": 0, "rigid": 0}
     generator = torch.Generator(device=device).manual_seed(1414)
     for start in range(0, len(data["token"]), batch_size):
@@ -236,12 +321,13 @@ def validate(model, graph, pressure_decoder, data, clean_latent, clean_contact, 
         a = abar[step][:, None, None]
         noisy = [torch.sqrt(a)*v + torch.sqrt(1-a)*torch.randn(v.shape, device=device, generator=generator) for v in values]
         cond = condition(batch, state, device, null_plan_like(batch["support_condition"]))
-        path, contact, latent, patch = model(*noisy, step, cond, batch["plane_features"], batch["physics_boundary_mask"], batch["dino_global"])
-        contact_decoded = decode_contact_state(contact, contact_mean, contact_scale, batch["point_reference"], batch["point_valid"])
-        patch_decoded = decode_generated_patch(
-            patch, contact, patch_mean, patch_scale, contact_mean, contact_scale,
-            batch, pressure_decoder,
+        predicted = model(*noisy, step, cond, batch["plane_features"], batch["physics_boundary_mask"], batch["dino_global"])
+        predicted, patch_decoded = refine_with_dynamic_feedback(
+            predicted, batch, state, patch_mean, patch_scale, contact_mean,
+            contact_scale, pressure_decoder, geometry_feedback,
         )
+        path, contact, latent, patch = predicted
+        contact_decoded = decode_contact_state(contact, contact_mean, contact_scale, batch["point_reference"], batch["point_valid"])
         contact_decoded = (contact_decoded[0], patch_decoded[4], *contact_decoded[2:])
         deformation = decode_deformation(graph, latent*latent_scale+latent_mean, path, contact_decoded, batch, deformation_scale)
         moment, impulse = patch_loss(patch, values[3], batch["patch_active"].float())
@@ -249,12 +335,17 @@ def validate(model, graph, pressure_decoder, data, clean_latent, clean_contact, 
             patch_decoded[1], values[3] * patch_scale + patch_mean, batch["patch_active"],
         )
         mechanics = mechanics_losses(path, contact_decoded, patch_decoded, batch, state)
+        dynamic = dynamic_wrench_supervision(patch_decoded, path, batch, state)
         physics = dissipative_physics_losses(path, deformation, batch, state)
         rmse, direction, amplitude = deformation_metrics(deformation, batch); soft=batch["is_soft"]; rigid=~soft
         sums["path_x0"] += float((path-clean_path).square().mean((1,2)).sum()); sums["patch_moment"] += float(moment)*size
         sums["impulse"] += float(impulse)*size; sums["linear"] += float(mechanics["linear"])*size; sums["angular"] += float(mechanics["angular"])*size
         sums["area_log"] += float(area_log)*size
-        sums["pressure_ce"] += float(pressure_distribution_loss(patch_decoded, batch))*size
+        sums["pressure_ce"] += float(pressure_distribution_loss(
+            patch_decoded, batch, isinstance(pressure_decoder, DynamicPointPressureDecoder),
+        ))*size
+        sums["target_torque"] += float(dynamic["target_torque"])*size
+        sums["target_centroid"] += float(dynamic["target_centroid"])*size
         sums["support"] += float(physics["support"])*size; sums["relaxation"] += float(physics["relaxation"])*size
         if soft.any(): sums["soft_direction"] += float(direction[soft].sum()); sums["soft_rmse"] += float(rmse[soft].sum())
         if rigid.any(): sums["rigid_leakage"] += float(amplitude[rigid].sum())
@@ -264,11 +355,11 @@ def validate(model, graph, pressure_decoder, data, clean_latent, clean_contact, 
 
 
 @torch.no_grad()
-def full_reverse_audit(model, graph, pressure_decoder, data, clean_patch_raw, state, abar, latent_mean, latent_scale,
+def full_reverse_audit(model, graph, pressure_decoder, geometry_feedback, data, clean_patch_raw, state, abar, latent_mean, latent_scale,
                        contact_mean, contact_scale, patch_mean, patch_scale, deformation_scale,
                        batch_size, device):
     model.eval(); generator=torch.Generator(device=device).manual_seed(141421)
-    aggregate={k:0. for k in ("patch_area_ratio","pressure_error_r","contact_f1","linear","angular","soft_direction","rigid_leakage","com_rmse","rotation_deg")}; n=0; soft_n=0; rigid_n=0
+    aggregate={k:0. for k in ("patch_area_ratio","pressure_error_r","contact_f1","linear","angular","soft_direction","rigid_leakage","com_rmse","rotation_deg")}; n=0; active_n=0; soft_n=0; rigid_n=0
     tp=fp=fn=0.
     for start in range(0,len(data["token"]),batch_size):
         batch={k:v[start:start+batch_size].to(device) for k,v in data.items()}; size=len(batch["token"]); frames=batch["token"].shape[1]
@@ -276,19 +367,26 @@ def full_reverse_audit(model, graph, pressure_decoder, data, clean_patch_raw, st
         cond=condition(batch,state,device,null_plan_like(batch["support_condition"]))
         for index in range(len(abar)-1,-1,-1):
             step=torch.full((size,),index,device=device,dtype=torch.long)
-            clean=model(path,contact,latent,patch,step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"]); a=abar[index]
+            clean=model(path,contact,latent,patch,step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"])
+            clean,pd=refine_with_dynamic_feedback(
+                clean,batch,state,patch_mean,patch_scale,contact_mean,contact_scale,
+                pressure_decoder,geometry_feedback,
+            ); a=abar[index]
             def update(value,x0):
                 eps=(value-torch.sqrt(a)*x0)/torch.sqrt(1-a).clamp_min(1e-6)
                 return torch.sqrt(abar[index-1])*x0+torch.sqrt(1-abar[index-1])*eps if index else x0
             path,contact,latent,patch=[update(v,c.clamp(-6,6)) for v,c in zip((path,contact,latent,patch),clean)]
-        cd=decode_contact_state(contact,contact_mean,contact_scale,batch["point_reference"],batch["point_valid"]); pd=decode_generated_patch(patch,contact,patch_mean,patch_scale,contact_mean,contact_scale,batch,pressure_decoder); cd=(cd[0],pd[4],*cd[2:])
+        cd=decode_contact_state(contact,contact_mean,contact_scale,batch["point_reference"],batch["point_valid"]); pd=decode_generated_patch(patch,contact,patch_mean,patch_scale,contact_mean,contact_scale,batch,pressure_decoder,path,state); cd=(cd[0],pd[4],*cd[2:])
         deformation=decode_deformation(graph,latent*latent_scale+latent_mean,path,cd,batch,deformation_scale)
         mechanics=mechanics_losses(path,cd,pd,batch,state); aggregate["linear"]+=float(mechanics["linear"])*size; aggregate["angular"]+=float(mechanics["angular"])*size
         target_state=clean_patch_raw[start:start+size].to(device)
         target_cov=state_to_covariance(target_state[...,:6])
         pred_area=covariance_area_proxy(pd[1]); target_area=covariance_area_proxy(target_cov); active=batch["patch_active"]
-        aggregate["patch_area_ratio"]+=float((pred_area[active]/target_area[active].clamp_min(1e-4)).clamp_max(10).mean())*size
-        aggregate["pressure_error_r"]+=float(torch.linalg.vector_norm(pd[2][active]-target_state[...,6:9][active],dim=-1).mean())*size
+        active_count=int(active.sum())
+        if active_count:
+            aggregate["patch_area_ratio"]+=float((pred_area[active]/target_area[active].clamp_min(1e-4)).clamp_max(10).sum())
+            aggregate["pressure_error_r"]+=float(torch.linalg.vector_norm(pd[2][active]-target_state[...,6:9][active],dim=-1).sum())
+            active_n+=active_count
         predicted=cd[2]>=.5; target=batch["physics_contact"]&batch["valid"]; tp+=float((predicted&target).sum()); fp+=float((predicted&~target&batch["valid"]).sum()); fn+=float((~predicted&target).sum())
         com,rotation=decode_pose(path,batch,state,torch.ones(size,device=device,dtype=torch.bool)); valid=batch["valid"]
         aggregate["com_rmse"]+=float(torch.sqrt(((((com-batch["com"])/batch["radius"][:,None,None])**2).sum(-1)*valid).sum(-1)/valid.sum(-1).clamp_min(1)).sum())
@@ -298,7 +396,7 @@ def full_reverse_audit(model, graph, pressure_decoder, data, clean_patch_raw, st
         if rigid.any(): aggregate["rigid_leakage"]+=float(amplitude[rigid].sum()); rigid_n+=int(rigid.sum())
         n+=size
     precision=tp/max(tp+fp,1); recall=tp/max(tp+fn,1)
-    result={k:v/max(soft_n if k=="soft_direction" else rigid_n if k=="rigid_leakage" else n,1) for k,v in aggregate.items()}
+    result={k:v/max(active_n if k in ("patch_area_ratio","pressure_error_r") else soft_n if k=="soft_direction" else rigid_n if k=="rigid_leakage" else n,1) for k,v in aggregate.items()}
     result.update(contact_precision=precision,contact_recall=recall,contact_f1=2*precision*recall/max(precision+recall,1e-8))
     return result
 
@@ -307,11 +405,16 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache",default="runs/dino_soft_diffusion_v1/mixed_floor_cache.pt"); parser.add_argument("--c1",default="runs/realistic_box_support_diffusion_v1/B4_rest_motion_step500.pt"); parser.add_argument("--path",default="runs/dino_soft_diffusion_v1/E1b_distilled_path_best.pt"); parser.add_argument("--autoencoder",default="runs/dino_soft_diffusion_v1/E8a_contact_autoencoder_best.pt"); parser.add_argument("--graph",default="runs/dino_soft_diffusion_v1/E10a2_graph_refiner_best.pt"); parser.add_argument("--latent-state",default="runs/dino_soft_diffusion_v1/E10e_self_contact_graph_diffusion_best.pt"); parser.add_argument("--resume",default="runs/dino_soft_diffusion_v1/E13a_dissipative_generation_best.pt"); parser.add_argument("--output",default="runs/dino_soft_diffusion_v1/E14b_patch_wrench_generation.json")
     parser.add_argument("--device",default="mps"); parser.add_argument("--steps",type=int,default=1250); parser.add_argument("--batch",type=int,default=12); parser.add_argument("--lr",type=float,default=5e-5); parser.add_argument("--check-every",type=int,default=250); parser.add_argument("--minimum-steps",type=int,default=750); parser.add_argument("--patience",type=int,default=3); parser.add_argument("--seed",type=int,default=1414); parser.add_argument("--high-noise-fraction",type=float,default=.6)
+    parser.add_argument("--train-limit",type=int,default=0); parser.add_argument("--validation-limit",type=int,default=0)
+    parser.add_argument("--skip-full-audit",action="store_true"); parser.add_argument("--eval-only",action="store_true")
     parser.add_argument("--feedback-resume",default=""); parser.add_argument("--feedback-heads-only",action="store_true")
     parser.add_argument("--point-pressure",action="store_true"); parser.add_argument("--point-weight",type=float,default=0.)
+    parser.add_argument("--dynamic-pressure",action="store_true"); parser.add_argument("--dynamic-feedback",action="store_true")
+    parser.add_argument("--target-torque-weight",type=float,default=0.); parser.add_argument("--target-centroid-weight",type=float,default=0.)
     parser.add_argument("--moment-weight",type=float,default=.5); parser.add_argument("--impulse-weight",type=float,default=.5); parser.add_argument("--linear-weight",type=float,default=.5); parser.add_argument("--angular-weight",type=float,default=.05); parser.add_argument("--air-weight",type=float,default=.1); parser.add_argument("--area-weight",type=float,default=0.)
     args=parser.parse_args(); seed_all(args.seed); device=torch.device(args.device); payload=torch.load(args.cache,map_location="cpu",weights_only=False)
-    train=add_dissipation_targets(prepare_joint(payload["train"])); validation=add_dissipation_targets(prepare_joint(payload["validation"])); path_state=torch.load(args.path,map_location="cpu",weights_only=False)
+    train_rows=payload["train"][:args.train_limit or None]; validation_rows=payload["validation"][:args.validation_limit or None]
+    train=add_dissipation_targets(prepare_joint(train_rows)); validation=add_dissipation_targets(prepare_joint(validation_rows)); path_state=torch.load(args.path,map_location="cpu",weights_only=False)
     train=normalized_dino(train,path_state["dino_mean"],path_state["dino_scale"]); validation=normalized_dino(validation,path_state["dino_mean"],path_state["dino_scale"])
     for data in (train,validation): data["graph_short"],data["graph_long"]=multiscale_knn(data["point_reference"],data["point_valid"])
     state=torch.load(args.c1,map_location=device,weights_only=False); ae_state=torch.load(args.autoencoder,map_location="cpu",weights_only=False); base=ContactDeformationAutoencoder(ae_state["latent_dim"]); base.load_state_dict(ae_state["model"]); graph=ContactGraphRefiner(base).to(device); graph.load_state_dict(torch.load(args.graph,map_location="cpu",weights_only=False)["model"]); graph.eval()
@@ -320,24 +423,35 @@ def main():
     latent_state=torch.load(args.latent_state,map_location="cpu",weights_only=False); latent_mean,latent_scale=latent_state["latent_mean"].to(device),latent_state["latent_scale"].to(device); train_contact,contact_mean,contact_scale=normalize_contact(train_contact_raw); validation_contact=(validation_contact_raw-contact_mean)/contact_scale
     train_patch_raw=patch_wrench_targets(train); validation_patch_raw=patch_wrench_targets(validation); train_patch,patch_mean,patch_scale=normalize_state(train_patch_raw); validation_patch=(validation_patch_raw-patch_mean)/patch_scale
     contact_mean,contact_scale,patch_mean,patch_scale=[x.to(device) for x in (contact_mean,contact_scale,patch_mean,patch_scale)]
-    model=make_model(args,train,state,path_state,ae_state["latent_dim"],device).train(); pressure_decoder=PointPressureDecoder(train["point_dino"].shape[-1]).to(device) if args.point_pressure else None
+    model=make_model(args,train,state,path_state,ae_state["latent_dim"],device).train()
+    pressure_decoder=(DynamicPointPressureDecoder(train["point_dino"].shape[-1]).to(device) if args.dynamic_pressure else PointPressureDecoder(train["point_dino"].shape[-1]).to(device) if args.point_pressure else None)
+    geometry_feedback=GeometryWrenchFeedback().to(device) if args.dynamic_feedback else None
     if pressure_decoder is not None and args.feedback_resume:
         source=torch.load(args.feedback_resume,map_location="cpu",weights_only=False)
-        if "pressure_decoder" in source: pressure_decoder.load_state_dict(source["pressure_decoder"])
-    parameters=[p for p in model.parameters() if p.requires_grad]+([] if pressure_decoder is None else list(pressure_decoder.parameters())); optimizer=torch.optim.AdamW(parameters,lr=args.lr,weight_decay=1e-4); _,abar=cosine_schedule(30,device); noise=torch.Generator(device=device).manual_seed(args.seed); indices=torch.Generator().manual_seed(args.seed); output=Path(args.output); output.parent.mkdir(parents=True,exist_ok=True); curve=[]; best=float("inf"); stale=0; started=time.time()
+        if source.get("pressure_decoder") is not None:
+            pressure_decoder.load_state_dict(source["pressure_decoder"],strict=False)
+        if geometry_feedback is not None and source.get("geometry_feedback") is not None:
+            geometry_feedback.load_state_dict(source["geometry_feedback"])
+    parameters=[p for p in model.parameters() if p.requires_grad]+([] if pressure_decoder is None else list(pressure_decoder.parameters()))+([] if geometry_feedback is None else list(geometry_feedback.parameters())); optimizer=torch.optim.AdamW(parameters,lr=args.lr,weight_decay=1e-4); _,abar=cosine_schedule(30,device); noise=torch.Generator(device=device).manual_seed(args.seed); indices=torch.Generator().manual_seed(args.seed); output=Path(args.output); output.parent.mkdir(parents=True,exist_ok=True); curve=[]; best=float("inf"); stale=0; started=time.time()
+    if args.eval_only:
+        audit=full_reverse_audit(model,graph,pressure_decoder,geometry_feedback,validation,validation_patch_raw,state,abar,latent_mean,latent_scale,contact_mean,contact_scale,patch_mean,patch_scale,deformation_scale,args.batch,device)
+        report={"experiment":"E15_dynamic_pressure_checkpoint_audit","checkpoint":args.feedback_resume,"audit":audit,"validation_episodes":len(validation_rows),"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; output.write_text(json.dumps(report,indent=2)+"\n"); print(json.dumps(report,indent=2)); return
     for step_index in range(1,args.steps+1):
-        index=torch.randint(len(train["token"]),(args.batch,),generator=indices); batch={k:v[index].to(device) for k,v in train.items()}; clean_path=(batch["token"]-state["token_mean"].to(device))/state["token_scale"].to(device); clean=(clean_path,train_contact[index].to(device),(train_latent[index].to(device)-latent_mean)/latent_scale,train_patch[index].to(device)); step=torch.randint(30,(args.batch,),device=device,generator=noise); high=torch.rand(args.batch,device=device,generator=noise)<args.high_noise_fraction; step=torch.where(high,torch.randint(20,30,(args.batch,),device=device,generator=noise),step); a=abar[step][:,None,None]; noisy=[torch.sqrt(a)*v+torch.sqrt(1-a)*torch.randn(v.shape,device=device,generator=noise) for v in clean]; cond=condition(batch,state,device,null_plan_like(batch["support_condition"])); predicted=model(*noisy,step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"]); path,contact,latent,patch=predicted
-        base_loss=sum((p-t).square().mean() for p,t in zip(predicted[:3],clean[:3])); moment,impulse=patch_loss(patch,clean[3],batch["patch_active"].float()); cd=decode_contact_state(contact,contact_mean,contact_scale,batch["point_reference"],batch["point_valid"]); pd=decode_generated_patch(patch,contact,patch_mean,patch_scale,contact_mean,contact_scale,batch,pressure_decoder); area_log=patch_area_loss(pd[1],clean[3]*patch_scale+patch_mean,batch["patch_active"]); pressure_ce=pressure_distribution_loss(pd,batch); cd=(cd[0],pd[4],*cd[2:]); mechanics=mechanics_losses(path,cd,pd,batch,state); deformation=decode_deformation(graph,latent*latent_scale+latent_mean,path,cd,batch,deformation_scale); rmse,direction,amplitude=deformation_metrics(deformation,batch); soft=batch["is_soft"]; rigid=~soft; reconstruction=rmse.square().mean()+.05*(1-direction[soft]).mean()+5*amplitude[rigid].square().mean(); physics=dissipative_physics_losses(path,deformation,batch,state)
-        loss=base_loss+.5*reconstruction+args.moment_weight*moment+args.impulse_weight*impulse+args.area_weight*area_log+args.point_weight*pressure_ce+args.linear_weight*mechanics["linear"]+args.angular_weight*mechanics["angular"]+args.air_weight*(mechanics["zero_impulse"]+mechanics["air_persistence"])+.5*physics["apex"]+.5*physics["relaxation"]+.25*physics["support"]
+        index=torch.randint(len(train["token"]),(args.batch,),generator=indices); batch={k:v[index].to(device) for k,v in train.items()}; clean_path=(batch["token"]-state["token_mean"].to(device))/state["token_scale"].to(device); clean=(clean_path,train_contact[index].to(device),(train_latent[index].to(device)-latent_mean)/latent_scale,train_patch[index].to(device)); step=torch.randint(30,(args.batch,),device=device,generator=noise); high=torch.rand(args.batch,device=device,generator=noise)<args.high_noise_fraction; step=torch.where(high,torch.randint(20,30,(args.batch,),device=device,generator=noise),step); a=abar[step][:,None,None]; noisy=[torch.sqrt(a)*v+torch.sqrt(1-a)*torch.randn(v.shape,device=device,generator=noise) for v in clean]; cond=condition(batch,state,device,null_plan_like(batch["support_condition"])); predicted=model(*noisy,step,cond,batch["plane_features"],batch["physics_boundary_mask"],batch["dino_global"]); predicted,pd=refine_with_dynamic_feedback(predicted,batch,state,patch_mean,patch_scale,contact_mean,contact_scale,pressure_decoder,geometry_feedback); path,contact,latent,patch=predicted
+        base_loss=sum((p-t).square().mean() for p,t in zip(predicted[:3],clean[:3])); moment,impulse=patch_loss(patch,clean[3],batch["patch_active"].float()); cd=decode_contact_state(contact,contact_mean,contact_scale,batch["point_reference"],batch["point_valid"]); area_log=patch_area_loss(pd[1],clean[3]*patch_scale+patch_mean,batch["patch_active"]); pressure_ce=pressure_distribution_loss(pd,batch,args.dynamic_pressure); cd=(cd[0],pd[4],*cd[2:]); mechanics=mechanics_losses(path,cd,pd,batch,state); dynamic=dynamic_wrench_supervision(pd,path,batch,state); deformation=decode_deformation(graph,latent*latent_scale+latent_mean,path,cd,batch,deformation_scale); rmse,direction,amplitude=deformation_metrics(deformation,batch); soft=batch["is_soft"]; rigid=~soft; reconstruction=rmse.square().mean()+.05*(1-direction[soft]).mean()+5*amplitude[rigid].square().mean(); physics=dissipative_physics_losses(path,deformation,batch,state)
+        loss=base_loss+.5*reconstruction+args.moment_weight*moment+args.impulse_weight*impulse+args.area_weight*area_log+args.point_weight*pressure_ce+args.target_torque_weight*dynamic["target_torque"]+args.target_centroid_weight*dynamic["target_centroid"]+args.linear_weight*mechanics["linear"]+args.angular_weight*mechanics["angular"]+args.air_weight*(mechanics["zero_impulse"]+mechanics["air_persistence"])+.5*physics["apex"]+.5*physics["relaxation"]+.25*physics["support"]
         optimizer.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(),1.0); optimizer.step()
         if step_index%args.check_every: continue
-        metrics=validate(model,graph,pressure_decoder,validation,validation_latent,validation_contact,validation_patch,state,abar,latent_mean,latent_scale,contact_mean,contact_scale,patch_mean,patch_scale,deformation_scale,args.batch,device); objective=metrics["soft_rmse"]+.1*(1-metrics["soft_direction"])+2*metrics["rigid_leakage"]+.05*metrics["path_x0"]+.25*metrics["patch_moment"]+.25*metrics["impulse"]+.1*args.area_weight*metrics["area_log"]+.02*args.point_weight*metrics["pressure_ce"]+.1*metrics["linear"]+.02*metrics["angular"]+.25*metrics["support"]+.25*metrics["relaxation"]; improved=objective<best-1e-4; stale=0 if improved else stale+1; best=min(best,objective); metrics.update(step=step_index,objective=objective,elapsed_minutes=(time.time()-started)/60); curve.append(metrics); print(json.dumps(metrics),flush=True)
-        architecture=("E14_pointwise_pressure_wrench_feedback_diffusion" if args.point_pressure else "E14_patch_wrench_same_step_feedback_diffusion" if args.feedback_resume else "E14_patch_covariance_pressure_centroid_wrench_coupled_diffusion"); checkpoint={"model":model.state_dict(),"pressure_decoder":None if pressure_decoder is None else pressure_decoder.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"contact_mean":contact_mean.cpu(),"contact_scale":contact_scale.cpu(),"patch_mean":patch_mean.cpu(),"patch_scale":patch_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":architecture,"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; torch.save(checkpoint,output.with_name(f"{output.stem}_step{step_index}.pt"));
+        metrics=validate(model,graph,pressure_decoder,geometry_feedback,validation,validation_latent,validation_contact,validation_patch,state,abar,latent_mean,latent_scale,contact_mean,contact_scale,patch_mean,patch_scale,deformation_scale,args.batch,device); objective=metrics["soft_rmse"]+.1*(1-metrics["soft_direction"])+2*metrics["rigid_leakage"]+.05*metrics["path_x0"]+.25*metrics["patch_moment"]+.25*metrics["impulse"]+.1*args.area_weight*metrics["area_log"]+.02*args.point_weight*metrics["pressure_ce"]+.05*args.target_torque_weight*metrics["target_torque"]+.05*args.target_centroid_weight*metrics["target_centroid"]+.1*metrics["linear"]+.02*metrics["angular"]+.25*metrics["support"]+.25*metrics["relaxation"]; improved=objective<best-1e-4; stale=0 if improved else stale+1; best=min(best,objective); metrics.update(step=step_index,objective=objective,elapsed_minutes=(time.time()-started)/60); curve.append(metrics); print(json.dumps(metrics),flush=True)
+        architecture=("E15_dynamic_point_pressure_wrench_feedback_diffusion" if args.dynamic_pressure else "E14_pointwise_pressure_wrench_feedback_diffusion" if args.point_pressure else "E14_patch_wrench_same_step_feedback_diffusion" if args.feedback_resume else "E14_patch_covariance_pressure_centroid_wrench_coupled_diffusion"); checkpoint={"model":model.state_dict(),"pressure_decoder":None if pressure_decoder is None else pressure_decoder.state_dict(),"geometry_feedback":None if geometry_feedback is None else geometry_feedback.state_dict(),"curve":curve,"args":vars(args),"latent_mean":latent_mean.cpu(),"latent_scale":latent_scale.cpu(),"contact_mean":contact_mean.cpu(),"contact_scale":contact_scale.cpu(),"patch_mean":patch_mean.cpu(),"patch_scale":patch_scale.cpu(),"latent_dim":ae_state["latent_dim"],"architecture":architecture,"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; torch.save(checkpoint,output.with_name(f"{output.stem}_step{step_index}.pt"));
         if improved: torch.save(checkpoint,output.with_name(f"{output.stem}_best.pt"))
         if step_index>=args.minimum_steps and stale>=args.patience: break
     checkpoint=torch.load(output.with_name(f"{output.stem}_best.pt"),map_location=device,weights_only=False); model.load_state_dict(checkpoint["model"])
     if pressure_decoder is not None: pressure_decoder.load_state_dict(checkpoint["pressure_decoder"])
-    audit=full_reverse_audit(model,graph,pressure_decoder,validation,validation_patch_raw,state,abar,latent_mean,latent_scale,contact_mean,contact_scale,patch_mean,patch_scale,deformation_scale,args.batch,device); experiment=("E14e_pointwise_pressure_wrench_diffusion" if args.point_pressure else "E14d_patch_area_feedback_diffusion" if args.area_weight else "E14c_patch_wrench_feedback_diffusion" if args.feedback_resume else "E14b_patch_wrench_coupled_diffusion"); report={"experiment":experiment,"curve":curve,"best_step":min(curve,key=lambda x:x["objective"])["step"],"audit":audit,"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; output.write_text(json.dumps(report,indent=2)+"\n"); print(json.dumps(report,indent=2))
+    if geometry_feedback is not None: geometry_feedback.load_state_dict(checkpoint["geometry_feedback"])
+    if args.skip_full_audit:
+        report={"experiment":"E15_dynamic_pressure_training","curve":curve,"best_step":min(curve,key=lambda x:x["objective"])["step"],"full_reverse_audit":"deferred","oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; output.write_text(json.dumps(report,indent=2)+"\n"); print(json.dumps(report,indent=2)); return
+    audit=full_reverse_audit(model,graph,pressure_decoder,geometry_feedback,validation,validation_patch_raw,state,abar,latent_mean,latent_scale,contact_mean,contact_scale,patch_mean,patch_scale,deformation_scale,args.batch,device); experiment=("E15_dynamic_point_pressure_wrench_diffusion" if args.dynamic_pressure else "E14e_pointwise_pressure_wrench_diffusion" if args.point_pressure else "E14d_patch_area_feedback_diffusion" if args.area_weight else "E14c_patch_wrench_feedback_diffusion" if args.feedback_resume else "E14b_patch_wrench_coupled_diffusion"); report={"experiment":experiment,"curve":curve,"best_step":min(curve,key=lambda x:x["objective"])["step"],"audit":audit,"oracle_inputs_at_inference":False,"posthoc_projection":False,"sealed_test_used":False}; output.write_text(json.dumps(report,indent=2)+"\n"); print(json.dumps(report,indent=2))
 
 
 if __name__=="__main__": main()

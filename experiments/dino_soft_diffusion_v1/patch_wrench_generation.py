@@ -210,3 +210,79 @@ class PointPressureDecoder(nn.Module):
         centered = reference[:, None].float() - centroid[:, :, None]
         covariance = torch.einsum("btn,btni,btnj->btij", weight, centered, centered)
         return patch_state, covariance, centroid, impulse, weight, logits
+
+
+class DynamicPointPressureDecoder(PointPressureDecoder):
+    """Point pressure conditioned on the current clean pose-to-floor geometry."""
+
+    def __init__(self, dino_dim: int, hidden: int = 64):
+        super().__init__(dino_dim, hidden)
+        self.residual = nn.Sequential(
+            nn.Linear(3 + 3 + 1 + 7 + PATCH_WRENCH_DIM + 16 + 1 + 3 + 3, hidden), nn.SiLU(),
+            nn.Linear(hidden, 32), nn.SiLU(), nn.Linear(32, 1),
+        )
+        nn.init.zeros_(self.residual[-1].weight); nn.init.zeros_(self.residual[-1].bias)
+
+    def forward(self, contact_state, patch_state, reference, point_dino, point_valid,
+                world_relative, signed_gap, point_velocity):
+        seed_covariance = state_to_covariance(patch_state[..., :6])
+        seed_centroid = patch_state[..., 6:9].clamp(-2, 2)
+        impulse = patch_state[..., 9:12]
+        delta = reference[:, None].float() - seed_centroid[:, :, None]
+        inverse = inverse_3x3(seed_covariance + 2e-3 * torch.eye(3, device=reference.device))
+        mahalanobis = torch.einsum("btni,btij,btnj->btn", delta, inverse, delta)
+        frames, points = contact_state.shape[1], reference.shape[1]
+        visual = self.visual(torch.nan_to_num(point_dino.float()))[:, None].expand(-1, frames, -1, -1)
+        feature = torch.cat((
+            reference[:, None].float().expand(-1, frames, -1, -1), delta,
+            torch.sqrt(delta.square().sum(-1, keepdim=True).clamp_min(1e-8)),
+            contact_state[:, :, None].expand(-1, -1, points, -1),
+            patch_state[:, :, None].expand(-1, -1, points, -1), visual,
+            signed_gap[..., None], point_velocity, world_relative,
+        ), -1)
+        relative_gap = signed_gap - signed_gap.masked_fill(
+            ~point_valid[:, None], torch.inf,
+        ).amin(-1, keepdim=True)
+        geometry_bias = -relative_gap.clamp_min(0) / .04
+        logits = -0.5 * mahalanobis.clamp_max(1e4) + geometry_bias + self.residual(feature).squeeze(-1)
+        logits = torch.nan_to_num(logits, nan=-1e4, posinf=1e4, neginf=-1e4)
+        logits = logits.masked_fill(~point_valid[:, None], -1e4)
+        weight = torch.softmax(logits, -1)
+        weight = torch.nan_to_num(weight, nan=0.) * point_valid[:, None]
+        weight = weight / weight.sum(-1, keepdim=True).clamp_min(1e-8)
+        centroid = torch.einsum("btn,bni->bti", weight, reference.float())
+        centered = reference[:, None].float() - centroid[:, :, None]
+        covariance = torch.einsum("btn,btni,btnj->btij", weight, centered, centered)
+        return patch_state, covariance, centroid, impulse, weight, logits
+
+
+class GeometryWrenchFeedback(nn.Module):
+    """Refine path and wrench from derived pressure moments in the same step."""
+
+    def __init__(self, width: int = 96):
+        super().__init__()
+        # path, contact, patch state, centroid, covariance(6), impulse, torque
+        channels = 6 + 7 + PATCH_WRENCH_DIM + 3 + 6 + 3 + 3
+        self.network = nn.Sequential(
+            nn.Conv1d(channels, width, 3, padding=1), nn.SiLU(),
+            nn.Conv1d(width, width, 3, padding=1), nn.SiLU(),
+            nn.Conv1d(width, 6 + PATCH_WRENCH_DIM, 1),
+        )
+        nn.init.zeros_(self.network[-1].weight); nn.init.zeros_(self.network[-1].bias)
+
+    @staticmethod
+    def covariance_vector(covariance):
+        return torch.stack((
+            covariance[..., 0, 0], covariance[..., 1, 1], covariance[..., 2, 2],
+            covariance[..., 1, 0], covariance[..., 2, 0], covariance[..., 2, 1],
+        ), -1)
+
+    def forward(self, path, contact, patch, decoded):
+        centroid, impulse = decoded[2], decoded[3]
+        torque = torch.linalg.cross(centroid, impulse)
+        feature = torch.cat((
+            path, contact, patch, centroid,
+            self.covariance_vector(decoded[1]), impulse, torque,
+        ), -1)
+        residual = self.network(feature.transpose(1, 2)).transpose(1, 2)
+        return path + residual[..., :6], patch + residual[..., 6:]
