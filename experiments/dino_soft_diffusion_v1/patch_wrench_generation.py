@@ -88,6 +88,56 @@ class PatchWrenchDenoiser(nn.Module):
         )
 
 
+class PatchWrenchFeedbackDenoiser(PatchWrenchDenoiser):
+    """A second denoising pass lets generated mechanics revise the path."""
+
+    def __init__(self, *args, feedback_blocks: int = 2, **kwargs):
+        super().__init__(*args, **kwargs)
+        channels = 6 + 7 + PATCH_WRENCH_DIM + 6 + PATCH_WRENCH_DIM
+        self.feedback_input = nn.Conv1d(channels, self.width, 3, padding=1)
+        self.feedback_blocks = nn.ModuleList(
+            ResidualBlock(self.width, self.width) for _ in range(feedback_blocks)
+        )
+        self.feedback_output = nn.Conv1d(self.width, self.width, 1)
+        nn.init.zeros_(self.feedback_output.weight); nn.init.zeros_(self.feedback_output.bias)
+
+    @staticmethod
+    def difference(value: torch.Tensor) -> torch.Tensor:
+        return torch.cat((torch.zeros_like(value[:, :1]), value[:, 1:] - value[:, :-1]), 1)
+
+    def forward(self, noisy_path, noisy_contact, noisy_latent, noisy_patch_wrench,
+                step, condition, plane_token, plane_mask, dino_global):
+        with torch.no_grad():
+            prior = self.path_prior(
+                noisy_path, step, condition, plane_token, plane_mask, dino_global,
+            ).clamp(-6, 6)
+        visual = self.dino(dino_global)
+        time = timestep_embedding(step, self.width).to(noisy_path.dtype)
+        context = self.condition(torch.cat((condition, visual, time), -1))
+        source = torch.cat((noisy_path, noisy_contact, noisy_latent, noisy_patch_wrench, prior), -1)
+        x = self.input(source.transpose(1, 2)) + self.frame
+        for block in self.blocks:
+            x = block(x, context)
+        normalized = self.norm(x)
+        first_path = prior + self.path_residual(normalized).transpose(1, 2)
+        first_contact = self.contact(normalized).transpose(1, 2)
+        first_patch = self.patch_wrench(normalized).transpose(1, 2)
+        feedback = torch.cat((
+            first_path, first_contact, first_patch,
+            self.difference(first_path), self.difference(first_patch),
+        ), -1).transpose(1, 2)
+        feedback = self.feedback_input(feedback)
+        for block in self.feedback_blocks:
+            feedback = block(feedback, context)
+        refined = self.norm(x + self.feedback_output(feedback))
+        return (
+            prior + self.path_residual(refined).transpose(1, 2),
+            self.contact(refined).transpose(1, 2),
+            self.latent(refined).transpose(1, 2),
+            self.patch_wrench(refined).transpose(1, 2),
+        )
+
+
 def covariance_to_state(covariance: torch.Tensor, epsilon: float = 1e-4) -> torch.Tensor:
     eye = torch.eye(3, device=covariance.device, dtype=covariance.dtype)
     chol = torch.linalg.cholesky(covariance + epsilon * eye)

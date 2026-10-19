@@ -93,6 +93,30 @@ the first-pass path, patch, impulse, and their finite differences. Most of the
 pretrained shared trunk will remain frozen so this iteration tests coupling
 rather than unconstrained retraining.
 
+## E14c — same-step patch-to-path feedback
+
+E14c adds a two-block temporal feedback pass. The first pass predicts path,
+contact, patch covariance, pressure centroid, and impulse. Those values plus
+their temporal differences are re-encoded and added to the temporal feature
+map before the final heads. The feedback block and output heads are trained
+with 80% high-noise diffusion steps; the shared E14b/E13 trunk is frozen.
+
+Fresh-seed full reverse results at step 750:
+
+- patch-area ratio: 2.78 (E14b 2.92; lower is better, target 1.0);
+- COM RMSE: 0.562 radii (E14b 0.578);
+- rotation error: 59.32 degrees (E14b 61.12);
+- contact F1: 0.926 (E14b 0.928);
+- pressure-centroid error: 0.489 radii (E14b 0.486);
+- rigid deformation leakage: 0.00135.
+
+Same-step feedback transfers to free generation and improves path metrics, but
+the generated patch remains much too broad and its pressure centre does not
+improve. This is a partial result, not the winning model. E14d will keep this
+architecture and add an explicit log patch-area loss at high diffusion noise.
+If that fails, patch summaries should be replaced by a pointwise nonnegative
+pressure decoder whose centroid and covariance are computed from its weights.
+
 ## Reproducibility
 
 ```bash
