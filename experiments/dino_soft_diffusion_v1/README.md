@@ -105,6 +105,11 @@ report both soft-body improvement and rigid-path regression.
     retrain the candidate-only ranker inside that admissible set.  A small
     terminal-relaxation tie-break replaces the E12b DINO settle-probability
     head.
+33. **E13 contact-geometry audit.** Compare the exact E13a+E13c selections
+    against recorded validation trajectories using deformed point contact
+    area, contact-centroid offset, COM height, and post-contact flight
+    rotation.  The audit confirms that E13 overuses small offset pivots and
+    remains too tall despite passing its earlier support proxy.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -232,6 +237,12 @@ sealed until an architecture has been selected on validation.
   remaining limitation is timing: only 48.08% of selected rigid candidates
   meet the strict terminal-settled threshold because unsupported pseudo-rests
   are now rejected.
+- **E13 geometry limitation confirmed:** in paired late-contact episodes, the
+  selected model has 0.0275 versus 0.0658 contact-point fraction, 0.019 versus
+  0.178 projected patch area, and 0.406 versus 0.257-radii pivot offset.  Its
+  late contact COM is 0.180 radii higher than ground truth.  Rigid post-contact
+  flights rotate 10.9 degrees less and fail to reduce vertical extent.  These
+  directions are robust to contact-patch tolerances from 0.01 to 0.05 radii.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
