@@ -21,7 +21,8 @@ def inverse_3x3(matrix: torch.Tensor, epsilon: float = 1e-8) -> torch.Tensor:
         d*h-e*g, b*g-a*h, a*e-b*d,
     ), -1).reshape(*matrix.shape[:-2], 3, 3)
     determinant = a*(e*i-f*h) - b*(d*i-f*g) + c*(d*h-e*g)
-    determinant = determinant.sign() * determinant.abs().clamp_min(epsilon)
+    sign = torch.where(determinant < 0, -torch.ones_like(determinant), torch.ones_like(determinant))
+    determinant = sign * determinant.abs().clamp_min(epsilon)
     return cofactor / determinant[..., None, None]
 
 
@@ -168,3 +169,44 @@ def decode_patch_wrench(normalized, mean, scale, reference, point_valid):
     mahalanobis = torch.einsum("btni,btij,btnj->btn", delta, inverse, delta)
     weight = torch.softmax((-0.5 * mahalanobis).masked_fill(~point_valid[:, None], -1e4), -1)
     return state, covariance, pressure_centroid, impulse, weight
+
+
+class PointPressureDecoder(nn.Module):
+    """Decode compact patch state into pressure over observed surface points."""
+
+    def __init__(self, dino_dim: int, hidden: int = 64):
+        super().__init__()
+        self.visual = nn.Sequential(
+            nn.LayerNorm(dino_dim), nn.Linear(dino_dim, 16), nn.SiLU(),
+        )
+        self.residual = nn.Sequential(
+            nn.Linear(3 + 3 + 1 + 7 + PATCH_WRENCH_DIM + 16, hidden), nn.SiLU(),
+            nn.Linear(hidden, 32), nn.SiLU(), nn.Linear(32, 1),
+        )
+        nn.init.zeros_(self.residual[-1].weight); nn.init.zeros_(self.residual[-1].bias)
+
+    def forward(self, contact_state, patch_state, reference, point_dino, point_valid):
+        seed_covariance = state_to_covariance(patch_state[..., :6])
+        seed_centroid = patch_state[..., 6:9].clamp(-2, 2)
+        impulse = patch_state[..., 9:12]
+        delta = reference[:, None].float() - seed_centroid[:, :, None]
+        inverse = inverse_3x3(seed_covariance + 2e-3 * torch.eye(3, device=reference.device))
+        mahalanobis = torch.einsum("btni,btij,btnj->btn", delta, inverse, delta)
+        frames, points = contact_state.shape[1], reference.shape[1]
+        visual = self.visual(torch.nan_to_num(point_dino.float()))[:, None].expand(-1, frames, -1, -1)
+        feature = torch.cat((
+            reference[:, None].float().expand(-1, frames, -1, -1), delta,
+            torch.sqrt(delta.square().sum(-1, keepdim=True).clamp_min(1e-8)),
+            contact_state[:, :, None].expand(-1, -1, points, -1),
+            patch_state[:, :, None].expand(-1, -1, points, -1), visual,
+        ), -1)
+        logits = (-0.5 * mahalanobis.clamp_max(1e4) + self.residual(feature).squeeze(-1))
+        logits = torch.nan_to_num(logits, nan=-1e4, posinf=1e4, neginf=-1e4)
+        logits = logits.masked_fill(~point_valid[:, None], -1e4)
+        weight = torch.softmax(logits, -1)
+        weight = torch.nan_to_num(weight, nan=0.) * point_valid[:, None]
+        weight = weight / weight.sum(-1, keepdim=True).clamp_min(1e-8)
+        centroid = torch.einsum("btn,bni->bti", weight, reference.float())
+        centered = reference[:, None].float() - centroid[:, :, None]
+        covariance = torch.einsum("btn,btni,btnj->btij", weight, centered, centered)
+        return patch_state, covariance, centroid, impulse, weight, logits
