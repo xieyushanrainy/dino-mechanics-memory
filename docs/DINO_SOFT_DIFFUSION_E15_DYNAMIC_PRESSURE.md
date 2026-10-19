@@ -195,3 +195,54 @@ Checkpoints and reports:
 - `runs/dino_soft_diffusion_v1/E15d_generated_rollin.json`;
 - `runs/dino_soft_diffusion_v1/E15d_generated_rollin_audit.json`;
 - `runs/dino_soft_diffusion_v1/E15d_generated_rollin_step100_audit.json`.
+
+## E15e — generated-future self-consistency ablation
+
+E15e tests whether direct supervision from the recorded future is preventing
+the pressure field from matching a different, but plausible, generated future.
+It starts from balanced E15d step 50, keeps the 27-step roll-in and three-step
+gradient window, removes pointwise pressure/recorded-centre/recorded-torque
+losses, reduces the direct patch-moment weight from 0.5 to 0.1, and increases
+generated angular-consistency weight from 0.1 to 0.5. It trains for 50 steps at
+5e-6.
+
+Matched full reverse results relative to E15d step 50:
+
+| Metric | E15d step 50 | E15e | Result |
+|---|---:|---:|---|
+| Patch-area ratio | **2.9457** | 2.9570 | worse |
+| Pressure-centre error (radii) | **0.5686** | 0.5696 | worse |
+| COM RMSE (radii) | 0.5355 | **0.5340** | better |
+| Rotation error (degrees) | 54.67 | **54.56** | better |
+| Linear consistency | 0.000322 | **0.000319** | better |
+| Angular consistency | 0.000564 | **0.000560** | better |
+| Contact F1 | 0.9299 | **0.9301** | better |
+| Soft deformation direction | **0.0619** | 0.0616 | worse |
+
+The ablation confirms that generated-future self-consistency can improve path
+and mechanics, but removing the pressure targets does not improve the pressure
+field itself. Because the acceptance criterion required retaining patch area
+and deformation quality, E15e is not the balanced winner. E15d step 50 remains
+the recommended balanced checkpoint; E15d step 100 remains the strongest
+path/wrench checkpoint from this sequence.
+
+Checkpoint and reports:
+
+- `runs/dino_soft_diffusion_v1/E15e_generated_self_consistency_best.pt`;
+- `runs/dino_soft_diffusion_v1/E15e_generated_self_consistency.json`;
+- `runs/dino_soft_diffusion_v1/E15e_generated_self_consistency_audit.json`.
+
+## Sequence conclusion
+
+The central recommendation is validated. Nonnegative point pressure is useful
+only when its geometry-derived wrench feeds the path in the same denoising
+step, and training must expose that feedback to states from the model's own
+reverse process. E15d is the first experiment in this sequence to improve all
+matched free-running metrics over its predecessor. The remaining limitation is
+pressure identifiability: motion-derived centres are reliable for roughly
+three quarters of contact frames and correspond to one recorded future, while
+the conditional diffusion model can generate a different plausible contact
+face. Simulator point forces would provide the cleanest next supervision.
+
+All model selection and reporting above use the validation split. No oracle
+input, deterministic pose projection, or sealed-test example was used.
