@@ -105,3 +105,45 @@ Checkpoint and report:
 
 Matched E14c audit:
 `runs/dino_soft_diffusion_v1/E14c_patch_wrench_feedback_reaudit_batch8.json`.
+
+## E15c — truncated reverse-process training
+
+E15c starts from E15b and differentiates through three consecutive DDIM steps
+instead of training only an isolated denoising step. Each window begins from a
+ground-truth trajectory corrupted at a randomly selected diffusion time. The
+model's predicted clean path, contact, deformation, and pressure/wrench state
+are used to construct the next noisier-state estimate, so later predictions in
+the window consume the model's own geometry and wrench. All new trainable
+modules are included in gradient clipping. Batch size 1 is required on local
+MPS; a 10-step resource smoke test passed before the full run.
+
+At step 125 the denoising validation objective improved to 0.7229 from E15b's
+0.7625. Step 250 was marginally better at 0.7225 and was retained. Relative to
+E15b, pressure cross-entropy decreased from 63.3 to 40.8 and patch-moment error
+from 1.78 to 1.67.
+
+Matched full reverse results over 208 validation episodes:
+
+| Metric | E15b | E15c | Change |
+|---|---:|---:|---:|
+| Patch-area ratio | 2.9617 | 2.9663 | +0.0046 |
+| Pressure-centre error (radii) | 0.5742 | 0.5710 | -0.0032 |
+| COM RMSE (radii) | 0.5452 | 0.5408 | -0.0044 |
+| Rotation error (degrees) | 55.05 | 55.17 | +0.12 |
+| Angular consistency | 0.000658 | 0.000587 | -10.8% |
+| Soft deformation direction | 0.0606 | 0.0616 | +0.0010 |
+| Contact F1 | 0.9283 | 0.9279 | -0.0004 |
+
+The three-step window transfers to COM, angular consistency, deformation
+direction, and a small pressure-centre gain without materially changing area,
+rotation, contact, or rigid leakage. It is a valid incremental result, but the
+pressure-centre gain is too small to declare the localisation problem solved.
+The next iteration should expose the differentiable window to states produced
+by a much longer no-gradient reverse roll-in. This tests whether the remaining
+gap is primarily train/test state-distribution mismatch.
+
+Checkpoint and reports:
+
+- `runs/dino_soft_diffusion_v1/E15c_truncated_reverse_best.pt`;
+- `runs/dino_soft_diffusion_v1/E15c_truncated_reverse.json`;
+- `runs/dino_soft_diffusion_v1/E15c_truncated_reverse_audit.json`.
