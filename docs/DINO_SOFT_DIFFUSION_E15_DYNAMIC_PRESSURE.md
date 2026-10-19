@@ -172,8 +172,9 @@ one-step objective does not directly measure the purpose of roll-in training.
 | Soft deformation direction | 0.0616 | **0.0619** | 0.0610 |
 | Rigid deformation leakage | 0.001351 | 0.001351 | **0.001334** |
 
-The roll-in hypothesis is supported: step 50 improves every reported metric
-over E15c without a trade-off. Continuing to step 100 further improves the
+The roll-in hypothesis is supported: step 50 improves every principal reported
+metric over E15c while rigid leakage is unchanged at the shown precision.
+Continuing to step 100 further improves the
 pressure centre, COM, rotation, angular consistency, contact F1, and rigid
 leakage, but gives back patch area and soft direction. Step 50 is the balanced
 E15d checkpoint; step 100 is preferable when path/wrench accuracy is the
@@ -238,7 +239,8 @@ The central recommendation is validated. Nonnegative point pressure is useful
 only when its geometry-derived wrench feeds the path in the same denoising
 step, and training must expose that feedback to states from the model's own
 reverse process. E15d is the first experiment in this sequence to improve all
-matched free-running metrics over its predecessor. The remaining limitation is
+principal matched free-running metrics over its predecessor without increasing
+rigid deformation at a meaningful scale. The remaining limitation is
 pressure identifiability: motion-derived centres are reliable for roughly
 three quarters of contact frames and correspond to one recorded future, while
 the conditional diffusion model can generate a different plausible contact
