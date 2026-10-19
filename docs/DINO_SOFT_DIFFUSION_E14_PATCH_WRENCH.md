@@ -117,6 +117,18 @@ architecture and add an explicit log patch-area loss at high diffusion noise.
 If that fails, patch summaries should be replaced by a pointwise nonnegative
 pressure decoder whose centroid and covariance are computed from its weights.
 
+## E14d — explicit high-noise patch-area objective
+
+E14d starts from E14c and adds a log-area loss on the generated covariance,
+with 90% high-noise training steps. It tests whether the broad reverse patches
+are simply a missing-objective problem.
+
+At step 500, full reverse patch area is 2.83 times target, pressure-centroid
+error is 0.491 radii, COM RMSE is 0.565 radii, and rotation error is 59.88
+degrees. This is worse than E14c's 2.78 area ratio and 59.32-degree rotation.
+The hypothesis is rejected: weighting a global covariance more strongly does
+not make that representation stable through the reverse chain.
+
 ## Reproducibility
 
 ```bash
