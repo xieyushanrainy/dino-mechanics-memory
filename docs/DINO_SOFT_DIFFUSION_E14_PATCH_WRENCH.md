@@ -59,6 +59,40 @@ The next experiment is E14b: initialize the shared denoiser from E13a, add the
 patch/wrench diffusion state with zero-initialized input channels, and train the
 new state and path/contact heads jointly at low learning rate.
 
+## E14b — single-pass joint patch/wrench diffusion
+
+E14b adds 12 jointly diffused channels to E13a:
+
+- six Cholesky parameters for a positive-semidefinite 3-D patch covariance;
+- a three-coordinate pressure centroid in the object's local frame;
+- a three-coordinate contact impulse.
+
+The covariance produces anisotropic surface weights. The pressure centroid and
+impulse produce torque through their cross product. Linear acceleration is
+matched to impulse after subtracting the episode's airborne acceleration, and
+angular acceleration is matched to inverse-inertia times torque. E13a weights
+are preserved initially by inserting zero input weights for the new channels.
+
+Training reached its best validation objective at step 1,250. Denoising-time
+impulse error improved from 0.414 at initialization to 0.345, while the path
+error remained essentially unchanged. However, a fresh-seed 30-step reverse
+audit rejected the architecture as the final model:
+
+- contact F1: 0.928 (strong);
+- generated patch area: 2.92 times the target area (too broad);
+- pressure-centroid error: 0.486 object radii;
+- COM RMSE: 0.578 object radii;
+- rotation error: 61.12 degrees;
+- no oracle inference input and no post-hoc pose projection.
+
+The one-step objective improved while the full reverse chain worsened. The
+single shared pass can predict a patch target from clean-context training, but
+its generated patch/wrench does not feed back into the same step's path and
+contact predictions. E14c therefore adds a second temporal feedback pass over
+the first-pass path, patch, impulse, and their finite differences. Most of the
+pretrained shared trunk will remain frozen so this iteration tests coupling
+rather than unconstrained retraining.
+
 ## Reproducibility
 
 ```bash
