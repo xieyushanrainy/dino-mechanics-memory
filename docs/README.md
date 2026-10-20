@@ -1,5 +1,19 @@
 # Documentation map
 
+## Start here
+
+- `EXPERIMENT_INDEX.md`: comprehensive grouped index of experiment plans,
+  results, audits, selected models, and archived work.
+- `FINAL_DIFFUSION_ARCHITECTURE_V1.md`: final documented E15d architecture,
+  including inputs, jointly generated states, point-pressure mechanics
+  feedback, training/inference, evidence, and limitations.
+- `DINO_SOFT_DIFFUSION_V1_SUMMARY.md`: mixed rigid/soft diffusion programme.
+- `REALISTIC_RIGID_DIFFUSION_C1_WINNER_V1.md`: selected deployable rigid-only
+  C1 model.
+
+The remainder of this page preserves the older project map. Use
+`EXPERIMENT_INDEX.md` when looking for a particular experiment.
+
 ## Authoritative
 
 - `MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`: standalone authoritative

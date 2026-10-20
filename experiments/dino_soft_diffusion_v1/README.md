@@ -110,6 +110,26 @@ report both soft-body improvement and rigid-path regression.
     area, contact-centroid offset, COM height, and post-contact flight
     rotation.  The audit confirms that E13 overuses small offset pivots and
     remains too tall despite passing its earlier support proxy.
+34. **E14 — contact-patch wrench generation.** Jointly diffuse patch covariance,
+    pressure-centre seed, and impulse; feed their derived wrench back into the
+    path in the same denoising step. E14c is the strongest compact-patch
+    version. E14e shows that uniform geometric contact masks are not valid
+    pressure supervision.
+35. **E15a — inverse-wrench audit.** Infer pressure-centre targets from recorded
+    COM and angular motion. 74.80% of active validation contact frames pass the
+    reliability gate.
+36. **E15b — dynamic point pressure.** Predict a normalized nonnegative pressure
+    field from current pose-to-floor geometry, point DINO, contact, and wrench;
+    derive centroid, covariance, and torque and feed them back into the path.
+37. **E15c — truncated reverse training.** Differentiate through three
+    consecutive DDIM steps so mechanics feedback consumes its own state.
+38. **E15d — generated-state roll-in.** Run 27 reverse steps without gradients,
+    then differentiate through steps 2, 1, and 0. This is the selected balanced
+    E15 pressure/wrench checkpoint.
+39. **E15e — self-consistency ablation.** Reduce recorded pressure supervision
+    and emphasize generated path/wrench consistency. Path mechanics improve,
+    but patch localization and soft direction regress, so E15e is rejected as
+    the balanced winner.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -243,6 +263,18 @@ sealed until an architecture has been selected on validation.
   late contact COM is 0.180 radii higher than ground truth.  Rigid post-contact
   flights rotate 10.9 degrees less and fail to reduce vertical extent.  These
   directions are robust to contact-patch tolerances from 0.01 to 0.05 radii.
+- **Selected E15 research checkpoint:** E15d step 50 is the balanced
+  point-pressure/wrench generator. Against the matched E15c predecessor it
+  improves patch area, pressure-centre error, COM, rotation, angular
+  consistency, contact F1, and soft direction while rigid leakage is unchanged
+  at reported precision. Step 100 is retained for stronger path/wrench metrics.
+  E15d is not yet the project-wide deployed winner because it has not been
+  integrated with and revalidated under E13c's sixteen-candidate selector.
+
+The final E15 structure is documented in
+`docs/FINAL_DIFFUSION_ARCHITECTURE_V1.md`; the full E14/E15 evidence is in
+`docs/DINO_SOFT_DIFFUSION_E14_PATCH_WRENCH.md` and
+`docs/DINO_SOFT_DIFFUSION_E15_DYNAMIC_PRESSURE.md`.
 
 This is therefore a successful bank-free material-conditioned path model and
 a promising, but not deployment-ready, point-deformation model. The sealed
