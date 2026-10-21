@@ -130,6 +130,12 @@ report both soft-body improvement and rigid-path regression.
     and emphasize generated path/wrench consistency. Path mechanics improve,
     but patch localization and soft direction regress, so E15e is rejected as
     the balanced winner.
+40. **E16 — single-checkpoint consolidation.** Remove the B4/E1b path prior,
+    E10a2 graph-refiner checkpoint, support-plan input, and all other
+    intermediate checkpoint dependencies.  Train one direct joint diffusion
+    artifact on the non-generative GNN-trunk feature, DINO, point cloud, and
+    masked boundary-plane set.  E16a passes its dependency/resource smoke gate;
+    representation and full-data parity remain to be validated.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -268,7 +274,7 @@ sealed until an architecture has been selected on validation.
   improves patch area, pressure-centre error, COM, rotation, angular
   consistency, contact F1, and soft direction while rigid leakage is unchanged
   at reported precision. Step 100 is retained for stronger path/wrench metrics.
-  E15d is not yet the project-wide deployed winner because it has not been
+    E15d is not yet the project-wide deployed winner because it has not been
   integrated with and revalidated under E13c's sixteen-candidate selector.
 
 The final E15 structure is documented in
