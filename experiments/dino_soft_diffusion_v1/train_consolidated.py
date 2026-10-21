@@ -238,6 +238,36 @@ def generated_losses(model, predicted, target, batch, state, norms, scale,
 
 
 @torch.no_grad()
+def denoising_validation(model, data, target_state, state, norms, abar,
+                         batch_size, device, seed=2718):
+    """Deterministic high-noise validation used for checkpoint selection."""
+    model.eval(); generator = torch.Generator(device=device).manual_seed(seed)
+    sums = {"state_x0": 0., "path_x0": 0., "contact_x0": 0.,
+            "latent_x0": 0., "patch_x0": 0.}; count = 0
+    for start in range(0, len(data["token"]), batch_size):
+        batch = {k: v[start:start + batch_size].to(device) for k, v in data.items()}
+        target = target_state[start:start + len(batch["token"])].to(device)
+        step = torch.full((len(target),), len(abar) - 1, device=device, dtype=torch.long)
+        a = abar[step][:, None, None]
+        noisy = torch.sqrt(a) * target + torch.sqrt(1 - a) * torch.randn(
+            target.shape, device=device, generator=generator,
+        )
+        predicted = model.denoise(
+            noisy, step, trunk_condition(batch, state), batch["dino_global"],
+            batch["plane_features"], batch["physics_boundary_mask"],
+        ).clamp(-6, 6)
+        predicted, _, _ = decode_and_feedback(model, predicted, batch, state, norms)
+        pieces = model.split_state(predicted); truth = model.split_state(target)
+        errors = [(left - right).square().mean((1, 2)) for left, right in zip(pieces, truth)]
+        total = torch.stack(errors).mean(0)
+        sums["state_x0"] += float(total.sum())
+        for name, value in zip(("path_x0", "contact_x0", "latent_x0", "patch_x0"), errors):
+            sums[name] += float(value.sum())
+        count += len(target)
+    model.train(); return {key: value / max(count, 1) for key, value in sums.items()}
+
+
+@torch.no_grad()
 def full_reverse_audit(model, data, targets, state, norms, scale, abar,
                        batch_size, device, seed=1618):
     model.eval(); generator = torch.Generator(device=device).manual_seed(seed)
@@ -408,6 +438,9 @@ def main():
     train_clean = clean_state(train, state, train_latent, train_contact, train_patch, norms)
     validation_targets = {"latent": validation_latent, "contact": validation_contact,
                           "patch": validation_patch}
+    validation_clean = clean_state(
+        validation, state, validation_latent, validation_contact, validation_patch, norms,
+    )
     # The codec decoder remains trainable so generated latents and point fields can co-adapt.
     for parameter in model.deformation.encoder_in.parameters(): parameter.requires_grad_(False)
     for parameter in model.deformation.encoder_blocks.parameters(): parameter.requires_grad_(False)
@@ -442,11 +475,15 @@ def main():
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(parameters, 1.); optimizer.step()
         if step_index % args.check_every == 0 or step_index == args.diffusion_steps:
-            record = {"step": step_index, "loss": float(loss.detach()),
-                      "elapsed_minutes": (time.time() - started) / 60}
+            metrics = denoising_validation(
+                model, validation, validation_clean, state, norms, abar,
+                args.batch, device,
+            )
+            record = {"step": step_index, "training_loss": float(loss.detach()),
+                      **metrics, "elapsed_minutes": (time.time() - started) / 60}
             curves["diffusion"].append(record); print(json.dumps({"stage": "diffusion", **record}), flush=True)
-            if record["loss"] < best:
-                best = record["loss"]
+            if record["state_x0"] < best:
+                best = record["state_x0"]
                 save_checkpoint(
                     output.with_name(f"{output.stem}_best.pt"), model, args, state,
                     norms, scale, curves, "diffusion",
@@ -458,6 +495,11 @@ def main():
             )
             print(json.dumps({"stage": "full_reverse", "step": step_index, **audit}), flush=True)
 
+    best_checkpoint = output.with_name(f"{output.stem}_best.pt")
+    if best_checkpoint.exists():
+        model.load_state_dict(torch.load(
+            best_checkpoint, map_location=device, weights_only=False,
+        )["model"])
     audit = None if args.skip_full_audit else full_reverse_audit(
         model, validation, validation_targets, state, norms, scale, abar, args.batch, device,
     )
