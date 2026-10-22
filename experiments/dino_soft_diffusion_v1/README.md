@@ -136,6 +136,11 @@ report both soft-body improvement and rigid-path regression.
     artifact on the non-generative GNN-trunk feature, DINO, point cloud, and
     masked boundary-plane set.  E16a passes its dependency/resource smoke gate;
     representation and full-data parity remain to be validated.
+41. **E16g — selected consolidated model.** Train the embedded deformation
+    codec and direct 49-channel joint denoiser from scratch in one command,
+    followed by generated-state roll-in and a short path-emphasis phase.  The
+    resulting checkpoint depends only on the non-generative GNN trunk and
+    passes all seven predeclared validation parity gates.
 
 The approved balanced floor-only manifest is
 `data/manifests/deformation_pure_cohorts_v1_candidate.json`.  Test remains
@@ -276,6 +281,11 @@ sealed until an architecture has been selected on validation.
   at reported precision. Step 100 is retained for stronger path/wrench metrics.
     E15d is not yet the project-wide deployed winner because it has not been
   integrated with and revalidated under E13c's sixteen-candidate selector.
+- **Selected consolidated mixed rigid/soft checkpoint:** E16g replaces the E15
+  checkpoint chain for the floor-only mixed model.  It is a single 3.06M-
+  parameter post-trunk artifact and requires no intermediate generative,
+  contact, graph, or pressure checkpoint.  Its matched full reverse audit is
+  documented in `docs/FINAL_CONSOLIDATED_DIFFUSION_ARCHITECTURE_V1.md`.
 
 The final E15 structure is documented in
 `docs/FINAL_DIFFUSION_ARCHITECTURE_V1.md`; the full E14/E15 evidence is in

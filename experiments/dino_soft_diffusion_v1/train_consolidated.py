@@ -437,6 +437,10 @@ def main():
     parser.add_argument("--contact-weight", type=float, default=0.)
     parser.add_argument("--area-weight", type=float, default=.15)
     parser.add_argument("--rigid-weight", type=float, default=5.)
+    parser.add_argument("--path-emphasis-start", type=int, default=0)
+    parser.add_argument("--path-emphasis-weight", type=float, default=1.)
+    parser.add_argument("--path-emphasis-lr", type=float, default=2e-5)
+    parser.add_argument("--path-emphasis-seed", type=int, default=27182)
     parser.add_argument("--train-limit", type=int, default=0)
     parser.add_argument("--validation-limit", type=int, default=0)
     parser.add_argument("--skip-full-audit", action="store_true")
@@ -504,6 +508,15 @@ def main():
     noise = torch.Generator(device=device).manual_seed(args.seed)
     best = float("inf")
     for step_index in range(1, args.diffusion_steps + 1):
+        in_path_emphasis = bool(
+            args.path_emphasis_start and step_index > args.path_emphasis_start
+        )
+        if args.path_emphasis_start and step_index == args.path_emphasis_start + 1:
+            optimizer = torch.optim.AdamW(
+                parameters, lr=args.path_emphasis_lr, weight_decay=1e-4,
+            )
+            noise = torch.Generator(device=device).manual_seed(args.path_emphasis_seed)
+            indices = torch.Generator().manual_seed(args.path_emphasis_seed)
         in_rollin = bool(args.rollin_start and step_index > args.rollin_start)
         batch_size = args.rollin_batch if in_rollin else args.batch
         index = balanced_indices(train, batch_size, indices)
@@ -534,6 +547,7 @@ def main():
             model, predicted, target, batch, state, norms, scale,
             contact_decoded, patch_decoded, args.contact_weight,
             args.area_weight, args.rigid_weight,
+            args.path_emphasis_weight if in_path_emphasis else 1.,
         )
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(parameters, 1.); optimizer.step()
@@ -547,7 +561,8 @@ def main():
                 model, validation, validation_clean, state, norms, abar,
                 args.batch, device,
             )
-            record = {"step": step_index, "phase": "rollin" if in_rollin else "one_step",
+            phase = "path_emphasis" if in_path_emphasis else "rollin" if in_rollin else "one_step"
+            record = {"step": step_index, "phase": phase,
                       "training_loss": float(loss.detach()),
                       **metrics, "elapsed_minutes": (time.time() - started) / 60}
             curves["diffusion"].append(record); print(json.dumps({"stage": "diffusion", **record}), flush=True)
