@@ -201,7 +201,8 @@ def clean_state(batch, state, latent, contact, patch, norms):
 
 
 def generated_losses(model, predicted, target, batch, state, norms, scale,
-                     contact_decoded, patch_decoded):
+                     contact_decoded, patch_decoded, contact_weight=0.,
+                     area_weight=.15, rigid_weight=5.):
     path, contact, latent, patch = model.split_state(predicted)
     target_path, target_contact, target_latent, target_patch = model.split_state(target)
     base = (
@@ -224,10 +225,17 @@ def generated_losses(model, predicted, target, batch, state, norms, scale,
     soft = batch["is_soft"]; rigid = ~soft
     reconstruction = rmse.square().mean()
     if soft.any(): reconstruction = reconstruction + .05 * (1 - direction[soft]).mean()
-    if rigid.any(): reconstruction = reconstruction + 5 * amplitude[rigid].square().mean()
+    if rigid.any(): reconstruction = reconstruction + rigid_weight * amplitude[rigid].square().mean()
+    physical_contact = contact * norms["contact_scale"] + norms["contact_mean"]
+    active_probability = torch.sigmoid(4 * (physical_contact[..., 0] - .5))
+    active_target = (batch["physics_contact"] & batch["valid"]).to(active_probability.dtype)
+    active_bce = F.binary_cross_entropy(
+        active_probability[batch["valid"]], active_target[batch["valid"]],
+    )
     physics = dissipative_physics_losses(path, deformation, batch, state)
     total = (
-        base + .5 * reconstruction + .5 * moment + .5 * impulse + .15 * area
+        base + .5 * reconstruction + contact_weight * active_bce
+        + .5 * moment + .5 * impulse + area_weight * area
         + .02 * pressure + .05 * dynamic["target_torque"]
         + .05 * dynamic["target_centroid"] + .5 * mechanics["linear"]
         + .05 * mechanics["angular"] + .1 * (
@@ -235,6 +243,47 @@ def generated_losses(model, predicted, target, batch, state, norms, scale,
         ) + .5 * physics["apex"] + .5 * physics["relaxation"] + .25 * physics["support"]
     )
     return total, deformation
+
+
+def generated_state_rollin(model, target, batch, state, norms, abar, generator,
+                           differentiable_steps=3):
+    """Run a long no-gradient reverse prefix, then optimize the final steps."""
+    start = len(abar) - 1
+    current = torch.sqrt(abar[start]) * target + torch.sqrt(1 - abar[start]) * torch.randn(
+        target.shape, device=target.device, generator=generator,
+    )
+    condition = trunk_condition(batch, state)
+
+    def predict(value, index):
+        step = torch.full((len(value),), index, device=value.device, dtype=torch.long)
+        clean = model.denoise(
+            value, step, condition, batch["dino_global"], batch["plane_features"],
+            batch["physics_boundary_mask"],
+        ).clamp(-6, 6)
+        return decode_and_feedback(model, clean, batch, state, norms)
+
+    def advance(value, clean, index):
+        if index == 0:
+            return clean
+        epsilon = (value - torch.sqrt(abar[index]) * clean) / torch.sqrt(
+            1 - abar[index],
+        ).clamp_min(1e-6)
+        return (
+            torch.sqrt(abar[index - 1]) * clean
+            + torch.sqrt(1 - abar[index - 1]) * epsilon
+        )
+
+    first_differentiable = differentiable_steps - 1
+    for index in range(start, first_differentiable, -1):
+        with torch.no_grad():
+            clean, _, _ = predict(current, index)
+            current = advance(current, clean, index)
+        current = current.detach()
+    result = decoded_contact = decoded_patch = None
+    for index in range(first_differentiable, -1, -1):
+        result, decoded_contact, decoded_patch = predict(current, index)
+        current = advance(current, result, index)
+    return result, decoded_contact, decoded_patch
 
 
 @torch.no_grad()
@@ -382,6 +431,12 @@ def main():
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--check-every", type=int, default=500)
     parser.add_argument("--audit-every", type=int, default=2000)
+    parser.add_argument("--rollin-start", type=int, default=0)
+    parser.add_argument("--rollin-batch", type=int, default=2)
+    parser.add_argument("--rollin-check-every", type=int, default=25)
+    parser.add_argument("--contact-weight", type=float, default=0.)
+    parser.add_argument("--area-weight", type=float, default=.15)
+    parser.add_argument("--rigid-weight", type=float, default=5.)
     parser.add_argument("--train-limit", type=int, default=0)
     parser.add_argument("--validation-limit", type=int, default=0)
     parser.add_argument("--skip-full-audit", action="store_true")
@@ -441,45 +496,59 @@ def main():
     validation_clean = clean_state(
         validation, state, validation_latent, validation_contact, validation_patch, norms,
     )
-    # The codec decoder remains trainable so generated latents and point fields can co-adapt.
-    for parameter in model.deformation.encoder_in.parameters(): parameter.requires_grad_(False)
-    for parameter in model.deformation.encoder_blocks.parameters(): parameter.requires_grad_(False)
-    for parameter in model.deformation.encoder_out.parameters(): parameter.requires_grad_(False)
+    # Preserve the validated representation ceiling during generative training.
+    for parameter in model.deformation.parameters(): parameter.requires_grad_(False)
     parameters = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(parameters, lr=args.lr, weight_decay=1e-4)
     _, abar = cosine_schedule(30, device)
     noise = torch.Generator(device=device).manual_seed(args.seed)
     best = float("inf")
     for step_index in range(1, args.diffusion_steps + 1):
-        index = balanced_indices(train, args.batch, indices)
+        in_rollin = bool(args.rollin_start and step_index > args.rollin_start)
+        batch_size = args.rollin_batch if in_rollin else args.batch
+        index = balanced_indices(train, batch_size, indices)
         batch = {k: v[index].to(device) for k, v in train.items()}
         target = train_clean[index].to(device)
-        step = torch.randint(30, (args.batch,), device=device, generator=noise)
-        high = torch.rand(args.batch, device=device, generator=noise) < .6
-        step = torch.where(high, torch.randint(20, 30, (args.batch,), device=device, generator=noise), step)
-        a = abar[step][:, None, None]
-        noisy_state = torch.sqrt(a) * target + torch.sqrt(1 - a) * torch.randn(
-            target.shape, device=device, generator=noise,
-        )
-        predicted = model.denoise(
-            noisy_state, step, trunk_condition(batch, state), batch["dino_global"],
-            batch["plane_features"], batch["physics_boundary_mask"],
-        ).clamp(-6, 6)
-        predicted, contact_decoded, patch_decoded = decode_and_feedback(
-            model, predicted, batch, state, norms,
-        )
+        if in_rollin:
+            predicted, contact_decoded, patch_decoded = generated_state_rollin(
+                model, target, batch, state, norms, abar, noise,
+            )
+        else:
+            step = torch.randint(30, (batch_size,), device=device, generator=noise)
+            high = torch.rand(batch_size, device=device, generator=noise) < .6
+            step = torch.where(
+                high, torch.randint(20, 30, (batch_size,), device=device, generator=noise), step,
+            )
+            a = abar[step][:, None, None]
+            noisy_state = torch.sqrt(a) * target + torch.sqrt(1 - a) * torch.randn(
+                target.shape, device=device, generator=noise,
+            )
+            predicted = model.denoise(
+                noisy_state, step, trunk_condition(batch, state), batch["dino_global"],
+                batch["plane_features"], batch["physics_boundary_mask"],
+            ).clamp(-6, 6)
+            predicted, contact_decoded, patch_decoded = decode_and_feedback(
+                model, predicted, batch, state, norms,
+            )
         loss, _ = generated_losses(
             model, predicted, target, batch, state, norms, scale,
-            contact_decoded, patch_decoded,
+            contact_decoded, patch_decoded, args.contact_weight,
+            args.area_weight, args.rigid_weight,
         )
         optimizer.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(parameters, 1.); optimizer.step()
-        if step_index % args.check_every == 0 or step_index == args.diffusion_steps:
+        should_check = (
+            (not in_rollin and step_index % args.check_every == 0)
+            or (in_rollin and (step_index - args.rollin_start) % args.rollin_check_every == 0)
+            or step_index == args.diffusion_steps
+        )
+        if should_check:
             metrics = denoising_validation(
                 model, validation, validation_clean, state, norms, abar,
                 args.batch, device,
             )
-            record = {"step": step_index, "training_loss": float(loss.detach()),
+            record = {"step": step_index, "phase": "rollin" if in_rollin else "one_step",
+                      "training_loss": float(loss.detach()),
                       **metrics, "elapsed_minutes": (time.time() - started) / 60}
             curves["diffusion"].append(record); print(json.dumps({"stage": "diffusion", **record}), flush=True)
             if record["state_x0"] < best:
@@ -488,6 +557,11 @@ def main():
                     output.with_name(f"{output.stem}_best.pt"), model, args, state,
                     norms, scale, curves, "diffusion",
                 )
+            if in_rollin:
+                save_checkpoint(
+                    output.with_name(f"{output.stem}_rollin.pt"), model, args, state,
+                    norms, scale, curves, "rollin",
+                )
         if args.audit_every and step_index % args.audit_every == 0:
             audit = full_reverse_audit(
                 model, validation, validation_targets, state, norms, scale, abar,
@@ -495,7 +569,11 @@ def main():
             )
             print(json.dumps({"stage": "full_reverse", "step": step_index, **audit}), flush=True)
 
-    best_checkpoint = output.with_name(f"{output.stem}_best.pt")
+    rollin_checkpoint = output.with_name(f"{output.stem}_rollin.pt")
+    best_checkpoint = (
+        rollin_checkpoint if rollin_checkpoint.exists()
+        else output.with_name(f"{output.stem}_best.pt")
+    )
     if best_checkpoint.exists():
         model.load_state_dict(torch.load(
             best_checkpoint, map_location=device, weights_only=False,
