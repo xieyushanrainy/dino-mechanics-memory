@@ -202,11 +202,11 @@ def clean_state(batch, state, latent, contact, patch, norms):
 
 def generated_losses(model, predicted, target, batch, state, norms, scale,
                      contact_decoded, patch_decoded, contact_weight=0.,
-                     area_weight=.15, rigid_weight=5.):
+                     area_weight=.15, rigid_weight=5., path_weight=1.):
     path, contact, latent, patch = model.split_state(predicted)
     target_path, target_contact, target_latent, target_patch = model.split_state(target)
     base = (
-        F.mse_loss(path, target_path) + F.mse_loss(contact, target_contact)
+        path_weight * F.mse_loss(path, target_path) + F.mse_loss(contact, target_contact)
         + F.mse_loss(latent, target_latent)
     )
     moment, impulse = patch_loss(patch, target_patch, batch["patch_active"].float())
