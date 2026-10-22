@@ -1,5 +1,9 @@
 # Final diffusion architecture: E15d pressure/wrench branch
 
+> **Superseded for the mixed rigid/soft model by E16g.** See
+> `FINAL_CONSOLIDATED_DIFFUSION_ARCHITECTURE_V1.md`. This document remains the
+> historical record of the checkpoint-chain E15 branch.
+
 **Status:** final documented structure of the E15 research branch  
 **Balanced checkpoint:** `runs/dino_soft_diffusion_v1/E15d_generated_rollin_best.pt`  
 **Path/wrench checkpoint:** `runs/dino_soft_diffusion_v1/E15d_generated_rollin_step100.pt`  
@@ -211,4 +215,3 @@ path/wrench accuracy matters more than patch area and soft direction.
   `docs/DINO_SOFT_DIFFUSION_E15_DYNAMIC_PRESSURE.md`;
 - full mixed rigid/soft sequence:
   `experiments/dino_soft_diffusion_v1/README.md`.
-

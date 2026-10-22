@@ -6,9 +6,11 @@ the first section, then follow the family-specific chronology.
 
 ## Current selected results and architecture records
 
+- `FINAL_CONSOLIDATED_DIFFUSION_ARCHITECTURE_V1.md` — **selected E16g mixed
+  rigid/soft model:** one self-contained post-trunk checkpoint, direct joint
+  state, exact one-command training schedule, and matched validation audit.
 - `FINAL_DIFFUSION_ARCHITECTURE_V1.md` — final E15d point-pressure/wrench
-  architecture, inputs, generated state, training, inference, results, and
-  limitations.
+  checkpoint-chain architecture, retained as superseded research evidence.
 - `DINO_SOFT_DIFFUSION_V1_SUMMARY.md` — mixed rigid/soft diffusion summary.
 - `REALISTIC_RIGID_DIFFUSION_C1_WINNER_V1.md` — selected realistic rigid-only
   C1 generator and consensus selector.
@@ -17,7 +19,7 @@ the first section, then follow the family-specific chronology.
 - `RIGID_MULTIBOUNDARY_DATASET_V2.md` — frozen floor/box dataset contract.
 - `HANDOVER_2026_10_09.md` — project handover and historical operating context.
 
-## Mixed rigid/soft DINO diffusion: E0--E15
+## Mixed rigid/soft DINO diffusion: E0--E16
 
 The chronological sequence and selected checkpoints are summarized in
 `../experiments/dino_soft_diffusion_v1/README.md`.
@@ -58,6 +60,15 @@ The chronological sequence and selected checkpoints are summarized in
   `DINO_SOFT_DIFFUSION_E13C_DISSIPATIVE_SELECTOR.md`, and
   `DINO_SOFT_DIFFUSION_E13_CONTACT_GEOMETRY_AUDIT.md` — dissipation, resting,
   and contact-geometry series.
+- `DINO_SOFT_DIFFUSION_E16_CONSOLIDATION_PLAN.md`,
+  `DINO_SOFT_DIFFUSION_E16A_RESOURCE_GATE.md`,
+  `DINO_SOFT_DIFFUSION_E16B_REPRESENTATION_GATE.md`,
+  `DINO_SOFT_DIFFUSION_E16C_DIRECT_BASELINE.md`,
+  `DINO_SOFT_DIFFUSION_E16D_BALANCED_ROLLIN.md`,
+  `DINO_SOFT_DIFFUSION_E16E_PATH_ROLLIN.md`, and
+  `DINO_SOFT_DIFFUSION_E16F_GENTLE_PATH_ROLLIN.md` — dependency cleanup,
+  from-scratch representation, failed direct baseline, roll-in corrections,
+  and the schedule validated by selected E16g.
 - `DINO_SOFT_DIFFUSION_E14_PATCH_WRENCH.md` — distributed contact patch and
   wrench generation.
 - `DINO_SOFT_DIFFUSION_E15_DYNAMIC_PRESSURE.md` — inverse-wrench audit,

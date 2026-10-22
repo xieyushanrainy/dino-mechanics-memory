@@ -4,9 +4,11 @@
 
 - `EXPERIMENT_INDEX.md`: comprehensive grouped index of experiment plans,
   results, audits, selected models, and archived work.
+- `FINAL_CONSOLIDATED_DIFFUSION_ARCHITECTURE_V1.md`: **current selected mixed
+  rigid/soft diffusion model.** One post-trunk checkpoint, one-command training
+  schedule, inputs/outputs, architecture, validation, and inference command.
 - `FINAL_DIFFUSION_ARCHITECTURE_V1.md`: final documented E15d architecture,
-  including inputs, jointly generated states, point-pressure mechanics
-  feedback, training/inference, evidence, and limitations.
+  retained as the superseded checkpoint-chain research record.
 - `DINO_SOFT_DIFFUSION_V1_SUMMARY.md`: mixed rigid/soft diffusion programme.
 - `REALISTIC_RIGID_DIFFUSION_C1_WINNER_V1.md`: selected deployable rigid-only
   C1 model.
