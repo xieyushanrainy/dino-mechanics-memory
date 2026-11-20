@@ -37,6 +37,33 @@ flowchart LR
     Q --> S[Sampled COM, rotation and per-point deformation futures]
 ```
 
+## Example rollouts
+
+Each clip compares the recorded ground-truth trajectory on the left with the
+model prediction on the right. Click a preview to inspect the case in the
+interactive gallery.
+
+### Rigid diffusion — floor contact
+
+[![Ground truth and C1 diffusion floor rollout](docs/media/rollout_comparisons/rigid_floor_3ab23db8_r1.gif)](https://phystrace-c1-rigid.xieyushanrainy.chatgpt.site/?uid=3ab23db82b9b42e7af8fc1818c01b885&boundary=floor&view=mesh&rollout=1)
+
+[MP4 comparison](docs/media/rollout_comparisons/rigid_floor_3ab23db8_r1.mp4) ·
+[Interactive viewer](https://phystrace-c1-rigid.xieyushanrainy.chatgpt.site/?uid=3ab23db82b9b42e7af8fc1818c01b885&boundary=floor&view=mesh&rollout=1)
+
+### Rigid diffusion — box contact
+
+[![Ground truth and C1 diffusion box rollout](docs/media/rollout_comparisons/rigid_box_2517de83_r2.gif)](https://phystrace-c1-rigid.xieyushanrainy.chatgpt.site/?uid=2517de834ad7418ea367ecdacd13524c&boundary=box&view=mesh&rollout=2)
+
+[MP4 comparison](docs/media/rollout_comparisons/rigid_box_2517de83_r2.mp4) ·
+[Interactive viewer](https://phystrace-c1-rigid.xieyushanrainy.chatgpt.site/?uid=2517de834ad7418ea367ecdacd13524c&boundary=box&view=mesh&rollout=2)
+
+### Soft regression — floor contact
+
+[![Ground truth and soft regression floor rollout](docs/media/rollout_comparisons/soft_floor_85979776_r0.gif)](https://phystrace.pages.dev/?uid=85979776d460417ea0db90a10a38122b&boundary=floor&view=mesh&rollout=0)
+
+[MP4 comparison](docs/media/rollout_comparisons/soft_floor_85979776_r0.mp4) ·
+[Interactive viewer](https://phystrace.pages.dev/?uid=85979776d460417ea0db90a10a38122b&boundary=floor&view=mesh&rollout=0)
+
 ### Regression approach
 
 The regression model encodes observed geometry, appearance and boundary
