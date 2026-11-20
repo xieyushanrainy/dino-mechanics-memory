@@ -131,8 +131,7 @@ rigid diffusion gallery.
 
 The dataset and original visualisation script used by this project were
 provided by our collaborator [Robert Wang](https://github.com/wangzican).
-Dataset files are kept outside version control and must not be committed to
-this repository. Please reach out to Robert if you need access to the data.
+Please reach out to Robert for dataset access.
 
 Dataset structure, exclusions and split rules are described in the
 [dataset contract](docs/RIGID_MULTIBOUNDARY_DATASET_V2.md). The local rollout
