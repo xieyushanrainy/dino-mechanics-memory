@@ -178,9 +178,11 @@ Continuing to step 100 further improves the
 pressure centre, COM, rotation, angular consistency, contact F1, and rigid
 leakage, but gives back patch area and soft direction. Step 50 is the balanced
 E15d checkpoint; step 100 is preferable when path/wrench accuracy is the
-priority. Neither is yet a project-wide replacement for E13a + E13c because
-the inferred pressure centre remains less accurate than E14c's compact
-Gaussian summary, despite producing a substantially better generated path.
+priority. E15d step 50 is now the selected mixed rigid/soft diffusion model.
+The inferred pressure centre remains less accurate than E14c's compact
+Gaussian summary, despite producing a substantially better generated path;
+this is retained as a known limitation rather than a reason to prefer the
+earlier stack.
 
 This last discrepancy is partly a target-definition issue. The recorded
 pressure centre belongs to the recorded future, while a generated trajectory

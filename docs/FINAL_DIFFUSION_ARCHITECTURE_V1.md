@@ -1,10 +1,10 @@
-# Final diffusion architecture: E15d pressure/wrench branch
+# Selected diffusion architecture: E15d pressure/wrench model
 
-> **Superseded for the mixed rigid/soft model by E16g.** See
-> `FINAL_CONSOLIDATED_DIFFUSION_ARCHITECTURE_V1.md`. This document remains the
-> historical record of the checkpoint-chain E15 branch.
+> **Current mixed rigid/soft diffusion winner.** E16g is rejected: its simpler
+> direct architecture passed aggregate gates but lost the visibly important
+> soft rebound and contact behaviour retained by E15d.
 
-**Status:** final documented structure of the E15 research branch  
+**Status:** selected mixed rigid/soft diffusion architecture
 **Balanced checkpoint:** `runs/dino_soft_diffusion_v1/E15d_generated_rollin_best.pt`  
 **Path/wrench checkpoint:** `runs/dino_soft_diffusion_v1/E15d_generated_rollin_step100.pt`  
 **Validation:** 208 UID-disjoint validation episodes; sealed test untouched  
@@ -13,12 +13,20 @@
 
 ## Scope and selection status
 
-E15d is the best balanced model from the point-pressure and wrench experiments.
-It is an experimental generator improvement, not yet the project-wide deployed
-winner. E13a + E13c remains the selected complete mixed rigid/soft generator
-and selector because its candidate-selection contract has been validated more
-fully. E15d has not yet been integrated with and revalidated under E13c's
-sixteen-candidate selector.
+E15d step 50 is the selected balanced mixed rigid/soft diffusion model. It
+retains the floor-calibrated C1/E1b path prior, jointly generates path, contact,
+deformation and wrench, and feeds a learned point-pressure field back into the
+trajectory during denoising. Selection is based on the quantitative validation
+audit together with matched visual comparison against the attempted E16g
+consolidation.
+
+The architecture is intentionally modular. Its upstream checkpoints are part
+of the selected model contract, not separately selected outputs:
+
+1. C1/B4 provides the boundary-aware rigid path foundation;
+2. E1b adds DINO-conditioned rigid/soft path behaviour;
+3. E8a and E10a2 provide the contact-rooted deformation representation;
+4. E15d jointly refines motion, contact, deformation and distributed wrench.
 
 ## Inputs
 
@@ -200,10 +208,10 @@ path/wrench accuracy matters more than patch area and soft direction.
    different plausible contact face sampled by diffusion.
 3. The current mixed rigid/soft cache is floor-only. Generic boxes and walls
    were studied in the rigid branch but are not validated for E15d.
-4. E15d depends on frozen C1/E1b and E10a2 modules. An end-to-end replacement
-   encoder remains future work.
-5. E15d has not been retrained or audited with the E13c sixteen-candidate
-   selector, and the sealed test split remains untouched.
+4. E15d depends on frozen C1/E1b, E8a and E10a2 modules. The failed E16
+   consolidation shows that removing these priors requires a stronger path and
+   contact objective than the direct model used there.
+5. The sealed test split remains untouched.
 
 ## Implementation and experiment record
 
