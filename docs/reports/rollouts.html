@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The published artifact host supplies this head and reset; reproduced here so the
+     standalone file renders identically with no server and no artifact service. -->
+<style>
+  :root{color-scheme:light dark}
+  body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  img{max-width:100%}
+  [hidden]{display:none!important}
+</style>
+<title>Resting Pose Rollouts</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#ECEEF0; --surface:#FFFFFF; --sunk:#E0E4E8; --stage:#2C3136;
+  --ink:#15181B; --ink-soft:#596067; --ink-faint:#8B9299;
+  --rule:#CDD3D8; --rule-soft:#DEE3E7;
+  --accent:#1F5F6B; --accent-soft:#DCEAEC;
+  --bad:#AE4326; --bad-soft:#F7E5DF;
+  --good:#1C7355; --good-soft:#DCEDE5;
+  --truth:#4A4F8C; --truth-soft:#E4E5F2;
+  --disp:"Bricolage Grotesque","Helvetica Neue",Arial,sans-serif;
+  --body:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#111518; --surface:#1A1F23; --sunk:#222932; --stage:#15191C;
+    --ink:#E9EDF0; --ink-soft:#A3ACB4; --ink-faint:#737C84;
+    --rule:#2F373D; --rule-soft:#262D33;
+    --accent:#6FB3BF; --accent-soft:#16292E;
+    --bad:#E08968; --bad-soft:#2C1A14;
+    --good:#55BE92; --good-soft:#12271E;
+    --truth:#9A9EDC; --truth-soft:#1E1F33;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#111518; --surface:#1A1F23; --sunk:#222932; --stage:#15191C;
+  --ink:#E9EDF0; --ink-soft:#A3ACB4; --ink-faint:#737C84;
+  --rule:#2F373D; --rule-soft:#262D33;
+  --accent:#6FB3BF; --accent-soft:#16292E;
+  --bad:#E08968; --bad-soft:#2C1A14;
+  --good:#55BE92; --good-soft:#12271E;
+  --truth:#9A9EDC; --truth-soft:#1E1F33;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);
+  font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased}
+.page{max-width:1140px;margin:0 auto;padding:0 24px 90px}
+h1,h2,h3{font-family:var(--disp);margin:0;text-wrap:balance}
+h1{font-weight:800;font-size:clamp(2rem,4.6vw,3.1rem);line-height:1.04;letter-spacing:-.02em}
+h2{font-weight:700;font-size:1.5rem;letter-spacing:-.01em}
+h3{font-weight:700;font-size:1.02rem}
+p{margin:0}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.kick{font-family:var(--mono);font-size:.69rem;font-weight:500;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--accent)}
+
+header{padding:58px 0 0;display:flex;flex-direction:column;gap:18px}
+.sub{font-size:1.08rem;color:var(--ink-soft);max-width:70ch}
+.meta{display:flex;flex-wrap:wrap;gap:6px 20px;font-family:var(--mono);font-size:.72rem;
+  color:var(--ink-faint);padding-top:18px;border-top:1px solid var(--rule)}
+
+.pipeline{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+  margin-top:8px}
+.step{background:var(--surface);border:1px solid var(--rule);padding:14px 16px;
+  display:flex;flex-direction:column;gap:5px}
+.step .n{font-family:var(--mono);font-size:.66rem;letter-spacing:.1em;color:var(--ink-faint)}
+.step .t{font-weight:600;font-size:.93rem;line-height:1.35}
+.step .d{font-size:.84rem;color:var(--ink-soft);line-height:1.45}
+.step.new{border-color:var(--good);background:var(--good-soft)}
+.step.new .n{color:var(--good)}
+
+section{margin-top:56px;display:flex;flex-direction:column;gap:18px}
+.sechead{border-bottom:2px solid var(--ink);padding-bottom:10px;
+  display:flex;flex-direction:column;gap:7px}
+
+/* case */
+.case{display:flex;flex-direction:column;gap:14px}
+.case-head{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:baseline}
+.case-head .id{font-family:var(--mono);font-size:.74rem;color:var(--ink-faint)}
+.tags{display:flex;gap:7px;flex-wrap:wrap}
+.tag{font-family:var(--mono);font-size:.66rem;letter-spacing:.06em;padding:3px 8px;
+  background:var(--sunk);color:var(--ink-soft)}
+.triptych{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.panel{display:flex;flex-direction:column;border:1px solid var(--rule);
+  background:var(--surface);overflow:hidden}
+.panel .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:9px 13px;border-bottom:1px solid var(--rule-soft)}
+.panel .name{font-family:var(--disp);font-weight:700;font-size:.85rem}
+.panel .verdict{font-family:var(--mono);font-size:.67rem;letter-spacing:.05em;
+  padding:2px 7px;white-space:nowrap}
+.panel.bad .verdict{background:var(--bad-soft);color:var(--bad)}
+.panel.good .verdict{background:var(--good-soft);color:var(--good)}
+.panel.truth .verdict{background:var(--truth-soft);color:var(--truth)}
+.panel.bad{border-color:var(--bad)}
+.panel.good{border-color:var(--good)}
+video{display:block;width:100%;height:auto;background:var(--stage)}
+.readout{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--rule-soft);
+  border-top:1px solid var(--rule-soft)}
+.readout div{background:var(--surface);padding:8px 9px;display:flex;flex-direction:column;gap:2px}
+.readout .k{font-family:var(--mono);font-size:.6rem;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--ink-faint)}
+.readout .v{font-family:var(--mono);font-size:.86rem;font-weight:500;
+  font-variant-numeric:tabular-nums}
+.readout .v.bad{color:var(--bad)}
+.readout .v.good{color:var(--good)}
+.caption{font-size:.9rem;color:var(--ink-soft);max-width:78ch}
+.caption b{color:var(--ink);font-weight:600}
+
+.scroll{overflow-x:auto;border:1px solid var(--rule);background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:.9rem}
+th{font-family:var(--mono);font-size:.63rem;font-weight:500;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--ink-faint);text-align:left;padding:11px 15px;
+  background:var(--sunk);border-bottom:1px solid var(--rule);white-space:nowrap}
+td{padding:11px 15px;border-bottom:1px solid var(--rule-soft)}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+.note{font-size:.85rem;color:var(--ink-faint);max-width:80ch}
+.flag{border:1px solid var(--rule);border-left:3px solid var(--accent);
+  background:var(--surface);padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.flag .lbl{font-family:var(--mono);font-size:.65rem;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--accent)}
+.flag p{font-size:.92rem;color:var(--ink-soft)}
+.flag strong{color:var(--ink);font-weight:600}
+footer{margin-top:70px;padding-top:18px;border-top:1px solid var(--rule);
+  display:flex;flex-direction:column;gap:6px;font-family:var(--mono);
+  font-size:.71rem;color:var(--ink-faint)}
+</style>
+</head>
+<body>
+
+<div class="page">
+
+<header>
+  <p class="kick">PhysTrace · rendered rollouts · validation split</p>
+  <h1>Resting poses, before and after the energy fix</h1>
+  <p class="sub">Three held-out drops rendered back onto their original meshes: the
+  model's raw prediction, the same prediction after the physics fix, and the
+  simulator's ground truth. In all three the model comes to rest in a pose it could
+  not physically hold — and rendering them exposed a second failure the metrics
+  never reported.</p>
+  <div class="meta">
+    <span>validation split — no sealed test data</span>
+    <span>two-pass rigid-prior trunk, K=1</span>
+    <span>512px Blender mesh render</span>
+  </div>
+</header>
+
+<section>
+  <div class="pipeline">
+    <div class="step"><span class="n">STEP 1</span>
+      <span class="t">Predict</span>
+      <span class="d">The trunk sees two frames and predicts centre of mass and
+      rotation for 59 frames.</span></div>
+    <div class="step"><span class="n">STEP 2</span>
+      <span class="t">Stop penetration</span>
+      <span class="d">The deployed safeguard pushes any frame that sinks through a
+      surface back out. Already in the pipeline.</span></div>
+    <div class="step new"><span class="n">STEP 3 · NEW</span>
+      <span class="t">Roll downhill</span>
+      <span class="d">At resting frames only, the <em>rotation</em> descends on seated
+      centre-of-mass height until it reaches a physical minimum.</span></div>
+    <div class="step new"><span class="n">STEP 4 · NEW</span>
+      <span class="t">Nudge if stuck</span>
+      <span class="d">Any resting frame still unsupported gets momentum and decaying
+      noise, to escape a balanced pose.</span></div>
+  </div>
+  <p class="note">Step 3 is deliberately restricted to rest: applied to every contact
+  frame it makes rotation error <em>worse</em> by 1.45°, because mid-bounce an object
+  genuinely is not sitting at an energy minimum. Across 104 validation episodes the
+  full pipeline takes impossible resting poses from 69% to 0% while rotation error
+  falls 1.63°. These three rollouts show what that looks like — and what it does not
+  fix.</p>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kick">Rollout A · the largest correction</p>
+    <h2>An object left standing on a narrow end</h2>
+    <p class="caption">The clearest of the three. The prediction ends with the body
+    upright on a thin base, which it could not hold; the descent lays it down and
+    <b>halves the rotation error, 31.91° → 15.00°</b>.</p>
+  </div>
+  <div class="case">
+    <div class="case-head">
+      <span class="id">affae482… · rollout 6 · floor</span>
+      <span class="tags"><span class="tag">10 resting frames</span>
+        <span class="tag">no nudge needed</span></span>
+    </div>
+    <div class="triptych">
+      <div class="panel bad">
+        <div class="bar"><span class="name">Model prediction</span>
+          <span class="verdict">UNSUPPORTABLE</span></div>
+        <video src="media/case3_baseline.mp4" poster="media/case3_baseline_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v bad">100%</span></div>
+          <div><span class="k">Margin</span><span class="v bad">+0.609</span></div>
+          <div><span class="k">Error</span><span class="v">31.91°</span></div>
+          <div><span class="k">Floor gap</span><span class="v bad">0.21</span></div>
+        </div>
+      </div>
+      <div class="panel good">
+        <div class="bar"><span class="name">After the fix</span>
+          <span class="verdict">SUPPORTABLE</span></div>
+        <video src="media/case3_best.mp4" poster="media/case3_best_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v good">0%</span></div>
+          <div><span class="k">Margin</span><span class="v good">−0.294</span></div>
+          <div><span class="k">Error</span><span class="v good">15.00°</span></div>
+          <div><span class="k">Floor gap</span><span class="v bad">0.27</span></div>
+        </div>
+      </div>
+      <div class="panel truth">
+        <div class="bar"><span class="name">Ground truth</span>
+          <span class="verdict">SIMULATOR</span></div>
+        <video src="media/case3_ground_truth.mp4" poster="media/case3_ground_truth_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v">—</span></div>
+          <div><span class="k">Margin</span><span class="v">—</span></div>
+          <div><span class="k">Error</span><span class="v">0°</span></div>
+          <div><span class="k">Floor gap</span><span class="v good">0.00</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">Note the fourth number, which the measurement in E29 never
+    looked at: the object sits <b>0.21 radii above the floor</b> before the fix and
+    0.27 after. It is tipping over in mid-air. See
+    <a href="#hover">what the renders revealed</a> below.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kick">Rollout B · low error, still unsupportable</p>
+    <h2>When the metric sees what the eye does not</h2>
+    <p class="caption">A rotation error of <span class="mono">8.9°</span> is good by
+    this project's standards, yet the centre of mass projects well outside the contact
+    footprint. Visually the three panels look near-identical — which is the point:
+    <b>a low error number does not certify a physical pose</b>, and on a lumpy body the
+    difference is not something you can eyeball.</p>
+  </div>
+  <div class="case">
+    <div class="case-head">
+      <span class="id">e582d1be… · rollout 6 · floor</span>
+      <span class="tags"><span class="tag">10 resting frames</span>
+        <span class="tag">no nudge needed</span></span>
+    </div>
+    <div class="triptych">
+      <div class="panel bad">
+        <div class="bar"><span class="name">Model prediction</span>
+          <span class="verdict">UNSUPPORTABLE</span></div>
+        <video src="media/case1_baseline.mp4" poster="media/case1_baseline_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v bad">100%</span></div>
+          <div><span class="k">Margin</span><span class="v bad">+0.835</span></div>
+          <div><span class="k">Error</span><span class="v">8.88°</span></div>
+          <div><span class="k">Floor gap</span><span class="v">0.06</span></div>
+        </div>
+      </div>
+      <div class="panel good">
+        <div class="bar"><span class="name">After the fix</span>
+          <span class="verdict">SUPPORTABLE</span></div>
+        <video src="media/case1_best.mp4" poster="media/case1_best_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v good">0%</span></div>
+          <div><span class="k">Margin</span><span class="v good">−0.195</span></div>
+          <div><span class="k">Error</span><span class="v good">3.82°</span></div>
+          <div><span class="k">Floor gap</span><span class="v">0.18</span></div>
+        </div>
+      </div>
+      <div class="panel truth">
+        <div class="bar"><span class="name">Ground truth</span>
+          <span class="verdict">SIMULATOR</span></div>
+        <video src="media/case1_ground_truth.mp4" poster="media/case1_ground_truth_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v">—</span></div>
+          <div><span class="k">Margin</span><span class="v">—</span></div>
+          <div><span class="k">Error</span><span class="v">0°</span></div>
+          <div><span class="k">Floor gap</span><span class="v good">0.02</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">The descent more than halved the error, <b>8.88° → 3.82°</b>,
+    while removing the impossibility. That is the general pattern rather than a lucky
+    case: the model's implausible poses tend to be its wrong poses, so rolling the
+    object to where it would really settle moves it toward the truth.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kick">Rollout C · the limitation</p>
+    <h2>A physical pose is not a correct one</h2>
+    <p class="caption">Inside the six-plane box. The rotation is substantially wrong to
+    start with and the fix barely moves it, <span class="mono">33.51° → 31.77°</span> —
+    and the object never reaches the floor at all.</p>
+  </div>
+  <div class="case">
+    <div class="case-head">
+      <span class="id">4df9d4d7… · rollout 1 · box</span>
+      <span class="tags"><span class="tag">6-plane container</span>
+        <span class="tag">no nudge needed</span></span>
+    </div>
+    <div class="triptych">
+      <div class="panel bad">
+        <div class="bar"><span class="name">Model prediction</span>
+          <span class="verdict">UNSUPPORTABLE</span></div>
+        <video src="media/case2_baseline.mp4" poster="media/case2_baseline_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v bad">100%</span></div>
+          <div><span class="k">Margin</span><span class="v bad">+0.756</span></div>
+          <div><span class="k">Error</span><span class="v">33.51°</span></div>
+          <div><span class="k">Floor gap</span><span class="v bad">0.52</span></div>
+        </div>
+      </div>
+      <div class="panel good">
+        <div class="bar"><span class="name">After the fix</span>
+          <span class="verdict">SUPPORTABLE</span></div>
+        <video src="media/case2_best.mp4" poster="media/case2_best_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v good">0%</span></div>
+          <div><span class="k">Margin</span><span class="v good">−0.123</span></div>
+          <div><span class="k">Error</span><span class="v good">31.77°</span></div>
+          <div><span class="k">Floor gap</span><span class="v bad">0.69</span></div>
+        </div>
+      </div>
+      <div class="panel truth">
+        <div class="bar"><span class="name">Ground truth</span>
+          <span class="verdict">SIMULATOR</span></div>
+        <video src="media/case2_ground_truth.mp4" poster="media/case2_ground_truth_last.png"
+               controls muted loop playsinline preload="metadata"></video>
+        <div class="readout">
+          <div><span class="k">Unstable</span><span class="v">—</span></div>
+          <div><span class="k">Margin</span><span class="v">—</span></div>
+          <div><span class="k">Error</span><span class="v">0°</span></div>
+          <div><span class="k">Floor gap</span><span class="v good">0.01</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">This is the method's real boundary. The descent finds the
+    nearest supportable orientation; when the predicted orientation is in the wrong
+    basin to begin with, the nearest valid pose in that wrong basin is still wrong.
+    <b>It guarantees a physical pose, not a correct one.</b></p>
+  </div>
+</section>
+
+<section id="hover">
+  <div class="sechead">
+    <p class="kick">What rendering revealed</p>
+    <h2>The objects hover, and the fix does not address it</h2>
+  </div>
+  <p class="caption">This was not visible in any number E27 or E29 reported, and it is
+  the most useful thing to come out of making the videos. Minimum distance from the
+  object to the floor at the final frame, in object radii:</p>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Rollout</th><th class="n">Ground truth</th>
+        <th class="n">Model prediction</th><th class="n">After the fix</th></tr></thead>
+      <tbody>
+        <tr><td>A — affae482… floor</td><td class="n">0.00</td>
+          <td class="n">0.21</td><td class="n">0.27</td></tr>
+        <tr><td>B — e582d1be… floor</td><td class="n">0.02</td>
+          <td class="n">0.06</td><td class="n">0.18</td></tr>
+        <tr><td>C — 4df9d4d7… box</td><td class="n">0.01</td>
+          <td class="n">0.52</td><td class="n">0.69</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="flag">
+    <span class="lbl">Why this happens, and what it qualifies</span>
+    <p>The descent optimises <strong>rotation only</strong>. The centre of mass comes
+    from the model, and the non-penetration safeguard pushes a body out of a surface
+    it has sunk into but never pulls one down onto a surface it is floating above. So
+    a prediction that stops short of the floor stays short — and because rotating a
+    body changes which point is lowest, the gap widens slightly rather than closing.</p>
+    <p>What this qualifies, precisely: <strong>"0% impossible resting poses" means the
+    centre of mass projects inside the contact footprint</strong>, which is exactly what
+    the support-margin metric claims and measures. It does not mean the object is
+    resting correctly on the floor. The hover is a translation error, it is separate
+    from the rotation plateau this project has been chasing, and nothing in the current
+    pipeline corrects it.</p>
+  </div>
+  <div class="flag">
+    <span class="lbl">The obvious next step</span>
+    <p>Seat the body at resting frames as well as rotating it — drop the centre of mass
+    until the lowest point touches the plane, which is the same one-line constraint the
+    descent already applies internally when it evaluates seated height. It is cheap,
+    deterministic, and testable against the same 104 episodes. It should be measured,
+    not assumed: lowering a body changes its support polygon, so the plausibility
+    numbers must be recomputed rather than carried over.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kick">Method</p>
+    <h2>How these three were chosen</h2>
+  </div>
+  <div class="flag">
+    <span class="lbl">Selection</span>
+    <p>Not hand-picked for looks. Every validation rollout with an available mesh was
+    scored — <strong>132 of 208 rest in an unsupportable pose</strong>, consistent with
+    the 69% measured across episodes — and these are the highest-margin cases across
+    three distinct objects. One object scoring higher was excluded deliberately: its
+    margin came back as the <span class="mono">+2.000</span> sentinel for a degenerate
+    contact hull, which is a <em>measurement</em> failure rather than a physics failure,
+    and presenting it as the latter would have been misleading.</p>
+  </div>
+  <p class="note"><span class="mono">Support margin</span> is the signed distance from
+  the centre of mass, projected onto the ground, to the edge of the contact footprint,
+  in object radii — negative is inside and therefore supportable. <span class="mono">Floor
+  gap</span> is the minimum distance from any object point to the floor plane at the
+  final frame, also in object radii. None of these three needed the step-4 nudge; plain
+  descent sufficed. The nudge earns its place across the full validation set, where it
+  closes the last 5% of cases that plain descent leaves balanced.</p>
+</section>
+
+<footer>
+  <span>PhysTrace · MSc CGVI · branch ys/rotationfixattempt · validation split only</span>
+  <span>Export: experiments/rotation_rigid_prior_twopass_v1/probes/export_best_pipeline.py</span>
+  <span>Measurements: E27, E29 · runs/round2_v1 · renders via Blender from the source GLB</span>
+</footer>
+
+</div>
+
+</body>
+</html>

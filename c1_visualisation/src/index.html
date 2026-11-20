@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhysTrace C1 · Rigid diffusion gallery</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🎞</text></svg>">
+<style>
+:root { --paper:#eef0e6; --ink:#17241f; --muted:#657168; --line:#c7cdc0; --green:#153f33; --amber:#f4b942; --fail:#b4472c; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--paper); color:var(--ink); font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Helvetica Neue",sans-serif; }
+.wrap { max-width:1660px; margin:0 auto; padding:0 24px 40px; }
+.masthead { display:flex; flex-wrap:wrap; gap:20px; align-items:flex-end; justify-content:space-between; padding:30px 0 20px; border-bottom:1px solid var(--ink); }
+.eyebrow { margin:0 0 8px; font:700 10px/1 ui-monospace,"Courier New",monospace; letter-spacing:.16em; color:var(--muted); }
+h1 { margin:0 0 8px; font-size:30px; letter-spacing:-.01em; }
+.lede { margin:0; max-width:60ch; color:var(--muted); }
+.status { text-align:right; font:10px/1.6 ui-monospace,"Courier New",monospace; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+.status strong { display:block; font-size:15px; letter-spacing:.04em; color:var(--ink); }
+.controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:18px; align-items:end; padding:20px 0; border-bottom:1px solid var(--line); }
+label.field { display:block; }
+.field > span, legend { display:block; margin:0 0 8px; font:700 10px/1 ui-monospace,"Courier New",monospace; letter-spacing:.14em; text-transform:uppercase; }
+select { width:100%; border:1px solid #aeb8aa; background:#fafbf3; padding:10px; color:var(--ink); font:inherit; font-size:13px; }
+fieldset { min-width:0; border:0; padding:0; margin:0; }
+.seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:6px; }
+.seg button, .actions button { border:1px solid var(--line); background:transparent; padding:10px 8px; color:var(--ink); font:700 11px ui-monospace,"Courier New",monospace; text-transform:uppercase; letter-spacing:.06em; cursor:pointer; }
+.seg button[aria-pressed="true"] { background:var(--green); border-color:var(--green); color:#f3f6ef; }
+.actions { display:flex; gap:6px; }
+.actions .primary { background:var(--green); border-color:var(--green); color:#f3f6ef; }
+.hint { margin:6px 0 0; font:10px ui-monospace,"Courier New",monospace; color:var(--muted); }
+.object { display:grid; grid-template-columns:minmax(320px,1.05fr) minmax(260px,.85fr) minmax(240px,.8fr); gap:24px; padding:22px 0; border-bottom:1px solid var(--line); }
+.views { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.views figure { margin:0; }
+.views img { display:block; width:100%; aspect-ratio:1/1; object-fit:cover; background:#e6e9dd; border:1px solid var(--line); }
+.views figcaption { margin-top:4px; font:9px ui-monospace,"Courier New",monospace; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); text-align:center; }
+.about h2 { margin:0 0 6px; font-size:17px; }
+.about p { margin:0 0 10px; color:var(--muted); font-size:13px; }
+.facts { margin:0; display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font:11px ui-monospace,"Courier New",monospace; }
+.facts dt { color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-size:9px; align-self:center; }
+.facts dd { margin:0; }
+.errors { border:1px solid var(--line); background:#f6f7ef; padding:12px 14px; }
+.errors h3 { margin:0 0 10px; font:700 9px ui-monospace,"Courier New",monospace; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); }
+.errors div { display:flex; justify-content:space-between; gap:12px; padding:5px 0; border-bottom:1px dotted var(--line); font:11px ui-monospace,"Courier New",monospace; }
+.errors div:last-child { border-bottom:0; }
+.errors b { font-size:13px; }
+.errors small { display:block; margin-top:8px; color:var(--muted); font-size:9px; line-height:1.5; }
+@media (max-width:1000px){ .object { grid-template-columns:1fr; } }
+.wall { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; padding:22px 0; }
+.card { min-width:0; background:#f6f7ef; border:1px solid var(--line); box-shadow:0 10px 26px #1a2b2310; }
+.card.verdict-fail { border-color:var(--fail); box-shadow:0 10px 26px #b4472c1f; }
+.card.verdict-success { border-color:#1d6b4f; }
+.tag.computed { border-color:var(--muted); color:var(--muted); }
+.linkbtn { border:1px solid var(--line); background:transparent; color:var(--muted); padding:2px 7px; font:700 9px ui-monospace,"Courier New",monospace; letter-spacing:.06em; text-transform:uppercase; cursor:pointer; }
+.linkbtn:hover { border-color:var(--ink); color:var(--ink); }
+.card.focused { outline:2px solid var(--green); outline-offset:2px; }
+.card > header { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; border-bottom:1px solid var(--line); font:10px ui-monospace,"Courier New",monospace; text-transform:uppercase; letter-spacing:.07em; }
+.card > header b { font-size:11px; }
+.tags { display:flex; gap:5px; flex-wrap:wrap; }
+.tag { border:1px solid var(--fail); color:#8f3620; padding:2px 6px; font:700 9px ui-monospace,"Courier New",monospace; }
+.pair { display:grid; grid-template-columns:1fr 1fr; }
+.pane { min-width:0; border-right:1px solid var(--line); }
+.pane:last-child { border-right:0; }
+.pane h4 { margin:0; padding:8px 11px; font:700 12px/1.3 ui-monospace,"Courier New",monospace; letter-spacing:.07em; text-transform:uppercase; color:var(--ink); background:#eff1e7; border-bottom:1px solid var(--line); }
+video, .pane img { display:block; width:100%; aspect-ratio:1/1; background:#101a16; object-fit:contain; }
+.card > footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 12px; border-top:1px solid var(--line); font:9px ui-monospace,"Courier New",monospace; color:var(--muted); }
+.card > footer code { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.empty, .loading { padding:60px 0; text-align:center; color:var(--muted); }
+footer.foot { display:flex; flex-wrap:wrap; gap:16px; justify-content:space-between; padding:16px 0; border-top:1px solid var(--ink); font:10px ui-monospace,"Courier New",monospace; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); }
+dialog { border:1px solid var(--ink); background:var(--paper); padding:0; max-width:min(94vw,760px); }
+dialog img { display:block; width:100%; height:auto; }
+dialog .bar { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--line); font:10px ui-monospace,"Courier New",monospace; }
+dialog button { border:1px solid var(--ink); background:transparent; padding:6px 12px; cursor:pointer; font:inherit; }
+@media (max-width:900px){ .wall { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="masthead">
+    <div>
+      <p class="eyebrow">PHYSTRACE · DINO MECHANICS MEMORY · B4 + C1 RIGID DIFFUSION</p>
+      <h1>PhysTrace C1</h1>
+      <p class="lede">C1 rigid-diffusion predictions traced against the solver. Four rollouts per object, each selected from 16 generated futures by soft-support physics consensus. Prediction and ground truth share one camera for frame-by-frame comparison.</p>
+    </div>
+    <div class="status"><span id="scope">—</span><strong id="count">—</strong>
+      <p style="margin:10px 0 0">16 samples · C1 soft-support selector · no oracle future</p></div>
+  </header>
+
+  <section class="controls">
+    <label class="field"><span>Split</span><select id="split"></select></label>
+    <label class="field"><span>Object</span><select id="object"></select><p class="hint" id="objecthint"></p></label>
+    <fieldset><legend>Boundary</legend><div class="seg" id="boundary"></div></fieldset>
+    <fieldset><legend>Prediction view</legend><div class="seg" id="cloud">
+      <button data-v="mesh" aria-pressed="true">Mesh only</button>
+      <button data-v="points" aria-pressed="false">Point cloud</button>
+    </div><p class="hint">Ground truth is always mesh</p></fieldset>
+  </section>
+
+  <section class="object" id="object-panel" hidden></section>
+  <section class="wall" id="wall" aria-live="polite"></section>
+  <footer class="foot"><span id="foot-left"></span><span id="foot-mid"></span><span id="foot-right"></span></footer>
+</div>
+
+<dialog id="zoom"><img alt="First frame with the applied impulse annotated"><div class="bar"><span id="zoomcap"></span><button onclick="document.getElementById('zoom').close()">Close</button></div></dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { data:null, objects:[], index:0, boundary:"floor", cloud:"mesh", wantPlaying:true, focus:null };
+
+// Deep links: ?uid=5072de46&boundary=floor&rollout=2&view=points
+// A UID prefix is enough, so a link stays short in a report. The hash form is
+// accepted too, for hosts that strip query strings.
+function readUrl() {
+  const raw = location.search || location.hash.replace(/^#\??/, "?");
+  const query = new URLSearchParams(raw);
+  const rollout = query.get("rollout");
+  return {
+    uid: query.get("uid") || query.get("object"),
+    boundary: query.get("boundary"),
+    rollout: rollout === null || rollout === "" ? null : Number(rollout),
+    view: query.get("view"),
+  };
+}
+
+function writeUrl(replace = true) {
+  const object = state.objects[state.index];
+  if (!object) return;
+  const query = new URLSearchParams();
+  query.set("uid", object.uid.slice(0, 8));
+  query.set("boundary", state.boundary);
+  query.set("view", state.cloud);
+  if (state.focus !== null) query.set("rollout", String(state.focus));
+  const url = `${location.pathname}?${query}`;
+  if (replace) history.replaceState(null, "", url); else history.pushState(null, "", url);
+  return new URL(url, location.href).href;
+}
+
+function option(select, value, label) {
+  const el = document.createElement("option");
+  el.value = value; el.textContent = label; select.appendChild(el);
+}
+
+function filtered() {
+  const split = $("split").value;
+  return state.data.objects.filter((o) => split === "all" || o.split === split);
+}
+
+function boundariesOf(object) {
+  return ["floor", "box"].filter((b) => (object.environments[b] || []).length === 4);
+}
+
+function videos() { return [...document.querySelectorAll("video")]; }
+function stopAll() { videos().forEach((v) => { if (!v.paused) v.pause(); }); }
+function playAll() { videos().forEach((v) => { if (v.paused) v.play().catch(() => {}); }); }
+
+// Browsers stop a muted autoplaying video once it scrolls out of view and emit
+// a pause event for it. Without this test that throttle looked like the viewer
+// pressing pause, and stopAll() then halted the whole wall -- which is why the
+// lower two cards appeared never to start.
+function onScreen(el) {
+  const box = el.getBoundingClientRect();
+  return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+}
+
+// The wall loops on its own. Pressing play or pause on any one video drives the
+// whole set, and scrubbing one brings the others to the same frame, so
+// prediction and solver are always being compared at the same instant.
+function sync(source, kind) {
+  if (kind === "pause") {
+    if (!onScreen(source)) return;
+    state.wantPlaying = false;
+    return stopAll();
+  }
+  if (kind === "play") {
+    state.wantPlaying = true;
+    return playAll();
+  }
+  videos().forEach((v) => {
+    if (v !== source && Math.abs(v.currentTime - source.currentTime) > 0.08) v.currentTime = source.currentTime;
+  });
+}
+
+// Resume and re-align a card as it scrolls back into view.
+const watcher = new IntersectionObserver((entries) => {
+  if (!state.wantPlaying) return;
+  const reference = videos().find((v) => !v.paused);
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const video = entry.target;
+    if (reference && Math.abs(video.currentTime - reference.currentTime) > 0.08) video.currentTime = reference.currentTime;
+    if (video.paused) video.play().catch(() => {});
+  }
+}, { threshold: 0.15 });
+
+function renderControls() {
+  const splits = [...new Set(state.data.objects.map((o) => o.split))].sort();
+  option($("split"), "all", "All splits"); splits.forEach((s) => option($("split"), s, s.toUpperCase()));
+  $("split").addEventListener("change", () => { state.index = 0; renderObjects(); });
+  $("object").addEventListener("change", (e) => { state.index = Number(e.target.value); state.focus = null; renderWall(); });
+  $("cloud").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    state.cloud = b.dataset.v;
+    [...$("cloud").children].forEach((c) => c.setAttribute("aria-pressed", String(c === b)));
+    renderWall();
+  });
+}
+
+function renderObjects() {
+  const current = state.objects[state.index] || state.data.objects[state.index];
+  state.objects = filtered();
+  const select = $("object");
+  select.innerHTML = "";
+  state.objects.forEach((o, i) => option(select, i, `${o.split.toUpperCase()} · ${o.family.toUpperCase()} · ${o.name ? o.name.slice(0, 26) + " · " : ""}${o.uid.slice(0, 8)}`));
+  const kept = current ? state.objects.findIndex((o) => o.uid === current.uid && o.split === current.split) : -1;
+  state.index = kept !== -1 ? kept : Math.min(state.index, Math.max(state.objects.length - 1, 0));
+  select.value = String(state.index);
+  $("objecthint").textContent = `${state.objects.length} of ${state.data.objects.length} objects`;
+  renderWall();
+}
+
+function number(value, digits, suffix = "") {
+  return value === undefined || value === null ? "—" : value.toFixed(digits) + suffix;
+}
+
+function renderObjectPanel(object) {
+  const panel = $("object-panel");
+  if (!object) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const physics = object.physics || {};
+  const error = object.error || {};
+  const shots = Object.values(object.environments).flat();
+  const views = (object.views || []).map((v) =>
+    `<figure><img src="${v.src}" alt="${v.view} view of the object" loading="lazy"><figcaption>${v.view}</figcaption></figure>`).join("");
+  panel.innerHTML = `
+    <div><div class="views">${views || '<p class="hint">no views bundled</p>'}</div></div>
+    <div class="about">
+      <h2>${object.name || (object.materialCategories || []).join(", ") || object.family + " object"}</h2>
+      <p>${object.summary || "No description recorded for this object."}</p>
+      <dl class="facts">
+        <dt>UID</dt><dd>${object.uid}</dd>
+        <dt>Split</dt><dd>${object.split} · ${object.family}</dd>
+        <dt>Material</dt><dd>${(object.materialTypes || []).join(", ") || "—"}${physics.category ? ` · ${physics.category}` : ""}</dd>
+        <dt>Solver model</dt><dd>${physics.model || "—"}</dd>
+        <dt>Young's E</dt><dd>${physics.youngsModulus ? Number(physics.youngsModulus).toExponential(2) + " Pa" : "—"}</dd>
+        <dt>Poisson</dt><dd>${physics.poissonRatio ?? "—"}</dd>
+        <dt>Density</dt><dd>${physics.density ? physics.density + " kg/m³" : "—"}</dd>
+        <dt>Friction</dt><dd>${physics.friction ?? "—"}</dd>
+        <dt>Solver</dt><dd>${object.solverRoute || "—"}</dd>
+        <dt>Rollouts</dt><dd>${shots.length} · ${object.frames ?? "—"} frames · ${object.durationSeconds ?? "—"} s</dd>
+      </dl>
+    </div>
+    <div class="errors">
+      <h3>C1 error · median over ${shots.length} rollouts</h3>
+      <div><span>Point RMSE</span><b>${number(error.pointRmseMedian, 4, " m")}</b></div>
+      <div><span>COM RMSE</span><b>${number(error.comRmseMedian, 4, " m")}</b></div>
+      <div><span>Rotation error</span><b>${number(error.rotationErrorMedian, 2, "°")}</b></div>
+      <small>Post-hoc errors are against the solver rollout. They are never used by C1 selection.</small>
+    </div>`;
+}
+
+function focusCard(rollout) {
+  const cards = [...document.querySelectorAll(".card")];
+  const card = cards[rollout];
+  if (!card) return;
+  cards.forEach((c) => c.classList.remove("focused"));
+  card.classList.add("focused");
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function renderWall() {
+  const wall = $("wall");
+  const object = state.objects[state.index];
+  renderObjectPanel(object);
+  wall.innerHTML = "";
+  if (!object) {
+    wall.innerHTML = '<p class="empty">No object matches these filters.</p>';
+    $("scope").textContent = "—"; $("count").textContent = "0 OBJECTS";
+    return;
+  }
+  const available = boundariesOf(object);
+  if (!available.includes(state.boundary)) state.boundary = available[0];
+  const seg = $("boundary");
+  seg.innerHTML = "";
+  for (const b of available) {
+    const button = document.createElement("button");
+    button.textContent = b === "floor" ? "Floor" : "Box";
+    button.setAttribute("aria-pressed", String(b === state.boundary));
+    button.addEventListener("click", () => { state.boundary = b; state.focus = null; stopAll(); renderWall(); });
+    seg.appendChild(button);
+  }
+  $("scope").textContent = `${object.family.toUpperCase()} · ${object.split.toUpperCase()} · ${state.boundary.toUpperCase()}`;
+  $("count").textContent = `${object.uid.slice(0, 12)}…`;
+
+  for (const shot of object.environments[state.boundary]) {
+    const card = document.createElement("article");
+    card.className = "card";
+    const predictionSource = state.cloud === "points" ? shot.predPoints : shot.predMesh;
+    card.innerHTML = `
+      <header><b>ROLLOUT ${shot.rollout}</b><div class="tags"><span>C1 · ${shot.selectionMode.replaceAll("_", " ")}</span><button class="linkbtn" data-link="${shot.rollout}" title="Copy a direct link to this rollout">Link</button></div></header>
+      <div class="pair">
+        <div class="pane"><h4>Frame 0 · applied impulse</h4>
+          <img src="${shot.force}" alt="First frame with the impulse arrow and world axes" loading="lazy"></div>
+        <div class="pane"><h4>Reconstruction error</h4>
+          <div style="padding:12px 10px;font:11px ui-monospace,monospace;line-height:1.85">
+            <div>point RMSE <b>${number(shot.pointRmse, 4)} m</b></div>
+            <div>COM RMSE <b>${number(shot.comRmse, 4)} m</b></div>
+            <div>rotation <b>${number(shot.rotationError, 2)}°</b></div>
+            <div style="color:var(--muted);margin-top:6px">click the frame to enlarge</div>
+          </div></div>
+      </div>
+      <div class="pair">
+        <div class="pane"><h4>C1 prediction · ${state.cloud === "points" ? "point cloud" : "mesh"}</h4>
+          <video src="${predictionSource}" muted loop autoplay playsinline preload="auto" controls></video></div>
+        <div class="pane" data-pane="gt"><h4>Ground truth · solver</h4>
+          <video src="${shot.gtMesh}" muted loop autoplay playsinline preload="auto" controls></video></div>
+      </div>
+      <footer><code>${object.uid}</code><span>${shot.physicsValid ? "physics valid" : "fallback"} · support margin ${number(-shot.supportMargin, 3)} r</span></footer>`;
+    if (!shot.gtMesh) {
+      card.querySelector('[data-pane="gt"]').innerHTML =
+        '<h4>Ground truth · solver</h4><p class="empty" style="padding:30px 10px;font-size:11px">not rendered</p>';
+    }
+    wall.appendChild(card);
+    card.querySelector("img").addEventListener("click", (e) => {
+      $("zoom").querySelector("img").src = e.target.src;
+      $("zoomcap").textContent = `${object.uid} · ${state.boundary} · rollout ${shot.rollout}`;
+      $("zoom").showModal();
+    });
+  }
+  if (state.focus !== null) {
+    const card = wall.children[state.focus];
+    if (card) card.classList.add("focused");
+  }
+  writeUrl();
+  wall.querySelectorAll("[data-link]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      state.focus = Number(button.dataset.link);
+      const href = writeUrl();
+      try { await navigator.clipboard.writeText(href); button.textContent = "Copied"; }
+      catch { button.textContent = "See address bar"; }
+      setTimeout(() => { button.textContent = "Link"; }, 1600);
+    });
+  });
+  videos().forEach((v) => {
+    v.addEventListener("play", () => sync(v, "play"));
+    v.addEventListener("pause", () => sync(v, "pause"));
+    v.addEventListener("seeked", () => sync(v, "seek"));
+    watcher.observe(v);
+  });
+  if (state.wantPlaying) playAll();
+}
+
+fetch("catalog.json", { cache: "no-cache" })
+  .then((r) => r.ok ? r.json() : Promise.reject(new Error("catalog.json is missing")))
+  .then((data) => {
+    state.data = data;
+    renderControls();
+    const wanted = readUrl();
+    if (wanted.view === "points" || wanted.view === "mesh") {
+      state.cloud = wanted.view;
+      [...$("cloud").children].forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.v === state.cloud)));
+    }
+    if (wanted.boundary === "floor" || wanted.boundary === "box") state.boundary = wanted.boundary;
+    if (wanted.rollout !== null && wanted.rollout >= 0 && wanted.rollout < 4) state.focus = wanted.rollout;
+    if (wanted.uid) {
+      // Filters stay on "all" for a deep link, so the target is always reachable.
+      const target = data.objects.findIndex((o) => o.uid.startsWith(wanted.uid));
+      if (target === -1) {
+        $("wall").innerHTML = `<p class="empty">No object matches uid ${wanted.uid}.</p>`;
+        return;
+      }
+      state.index = target;
+    }
+    renderObjects();
+    if (state.focus !== null) focusCard(state.focus);
+    $("foot-left").textContent = `${data.counts.objects} objects · ${data.counts.rollouts} rollouts`;
+    $("foot-mid").textContent = `${data.model} · ${data.selectionPolicy}`;
+    $("foot-right").textContent = `built ${data.generated.slice(0, 10)}`;
+  })
+  .catch((error) => { $("wall").innerHTML = `<p class="empty">${error.message}</p>`; });
+</script>
+</body>
+</html>

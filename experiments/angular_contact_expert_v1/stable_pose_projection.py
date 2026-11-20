@@ -260,3 +260,30 @@ def project_to_stable_pose(
         position=out_position, com=out_com, rotation=out_rotation,
         applied=applied, tip_degrees=tip_size, first_rest_frame=first,
     )
+
+
+def trajectory_margin(
+    position: Tensor, com: Tensor, radius: Tensor, point_mask: Tensor,
+    boundary_point: Tensor, boundary_normal: Tensor, boundary_mask: Tensor,
+) -> Tensor:
+    """Exact hull margin per frame, for reporting. [B, T], negative = stable.
+
+    Uses the same criterion the projection optimises, rather than the
+    centroid-offset surrogate that made balancing on a point look good.
+    """
+    normal = F.normalize(boundary_normal, dim=-1, eps=1e-8)
+    plane, _ = _dominant_plane(
+        position[:, 0], point_mask, boundary_point, normal, boundary_mask,
+    )
+    plane_np = plane.detach().cpu().numpy()
+    position_np = position.detach().cpu().numpy()
+    com_np = com.detach().cpu().numpy()
+    mask_np = point_mask.detach().cpu().numpy().astype(bool)
+    out = torch.empty(position.shape[:2], device=position.device, dtype=position.dtype)
+    for b in range(position.shape[0]):
+        radius_b = float(radius[b])
+        for t in range(position.shape[1]):
+            out[b, t] = frame_margin(
+                position_np[b, t], com_np[b, t], mask_np[b], plane_np[b], radius_b,
+            )[0]
+    return out

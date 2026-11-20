@@ -1,0 +1,5 @@
+artifacts/
+renders/
+dist/
+.render_cache/
+.server-*

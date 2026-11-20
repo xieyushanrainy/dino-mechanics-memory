@@ -137,3 +137,7 @@ def test_experiment_has_a_non_deployed_checkpoint_contract():
         _model().contract_version
         != "v5_generic_boundary_kabsch_physical_v1"
     )
+
+
+def test_two_pass_node_encoder_does_not_consume_point_mask_as_a_feature():
+    assert _model().initial_node[0].in_features == 20

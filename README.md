@@ -1,63 +1,136 @@
 # DINO Mechanics Memory
 
-Standalone implementation of the selected material-routed causal motion path
-and successful causal multi-bounce Memory-first deformation v4.
+DINO Mechanics Memory predicts the future 3D motion and deformation of an
+object from its first two observed frames. The task is multimodal: the same
+sparse observation can lead to different rotations, contact events, resting
+faces and deformation patterns.
 
-## Final architecture v4
+The repository contains a deterministic regression model and a generative
+diffusion model:
 
-The supported pre-deformation path is:
+| Approach | Prediction | Visualisation |
+|---|---|---|
+| **Regression** | One material-conditioned rigid/soft future | [PhysTrace regression gallery](https://phystrace.pages.dev/) |
+| **Diffusion — E15d** | Multiple rigid/soft futures with learned contact mechanics | [Rigid diffusion gallery](https://phystrace-c1-rigid.xieyushanrainy.chatgpt.site/) |
 
-1. frozen shared global physical trunk;
-2. frozen object-level DINO-only v3 material gate;
-3. frozen V3 linear contact correction for confident rigid objects;
-4. frozen-global pass-through for soft or uncertain objects.
+## Architecture
 
-There is no deployed angular corrector and no learned soft expert. The causal
-interaction and deformation layers are trained from random initialization on
-the routed soft path. The selected checkpoint detects successive routed-COM
-bounces, scales each deformation lobe by its relative apex-to-contact drop and
-resets the deterministic phase clock for every contact. It retains inward
-compression, outward restoration velocity, conditional terminal restoration,
-a no-expansion cap and a one-sided no-down top constraint. See
-[`docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`](docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md).
+```mermaid
+flowchart LR
+    O[First two observations] --> V[DINO appearance features]
+    O --> P[Object point cloud and boundary planes]
+    V --> G[Boundary-aware GNN trunk]
+    P --> G
 
-Selected deformation artifact and launcher:
+    G --> R{Regression route}
+    R --> M[Material router]
+    M --> RR[Rigid path correction]
+    M --> RS[Soft deformation memory]
+    RR --> RO[One COM, rotation and deformation future]
+    RS --> RO
+
+    G --> D{Diffusion route: E15d}
+    V --> D
+    P --> D
+    D --> J[Joint denoiser: path, contact, deformation and wrench]
+    J --> Q[Surface-pressure and mechanics feedback]
+    Q --> S[Sampled COM, rotation and per-point deformation futures]
+```
+
+### Regression approach
+
+The regression model encodes observed geometry, appearance and boundary
+relations with a shared GNN trunk. A DINO-conditioned material router then
+selects the appropriate motion path:
+
+1. the rigid branch refines the trunk's COM and rotation trajectory around
+   contact and settling;
+2. the soft branch uses a causal multi-bounce memory representation to predict
+   material-dependent deformation and restoration; and
+3. the two branches produce one complete future trajectory for the object.
+
+Architecture and implementation:
+
+- [regression architecture](docs/MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md);
+- [material router and rigid path](src/dino_mechanics_memory/material_routed_contact.py);
+- [memory-based deformation module](src/dino_mechanics_memory/memory.py);
+- [training stages and losses](src/dino_mechanics_memory/training.py);
+- [selected training launcher](scripts/train_material_routed_deformation_multibounce_v4.csh).
+
+Selected checkpoint:
 
 ```text
 runs/material_routed_deformation_directional_mvp_v4_multibounce/seed42/best.pt
-scripts/train_material_routed_deformation_multibounce_v4.csh
 ```
 
-## Dataset
+### Diffusion approach — E15d
 
-The frozen floor/box data contract, exclusions, split rules and audit outputs
-are documented in
-[`docs/RIGID_MULTIBOUNDARY_DATASET_V2.md`](docs/RIGID_MULTIBOUNDARY_DATASET_V2.md).
-The sealed test split must not be loaded during training, calibration,
-debugging or checkpoint selection.
+E15d models the range of plausible futures. It combines the boundary-aware
+C1/B4 rigid path foundation with the DINO-conditioned E1b path prior, then
+jointly denoises four synchronized sequences:
 
-## Supported launchers
+1. COM translation and object rotation;
+2. contact activation, contact position and contact normal;
+3. a compact deformation trajectory; and
+4. contact-patch shape, pressure and impulse.
 
-```csh
-# Train/resume the V3 linear-only rigid expert (seed 42 by default).
-csh -f scripts/train_final_rigid_linear_v2.csh [dataset_root] [42|123|all]
+At each denoising step, the predicted pose transforms the canonical object
+surface. A learned surface-pressure decoder estimates how contact force is
+distributed across those points. The resulting contact centre, spread,
+impulse and torque feed back into the path, while a multiscale point graph
+decodes the final per-point deformation. Repeated sampling produces different
+physically plausible motion and resting-pose candidates.
 
-# Train/resume the DINO-only gate and validate the routed path.
-csh -f scripts/train_final_material_router_v2.csh [dataset_root]
+Architecture and implementation:
+
+- [selected E15d architecture](docs/FINAL_DIFFUSION_ARCHITECTURE_V1.md);
+- [E15 experiment and validation record](docs/DINO_SOFT_DIFFUSION_E15_DYNAMIC_PRESSURE.md);
+- [active diffusion package](experiments/dino_soft_diffusion_v1/README.md);
+- [joint diffusion training and evaluation](experiments/dino_soft_diffusion_v1/train_patch_wrench_generation.py);
+- [pressure decoder and mechanics feedback](experiments/dino_soft_diffusion_v1/patch_wrench_generation.py);
+- [contact and deformation graph](experiments/dino_soft_diffusion_v1/graph_model.py).
+
+Selected checkpoint:
+
+```text
+runs/dino_soft_diffusion_v1/E15d_generated_rollin_best.pt
 ```
 
-Both launchers preserve the frozen global checkpoint and resume from atomic
-stage state. Dataset preparation and audit scripts remain in `scripts/`.
+The current E15d mixed rigid/soft model is trained on floor interactions. The
+rigid C1/B4 model additionally covers floor and box scenes, as shown in the
+rigid diffusion gallery.
+
+## Dataset and visualisation
+
+The dataset and original visualisation script used by this project were
+provided by our collaborator [Robert Wang](https://github.com/wangzican).
+Dataset files are kept outside version control and must not be committed to
+this repository. Please reach out to Robert if you need access to the data.
+
+Dataset structure, exclusions and split rules are described in the
+[dataset contract](docs/RIGID_MULTIBOUNDARY_DATASET_V2.md). The local rollout
+viewer and rendering workflow are documented in
+[visualisation/LOCAL_ROLLOUT_VIEWER.md](visualisation/LOCAL_ROLLOUT_VIEWER.md).
+
+## Repository map
+
+- [`src/dino_mechanics_memory/`](src/dino_mechanics_memory/): shared model,
+  geometry, losses and data utilities.
+- [`experiments/dino_soft_diffusion_v1/`](experiments/dino_soft_diffusion_v1/):
+  selected E15d diffusion implementation.
+- [`scripts/`](scripts/): regression training, evaluation and rendering entry
+  points.
+- [`visualisation/`](visualisation/): local rollout viewer and website.
+- [`docs/README.md`](docs/README.md): documentation entry point.
+- [`docs/EXPERIMENT_INDEX.md`](docs/EXPERIMENT_INDEX.md): selected results and
+  experiment history.
+- [`archive/experimental_code/`](archive/experimental_code/): archived
+  research code.
 
 ## Environment and verification
 
-```csh
+```bash
 csh -f scripts/create_lab_venv.csh
-setenv PYTHONPATH src:scripts
-python -m dino_mechanics_memory.cli audit data/manifests/rigid_multiboundary_v2.json
+export PYTHONPATH=src:scripts:.
 python -m pytest -q
 ```
-
-Historical experiment documents live in `docs/archive/`; their inactive
-launchers/evaluators are in `archive/experimental_code/scripts/`. Run artifacts
-are retained as research evidence, not alternative production dependencies.

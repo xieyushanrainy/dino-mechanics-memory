@@ -28,8 +28,7 @@ from dino_mechanics_memory.staging import freeze
 from dino_mechanics_memory.training import build_shared_modules, load_v5_stage
 from dino_mechanics_memory.unified_contact_corrector import UnifiedSE3ContactCorrectorV3
 
-from .stability import support_margin
-from .stable_pose_projection import project_to_stable_pose
+from .stable_pose_projection import project_to_stable_pose, trajectory_margin
 
 
 def selected_batch(source, uid: str, rollout: int, environment: str | None) -> dict:
@@ -123,16 +122,13 @@ def main() -> None:
                 batch["input_mask"], boundaries["boundary_point"],
                 boundaries["boundary_normal"], boundaries["boundary_mask"],
             )
-            before, _ = support_margin(
-                out.position, out.com, batch["input_mask"], radius,
+            margin_of = lambda position, com: trajectory_margin(
+                position, com, radius, batch["input_mask"],
                 boundaries["boundary_point"], boundaries["boundary_normal"],
                 boundaries["boundary_mask"],
             )
-            after, _ = support_margin(
-                projected.position, projected.com, batch["input_mask"], radius,
-                boundaries["boundary_point"], boundaries["boundary_normal"],
-                boundaries["boundary_mask"],
-            )
+            before = margin_of(out.position, out.com)
+            after = margin_of(projected.position, projected.com)
             dt = float(batch["dt"][0].cpu())
             active = np.broadcast_to(
                 batch["input_mask"][0].cpu().numpy(),
@@ -159,6 +155,16 @@ def main() -> None:
                 {**common, "stable_pose_projection": True,
                  "tip_degrees": float(projected.tip_degrees[0]),
                  "first_rest_frame": start},
+            )
+            write_npz(
+                folder / "ground_truth.npz",
+                batch["target"][0][None].cpu().numpy().astype(np.float32),
+                np.broadcast_to(
+                    batch["target_mask"][0].cpu().numpy(),
+                    batch["target"].shape[:3],
+                ).copy(),
+                dt,
+                {**common, "source": "solver ground truth"},
             )
             last = slice(max(out.position.shape[1] - 10, 0), None)
             row = {

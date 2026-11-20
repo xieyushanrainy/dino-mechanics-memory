@@ -10,6 +10,11 @@ learned soft experts, geometry/physical rigidity gates, superseded
 material-routed deformation v1-v3 launchers, and the non-selected v4
 incremental-GT ablation. Checkpoints and datasets were not deleted.
 
+`dino_soft_diffusion_v1/` contains superseded mixed-diffusion entry points and
+the rejected E16 consolidation. The selected E15d implementation and all
+shared modules it imports remain active under
+`../../experiments/dino_soft_diffusion_v1/`.
+
 The old two-stage deformation curriculum launcher is retained here only for
 provenance. The supported Stage-1-only reproduction path is
 `../../scripts/train_deformation_stage1.csh`.

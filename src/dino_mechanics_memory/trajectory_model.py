@@ -93,7 +93,7 @@ class FullTrajectorySurrogate(nn.Module):
         self.object_condition = nn.Sequential(
             nn.Linear(dino_embed_dim * 2 + 1, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim)
         )
-        self.initial_node = nn.Sequential(nn.Linear(22, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim))
+        self.initial_node = nn.Sequential(nn.Linear(20, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim))
         self.initial_graph = nn.ModuleList(GraphLayer(hidden_dim, edge_dim=11) for _ in range(2))
         self.time_projection = nn.Sequential(nn.Linear(32, 32), nn.SiLU(), nn.Linear(32, 32))
         self.token = nn.Sequential(nn.Linear(hidden_dim + 3 + 3 + 1 + 32, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, hidden_dim))
@@ -179,8 +179,6 @@ class FullTrajectorySurrogate(nn.Module):
                 x1 - centre[:, None],
                 x0,
                 x1 - x0,
-                input_mask[..., None],
-                input_mask[..., None],
                 conditions,
             ),
             dim=-1,

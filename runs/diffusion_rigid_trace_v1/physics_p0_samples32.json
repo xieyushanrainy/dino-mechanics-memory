@@ -1,0 +1,20 @@
+{
+  "probe": "diffusion_physics_evaluation_v1",
+  "samples": 32,
+  "validation_episodes": 208,
+  "sealed_test_used": false,
+  "metrics": {
+    "best_rotation": 25.509311153338505,
+    "committed_rotation": 56.528574870182915,
+    "com_rmse": 0.2455480773575031,
+    "spread": 74.12825789818397,
+    "spike": 0.009615384615384616,
+    "invalid_path_fraction": 0.9054987980769231,
+    "max_penetration": 0.2594076948097119,
+    "false_floating": 0.2552090080884787,
+    "rest_speed": 0.010827468546967093,
+    "episode_has_valid_sample": 0.6153846153846154,
+    "physics_selected_rotation": 47.98705697059631,
+    "physics_selected_invalid": 0.4230769230769231
+  }
+}

@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The published artifact host supplies this head and reset; reproduced here so the
+     standalone file renders identically with no server and no artifact service. -->
+<style>
+  :root{color-scheme:light dark}
+  body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  img{max-width:100%}
+  [hidden]{display:none!important}
+</style>
+<title>Why Falling Objects Land Wrong</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#F7F7F5; --surface:#FFFFFF; --sunk:#EFEFEB; --raise:#FCFCFB;
+  --ink:#191A18; --ink-soft:#5A5C58; --ink-faint:#8B8D87;
+  --rule:#DCDCD6; --rule-soft:#E9E9E4;
+  --accent:#5C2E4D; --accent-soft:#EFE4EC; --accent-mid:#8A5277;
+  --solved:#0E6B5E; --solved-soft:#DDEDEA;
+  --closed:#A33A2B; --closed-soft:#F6E4E0;
+  --head:#8A6512; --head-soft:#F4EBD6;
+  --disp:"Newsreader",Georgia,"Times New Roman",serif;
+  --body:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#14150F; --surface:#1D1F19; --sunk:#242620; --raise:#222419;
+    --ink:#EDEDE6; --ink-soft:#A8AAA2; --ink-faint:#787A72;
+    --rule:#33362D; --rule-soft:#2A2D25;
+    --accent:#C9A0BC; --accent-soft:#2C1F28; --accent-mid:#B98BAB;
+    --solved:#4FBCA8; --solved-soft:#13261F;
+    --closed:#E08E7C; --closed-soft:#2A1A16;
+    --head:#D9B45C; --head-soft:#28220F;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#14150F; --surface:#1D1F19; --sunk:#242620; --raise:#222419;
+  --ink:#EDEDE6; --ink-soft:#A8AAA2; --ink-faint:#787A72;
+  --rule:#33362D; --rule-soft:#2A2D25;
+  --accent:#C9A0BC; --accent-soft:#2C1F28; --accent-mid:#B98BAB;
+  --solved:#4FBCA8; --solved-soft:#13261F;
+  --closed:#E08E7C; --closed-soft:#2A1A16;
+  --head:#D9B45C; --head-soft:#28220F;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);
+  font-size:17px;line-height:1.68;-webkit-font-smoothing:antialiased}
+.page{max-width:760px;margin:0 auto;padding:0 26px 100px}
+.wide{width:calc(100% + 200px);max-width:none;margin-left:-100px}
+@media(max-width:1040px){.wide{width:100%;margin-left:0}}
+h1,h2,h3{font-family:var(--disp);font-weight:500;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.3rem,6vw,3.6rem);line-height:1.04;letter-spacing:-.018em}
+h2{font-size:1.85rem;line-height:1.18;letter-spacing:-.012em}
+h3{font-size:1.14rem;font-weight:600;font-family:var(--body);letter-spacing:-.004em}
+p{margin:0}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+.kicker{font-family:var(--mono);font-size:.7rem;font-weight:500;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--accent-mid)}
+.deg{font-family:var(--mono);font-weight:500;font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+em.t{font-style:normal;border-bottom:1.5px dotted var(--accent-mid);cursor:help}
+
+header{padding:70px 0 0;display:flex;flex-direction:column;gap:24px}
+.standfirst{font-family:var(--disp);font-size:1.3rem;line-height:1.5;color:var(--ink-soft)}
+.byline{display:flex;flex-wrap:wrap;gap:6px 20px;font-family:var(--mono);
+  font-size:.73rem;color:var(--ink-faint);padding-top:20px;
+  border-top:1px solid var(--rule)}
+
+section{margin-top:68px;display:flex;flex-direction:column;gap:20px}
+section > p + p{margin-top:-4px}
+.sechead{display:flex;flex-direction:column;gap:10px}
+
+/* short version */
+.tldr{background:var(--surface);border:1px solid var(--rule);
+  display:flex;flex-direction:column}
+.tldr-h{font-family:var(--mono);font-size:.69rem;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--ink-faint);padding:16px 24px 0}
+.tldr ol{margin:0;padding:14px 24px 22px 24px;display:flex;flex-direction:column;
+  gap:14px;list-style:none;counter-reset:n}
+/* The marker is positioned, NOT a grid/flex track: a grid container turns every
+   inline child and text run into its own grid item, which shredded this list into
+   one word per line. Keep the li in normal inline flow. */
+.tldr li{counter-increment:n;position:relative;padding-left:42px;font-size:1.02rem}
+.tldr li::before{content:counter(n);position:absolute;left:0;top:0;width:30px;
+  text-align:right;font-family:var(--disp);font-size:1.3rem;
+  color:var(--accent-mid);line-height:1.62}
+.tldr b{font-weight:600}
+
+/* diagram */
+figure{margin:0;display:flex;flex-direction:column;gap:14px}
+.fbox{background:var(--surface);border:1px solid var(--rule);padding:26px 20px 18px;
+  overflow-x:auto}
+figcaption{font-size:.89rem;color:var(--ink-soft);line-height:1.55}
+figcaption b{color:var(--ink);font-weight:600}
+
+/* stat row */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  border:1px solid var(--rule);background:var(--surface)}
+.stat{padding:20px 22px;border-right:1px solid var(--rule-soft);
+  display:flex;flex-direction:column;gap:4px}
+.stat:last-child{border-right:0}
+.stat .n{font-family:var(--disp);font-size:2.3rem;line-height:1;letter-spacing:-.02em;
+  font-variant-numeric:tabular-nums}
+.stat .n.good{color:var(--solved)}
+.stat .n.cap{color:var(--head)}
+.stat .l{font-size:.85rem;color:var(--ink-soft);line-height:1.42}
+.stat .k{font-family:var(--mono);font-size:.64rem;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--ink-faint)}
+
+/* table */
+.scroll{overflow-x:auto;border:1px solid var(--rule);background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:520px;font-size:.93rem}
+th{font-family:var(--mono);font-size:.65rem;font-weight:500;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-faint);text-align:left;
+  padding:12px 18px;background:var(--sunk);border-bottom:1px solid var(--rule);
+  white-space:nowrap}
+td{padding:12px 18px;border-bottom:1px solid var(--rule-soft)}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+tr.pick td{background:var(--solved-soft);font-weight:500}
+tr.pick td:first-child{box-shadow:inset 3px 0 0 var(--solved)}
+
+/* ruled-out list */
+.ruled{display:flex;flex-direction:column;gap:0;border:1px solid var(--rule);
+  background:var(--surface)}
+.ruled div{padding:14px 20px;border-bottom:1px solid var(--rule-soft);
+  display:grid;grid-template-columns:1fr auto;gap:8px 18px;align-items:baseline;
+  font-size:.94rem}
+.ruled div:last-child{border-bottom:0}
+.ruled .v{font-family:var(--mono);font-size:.82rem;color:var(--closed);
+  white-space:nowrap;text-align:right}
+
+/* pull quote / key claim */
+.claim{border-left:3px solid var(--accent);padding:4px 0 4px 22px;
+  font-family:var(--disp);font-size:1.3rem;line-height:1.45;color:var(--ink)}
+
+/* callouts */
+.box{border:1px solid var(--rule);background:var(--surface);padding:20px 22px;
+  display:flex;flex-direction:column;gap:9px;border-top:3px solid var(--rule)}
+.box.head{border-top-color:var(--head)}
+.box.solved{border-top-color:var(--solved)}
+.box.next{border-top-color:var(--accent)}
+.box .lbl{font-family:var(--mono);font-size:.66rem;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--ink-faint)}
+.box.head .lbl{color:var(--head)}
+.box.solved .lbl{color:var(--solved)}
+.box.next .lbl{color:var(--accent-mid)}
+.box p{font-size:.96rem;color:var(--ink-soft)}
+.box strong{color:var(--ink);font-weight:600}
+
+/* glossary */
+.terms{display:grid;gap:1px;background:var(--rule);border:1px solid var(--rule)}
+.term{background:var(--surface);padding:15px 20px;display:flex;
+  flex-direction:column;gap:3px}
+.term dt{font-weight:600;font-size:.93rem}
+.term dd{margin:0;font-size:.89rem;color:var(--ink-soft);line-height:1.5}
+dl{margin:0}
+
+footer{margin-top:80px;padding-top:20px;border-top:1px solid var(--rule);
+  display:flex;flex-direction:column;gap:8px;
+  font-family:var(--mono);font-size:.73rem;color:var(--ink-faint)}
+@media (prefers-reduced-motion:no-preference){
+  .fade{animation:rise .5s ease-out both}
+  @keyframes rise{from{opacity:.001;transform:translateY(6px)}to{opacity:1;transform:none}}
+}
+</style>
+</head>
+<body>
+
+<div class="page">
+
+<header>
+  <p class="kicker">PhysTrace · branch update for a new reader</p>
+  <h1>Why falling objects land wrong, and what we fixed</h1>
+  <p class="standfirst">The model predicts where a tumbling object's points go after
+  it is dropped. Its rotation was stuck at the same error for twenty-one experiments.
+  We now know why, and one of the two problems is solved outright.</p>
+  <div class="byline">
+    <span>ys/rotationfixattempt · E1–E31</span>
+    <span>1 Oct 2026</span>
+    <span>No sealed test data used for training or model selection</span>
+  </div>
+</header>
+
+<section>
+  <div class="tldr">
+    <p class="tldr-h">The short version</p>
+    <ol>
+      <li><b>The error was not a bug or a tuning problem.</b> When an object can
+      plausibly land two different ways, a model trained to minimise average error
+      predicts the <em class="t" title="The average of the possible outcomes, which is usually not one of them">mean</em>
+      of those outcomes — and the mean of two valid poses is often a pose that is
+      physically impossible.</li>
+      <li><b>That impossibility is now fixed.</b> Letting the predicted object roll
+      downhill on its own potential energy at the end of the trajectory removes
+      <b>100%</b> of impossible resting poses and <em>improves</em> accuracy slightly.
+      No training, no extra data.</li>
+      <li><b>The remaining error is mostly the physics, not the model.</b> Two
+      near-identical drops in the ground-truth simulator diverge by
+      <span class="deg">16.9°</span> on their own. Roughly half the model's error was
+      never recoverable by any single-answer predictor.</li>
+      <li><b>One concrete lead is open.</b> One component of the rotation — the spin
+      about the vertical axis — holds <span class="deg">16.16°</span> of recoverable
+      error that nothing we bolt onto the current network can reach.</li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">Orientation</p>
+    <h2>What the model is asked to do</h2>
+  </div>
+  <p>An object is dropped and bounces on a floor, sometimes inside a box. The model
+  sees <strong>two frames</strong> of it — enough to establish position and velocity —
+  plus visual features from a pretrained image network, and must predict the 3D
+  position of every point on the object for the next 59 frames, about two seconds.</p>
+  <p>Predicting the object's <em>path</em> through the air was never the hard part;
+  ballistics is easy. The hard part is <strong>rotation</strong>: which way the object
+  is facing at each moment, and especially the orientation it finally comes to rest
+  in. Rotation error is measured as the angle you would have to turn the predicted
+  object by to match the truth, so <span class="deg">0°</span> is perfect and
+  <span class="deg">90°</span> is a quarter-turn out.</p>
+  <p>That number sat at <strong><span class="deg">43–45°</span></strong> no matter what
+  we did. For reference, predicting "it never rotates at all" scores
+  <span class="deg">55°</span>.</p>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">The core finding</p>
+    <h2>The average of two correct answers is a wrong answer</h2>
+  </div>
+  <p>Drop a brick. It might come to rest flat on its large face, or tipped up on its
+  end — both are perfectly ordinary outcomes, and tiny differences in the launch
+  decide which. A model trained to minimise average squared error across the dataset
+  cannot say "either of these". It outputs the single pose that is closest to all the
+  outcomes <em>on average</em>, which sits halfway between them:</p>
+
+  <figure class="wide fade">
+    <div class="fbox">
+      <svg viewBox="0 0 700 212" width="100%" height="212" role="img"
+        aria-label="Three panels. A brick resting flat on the ground, the same brick standing on its end, and the average of those two orientations, which balances the brick on one corner.">
+        <defs>
+          <pattern id="hatch" width="6" height="6" patternTransform="rotate(45)"
+                   patternUnits="userSpaceOnUse">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--closed)"
+                  stroke-width="2.2" opacity="0.5"></line>
+          </pattern>
+        </defs>
+
+        <!-- ground lines -->
+        <g stroke="var(--ink-faint)" stroke-width="1.5">
+          <line x1="22" y1="150" x2="198" y2="150"></line>
+          <line x1="262" y1="150" x2="438" y2="150"></line>
+          <line x1="502" y1="150" x2="678" y2="150"></line>
+        </g>
+
+        <!-- 1. flat -->
+        <rect x="72" y="112" width="76" height="38" fill="var(--accent-soft)"
+              stroke="var(--accent)" stroke-width="2"></rect>
+        <!-- 2. on end -->
+        <rect x="331" y="74" width="38" height="76" fill="var(--accent-soft)"
+              stroke="var(--accent)" stroke-width="2"></rect>
+        <!-- 3. the average: 45 degrees, balanced on a corner -->
+        <rect x="552" y="88.51" width="76" height="38" fill="url(#hatch)"
+              stroke="var(--closed)" stroke-width="2"
+              transform="rotate(45 590 107.51)"></rect>
+        <circle cx="590" cy="150" r="3.6" fill="var(--closed)"></circle>
+
+        <g font-family="IBM Plex Mono, monospace" font-size="11.5"
+           fill="var(--ink-soft)" text-anchor="middle">
+          <text x="110" y="176">outcome A · 0°</text>
+          <text x="350" y="176">outcome B · 90°</text>
+          <text x="590" y="176" fill="var(--closed)" font-weight="600">
+            the mean · 45°</text>
+        </g>
+        <g font-family="IBM Plex Sans, sans-serif" font-size="12"
+           fill="var(--ink-faint)" text-anchor="middle">
+          <text x="110" y="196">rests flat — plausible</text>
+          <text x="350" y="196">rests on end — plausible</text>
+          <text x="590" y="196" fill="var(--closed)">
+            balanced on a corner — impossible</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption><b>Mean collapse.</b> Both outcomes are physically valid. Their
+    average is not: it balances the brick on a single corner, which no real object
+    does. This is simultaneously the cause of the stuck error number
+    <em>and</em> the cause of the visibly impossible resting poses in our
+    renders — one mechanism, two symptoms.</figcaption>
+  </figure>
+
+  <p>We confirmed this four independent ways. The clearest: let the model give
+  <strong>eight</strong> answers instead of one and keep whichever is closest to the
+  truth. Error drops from <span class="deg">42.3°</span> to
+  <span class="deg">30.3°</span> — so the network can represent good answers, it just
+  cannot commit to one. We checked that this was not a statistical artefact of
+  "keep the luckiest of eight guesses" by perturbing a single-answer model eight ways
+  at the same spread: that scores <span class="deg">58°</span>, i.e. random diversity
+  is actively harmful. The real mixture beats that control by
+  <span class="deg">27.7°</span>.</p>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">Result one · solved</p>
+    <h2>Impossible resting poses: gone</h2>
+  </div>
+  <p>Six attempts to <em>teach</em> the network stability all failed the same way:
+  they learned a correction of <span class="deg">0.8–1.8°</span> when about
+  <span class="deg">58°</span> was available, then stopped improving within a few
+  epochs. The reason is structural — escaping a balanced pose requires a large
+  rotation, and every intermediate pose along the way scores worse, so gradient
+  descent will not take the first step.</p>
+  <p>So we stopped trying to learn it. Instead, after the model has made its
+  prediction, we <strong>seat the object on the floor and let it roll downhill on its
+  own centre-of-mass height</strong> — three numbers to optimise, a physical energy
+  landscape whose minima are exactly the poses an object can actually rest in. This
+  is what a real object does.</p>
+
+  <div class="scroll">
+    <table>
+      <thead><tr><th>At the resting frames</th>
+        <th class="n">Impossible poses</th><th class="n">Rotation error</th></tr></thead>
+      <tbody>
+        <tr><td>The model's raw prediction</td><td class="n">69%</td><td class="n">51.53°</td></tr>
+        <tr><td>Previous fix — tip the object about its contact edge</td>
+          <td class="n">57%</td><td class="n">−0.28°</td></tr>
+        <tr><td>Roll downhill on potential energy</td><td class="n">5%</td><td class="n">−1.68°</td></tr>
+        <tr class="pick"><td>…plus a small nudge where it gets stuck</td>
+          <td class="n">0%</td><td class="n">−1.63°</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p style="font-size:.88rem;color:var(--ink-faint)">Error shown as change against the
+  51.53° baseline; negative is better. 104 held-out episodes.</p>
+
+  <div class="box solved">
+    <span class="lbl">Why this matters beyond the number</span>
+    <p>It costs nothing and <strong>improves</strong> accuracy rather than trading
+    against it, because the model's implausible poses are also its wrong poses —
+    rolling the object to where it would actually settle moves it <em>toward</em> the
+    truth. It needs no training and no ground truth, so it works on any prediction the
+    model makes. The honest caveat: it only helps at rest. Applied during the bounce
+    it makes error <strong>worse</strong> by <span class="deg">1.45°</span>, correctly,
+    because mid-bounce the object genuinely is not at an energy minimum.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">Result two · a negative result that is worth having</p>
+    <h2>Half the error was never recoverable</h2>
+  </div>
+  <p>We measured the target's own unpredictability directly, using only ground truth
+  and no model: find pairs of simulated drops whose opening frames are nearly
+  identical, then see how far apart they end up. Physically identical-looking launches
+  diverge by <strong><span class="deg">16.9°</span></strong>.</p>
+  <p class="claim">No predictor that outputs one answer per input can score below
+  that, however good it is. Against a model error of <span class="deg">43–45°</span>,
+  roughly half the apparent gap was never ours to close.</p>
+  <p>The remainder is genuine underfitting, and we eliminated the usual suspects one
+  at a time rather than assuming:</p>
+
+  <div class="ruled">
+    <div><span>Quadrupling model capacity</span><span class="v">never better</span></div>
+    <div><span>Training 112,000 steps</span><span class="v">validation +0.47°</span></div>
+    <div><span>Overfitting a single episode on purpose</span>
+      <span class="v">1.86° — expressive enough</span></div>
+    <div><span>A perfect oracle for when contact happens</span><span class="v">worth 0.9°</span></div>
+    <div><span>Three different ways to parameterise rotation</span><span class="v">all worse</span></div>
+    <div><span>Rotation augmentation</span><span class="v">already equivariant</span></div>
+    <div><span>The pretrained visual features</span><span class="v">no measurable contribution</span></div>
+    <div><span>A generative (flow-matching) head</span><span class="v">33.0° vs the mixture's 30.3°</span></div>
+    <div><span>Letting the network pick which of its answers to commit to</span>
+      <span class="v">0.96× chance</span></div>
+    <div><span>Letting <em>physics</em> pick instead</span>
+      <span class="v">beats chance, loses to averaging</span></div>
+  </div>
+  <p style="font-size:.9rem;color:var(--ink-soft)">That last pair is the sharpest
+  version of the problem. A learned selector performs at chance. A physics-based score
+  — how far each candidate has to roll before it settles — genuinely beats chance for
+  the first time, by <span class="deg">6.9°</span>. It still loses to simply averaging
+  all the answers, because picking one throws the other seven away.</p>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">The open lead</p>
+    <h2>One component of the rotation is worth 16°, and we cannot reach it</h2>
+  </div>
+  <p>A resting orientation splits cleanly into two parts: <strong>tilt</strong>, which
+  face is pointing down, and <strong>heading</strong>, how far the object is spun
+  around the vertical axis. We expected heading to be the unpredictable half —
+  a dropped object's final spin feels arbitrary. It is the opposite.</p>
+
+  <div class="stats">
+    <div class="stat"><span class="k">Heading floor</span><span class="n">4.4°</span>
+      <span class="l">irreducible; tilt's is <span class="deg">15.4°</span></span></div>
+    <div class="stat"><span class="k">Model is above it by</span><span class="n">6.2×</span>
+      <span class="l">tilt is only <span class="deg">2.4×</span> above its own</span></div>
+    <div class="stat"><span class="k">Available</span><span class="n cap">16.16°</span>
+      <span class="l">a perfect heading correction, measured</span></div>
+    <div class="stat"><span class="k">We recovered</span><span class="n">9%</span>
+      <span class="l">of that, at best, across every variant tried</span></div>
+  </div>
+
+  <p>Heading is the <em>more</em> determined of the two and the model fails at it far
+  worse. We know exactly how much is on the table because we measured it with an
+  oracle: correct only the heading, using the true answer, and error falls
+  <span class="deg">16.16°</span>. That is by far the largest single improvement
+  identified anywhere in the project.</p>
+  <p>But nothing we built recovers it. A classifier over heading bins, a continuous
+  circular regressor, three different input representations, seven training budgets —
+  all land in the same <span class="deg">1.2–1.5°</span> band, and the classifier then
+  overfits badly. A control that always predicts the dataset's single most common
+  heading scores <em>exactly</em> the baseline, confirming there is no shortcut being
+  exploited.</p>
+
+  <div class="box head">
+    <span class="lbl">What this localises</span>
+    <p>Heading error is real, large, and provably recoverable — and it is
+    <strong>absent from the network's internal representation</strong>. A head bolted
+    onto a frozen network cannot read out information that is not encoded there. That
+    makes the next step specific rather than hopeful: <strong>train the network itself
+    with a heading-aware objective</strong>, instead of adding another readout. It is
+    the one hypothesis the thirty-one closed experiments do not cover.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">Data</p>
+    <h2>Would a bigger dataset rescue this?</h2>
+  </div>
+  <p>We evaluated Kubric MOVi-C — 1,000 simulated scenes, 6,499 object trajectories,
+  929 distinct scanned objects against our 99, and exact rotation ground truth where
+  ours is derived. It is a better dataset on most axes. It does not solve this
+  problem, for two reasons worth stating plainly:</p>
+  <dl class="terms">
+    <div class="term"><dt>The unpredictability is in the physics, not our data</dt>
+      <dd>The <span class="deg">16.9°</span> spread comes from unobserved friction,
+      restitution and contact geometry. Kubric has the same property — its own authors
+      attribute their multimodality to the same cause.</dd></div>
+    <div class="term"><dt>It has fewer repeats, not more</dt>
+      <dd>Learning <em>how uncertain</em> an outcome is needs the same situation
+      observed several times. Kubric gives a median of 7 scenes per object against our
+      16 rollouts. Fewer.</dd></div>
+    <div class="term"><dt>And 68% of it needs an architecture change</dt>
+      <dd>Its scenes have 3–10 objects that collide with each other; our model handles
+      one object against static surfaces. The collision-free subset is about 1.3× our
+      current data — not a material increase.</dd></div>
+  </dl>
+  <p>Two findings from it are worth carrying forward regardless. Its objects rotate
+  far more (<span class="deg">102°</span> mean, 98% rotate more than
+  <span class="deg">30°</span>), so it is a richer rotation benchmark. And the
+  pretrained visual features score <em>worse</em> there than fourteen hand-computed
+  motion numbers — <span class="deg">37.6°</span> against
+  <span class="deg">34.3°</span> — which independently corroborates dropping them.</p>
+</section>
+
+<section>
+  <div class="sechead">
+    <p class="kicker">Where it stands</p>
+    <h2>Two goals, one met</h2>
+  </div>
+  <div class="box solved">
+    <span class="lbl">Met</span>
+    <p><strong>No physically impossible resting poses.</strong> 69% → 0%, at slightly
+    better accuracy, deterministically and with no training. This can go into the
+    pipeline now.</p>
+  </div>
+  <div class="box next">
+    <span class="lbl">One lead left</span>
+    <p><strong>Lower rotation error.</strong> Train the network with a heading-aware
+    objective, gated first on a small overfitting test — because a previous 112,000-step
+    training run moved validation accuracy by <span class="deg">+0.47°</span>, so this
+    has not generalised before on this data.</p>
+  </div>
+  <p>If that fails, the position still holds and is defensible: the plateau is the
+  conditional mean of a genuinely multi-outcome target, <em>established by measurement
+  across thirty-one experiments rather than assumed</em>, with single-answer selection
+  closed by two independent routes, generative modelling closed, and the heading
+  component bounded from above and below. Twelve of the first twenty-one experiments
+  are negative results and five overturned an earlier conclusion of ours — that record
+  is the contribution, because every failure has a measured mechanism rather than a
+  guess.</p>
+</section>
+
+<footer>
+  <span>PhysTrace · MSc CGVI · branch ys/rotationfixattempt</span>
+  <span>Detailed experiment ledger and dataset spec sheet: the companion page</span>
+  <span>Full write-ups in docs/ — ROUND2_RESULTS_V1, ROTATION_STATE_AND_TO_TRY_V1, ROTATION_FAILURE_CATALOGUE_V1</span>
+</footer>
+
+</div>
+
+</body>
+</html>

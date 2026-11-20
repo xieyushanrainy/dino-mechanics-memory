@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The published artifact host supplies this head and reset; reproduced here so the
+     standalone file renders identically with no server and no artifact service. -->
+<style>
+  :root{color-scheme:light dark}
+  body{margin:0;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  img{max-width:100%}
+  [hidden]{display:none!important}
+</style>
+<title>PhysTrace Rotation Ledger</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chivo:wght@400;700;900&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{
+  --paper:#F2F5F7; --surface:#FFFFFF; --sunk:#E8EDF1;
+  --ink:#121A22; --ink-soft:#566370; --ink-faint:#8795A2;
+  --rule:#D3DCE3; --rule-soft:#E3EAEF;
+  --accent:#2D5F80; --accent-soft:#D9E6EF;
+  --works:#1D6B4C; --works-soft:#DCEDE4;
+  --closed:#9E3A2C; --closed-soft:#F4E2DE;
+  --ceiling:#8F6315; --ceiling-soft:#F6EBD4;
+  --display:"Chivo","Helvetica Neue",Arial,sans-serif;
+  --body:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0E141A; --surface:#161F27; --sunk:#1C2730;
+    --ink:#E6ECF1; --ink-soft:#9FAFBB; --ink-faint:#71828F;
+    --rule:#2A3742; --rule-soft:#222E38;
+    --accent:#79AFD2; --accent-soft:#1D2E3B;
+    --works:#58B98C; --works-soft:#15291F;
+    --closed:#DD8673; --closed-soft:#2E1C18;
+    --ceiling:#DCA945; --ceiling-soft:#2B2213;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#0E141A; --surface:#161F27; --sunk:#1C2730;
+  --ink:#E6ECF1; --ink-soft:#9FAFBB; --ink-faint:#71828F;
+  --rule:#2A3742; --rule-soft:#222E38;
+  --accent:#79AFD2; --accent-soft:#1D2E3B;
+  --works:#58B98C; --works-soft:#15291F;
+  --closed:#DD8673; --closed-soft:#2E1C18;
+  --ceiling:#DCA945; --ceiling-soft:#2B2213;
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);
+  font-size:17px;line-height:1.62;-webkit-font-smoothing:antialiased}
+.page{max-width:1080px;margin:0 auto;padding:0 28px 96px}
+.col{max-width:68ch}
+h1,h2,h3,.eyebrow,th,.chip,.stat-n,.btn{font-family:var(--display)}
+h1{font-weight:900;font-size:clamp(2.1rem,5vw,3.3rem);line-height:1.02;
+  letter-spacing:-.025em;margin:0;text-wrap:balance}
+h2{font-weight:700;font-size:1.46rem;letter-spacing:-.012em;margin:0;text-wrap:balance}
+h3{font-weight:700;font-size:1.02rem;letter-spacing:-.005em;margin:0;text-wrap:balance}
+p{margin:0}
+a{color:var(--accent)}
+.eyebrow{font-size:.7rem;font-weight:700;letter-spacing:.15em;text-transform:uppercase;
+  color:var(--ink-faint);margin:0}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.deg{font-family:var(--mono);font-weight:500;font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+
+/* ---------- masthead ---------- */
+header{padding:64px 0 0;display:flex;flex-direction:column;gap:26px}
+.rule-top{height:4px;background:var(--ink);margin-bottom:34px}
+.sub{font-size:1.1rem;color:var(--ink-soft);max-width:62ch}
+.meta{display:flex;flex-wrap:wrap;gap:8px 22px;font-family:var(--mono);
+  font-size:.74rem;letter-spacing:.04em;color:var(--ink-faint);
+  padding-top:22px;border-top:1px solid var(--rule)}
+.meta b{color:var(--ink-soft);font-weight:500}
+
+/* ---------- goals ---------- */
+.goals{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));
+  margin-top:8px}
+.goal{border:1px solid var(--rule);border-left:4px solid var(--rule);
+  background:var(--surface);padding:18px 20px;display:flex;flex-direction:column;gap:7px}
+.goal.met{border-left-color:var(--works)}
+.goal.open{border-left-color:var(--ceiling)}
+.goal .state{font-family:var(--display);font-weight:700;font-size:.72rem;
+  letter-spacing:.11em;text-transform:uppercase}
+.goal.met .state{color:var(--works)}
+.goal.open .state{color:var(--ceiling)}
+.goal p{font-size:.95rem;color:var(--ink-soft)}
+.goal strong{color:var(--ink);font-weight:600}
+
+section{margin-top:72px;display:flex;flex-direction:column;gap:22px}
+.sec-head{display:flex;flex-direction:column;gap:9px;
+  border-bottom:1px solid var(--ink);padding-bottom:12px}
+.lede{color:var(--ink-soft);font-size:1.02rem}
+
+/* ---------- headline figures ---------- */
+.stats{display:grid;gap:0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+  border:1px solid var(--rule);background:var(--surface)}
+.stat{padding:22px 20px;display:flex;flex-direction:column;gap:5px;
+  border-right:1px solid var(--rule-soft)}
+.stat:last-child{border-right:0}
+.stat-n{font-weight:900;font-size:2.15rem;letter-spacing:-.03em;line-height:1;
+  font-variant-numeric:tabular-nums}
+.stat-n.good{color:var(--works)}
+.stat-n.cap{color:var(--ceiling)}
+.stat-l{font-size:.86rem;color:var(--ink-soft);line-height:1.4}
+.stat-k{font-family:var(--mono);font-size:.66rem;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-faint)}
+
+/* ---------- tables ---------- */
+.scroll{overflow-x:auto;border:1px solid var(--rule);background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:.92rem}
+th{font-size:.67rem;font-weight:700;letter-spacing:.11em;text-transform:uppercase;
+  color:var(--ink-faint);text-align:left;padding:13px 16px;
+  border-bottom:1px solid var(--rule);white-space:nowrap;background:var(--sunk)}
+td{padding:13px 16px;border-bottom:1px solid var(--rule-soft);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right;font-family:var(--mono);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.eid{font-family:var(--mono);font-size:.78rem;font-weight:600;color:var(--accent);
+  white-space:nowrap}
+tr.hero td{background:var(--works-soft)}
+tr.hero td:first-child{box-shadow:inset 3px 0 0 var(--works)}
+.chip{display:inline-block;font-size:.63rem;font-weight:700;letter-spacing:.09em;
+  text-transform:uppercase;padding:3px 8px;white-space:nowrap}
+.chip.w{background:var(--works-soft);color:var(--works)}
+.chip.x{background:var(--closed-soft);color:var(--closed)}
+.chip.c{background:var(--ceiling-soft);color:var(--ceiling)}
+.chip.n{background:var(--accent-soft);color:var(--accent)}
+.note{font-size:.85rem;color:var(--ink-faint);max-width:72ch}
+
+/* inline magnitude bars */
+.bar{display:flex;align-items:center;gap:9px;min-width:140px}
+.bar-t{height:9px;flex:1;background:var(--sunk);position:relative;min-width:62px}
+.bar-f{position:absolute;inset:0 auto 0 0;background:var(--closed)}
+.bar-f.good{background:var(--works)}
+.bar-v{font-family:var(--mono);font-size:.82rem;font-variant-numeric:tabular-nums;
+  width:3.1em;text-align:right}
+
+/* ---------- failure groups ---------- */
+.groups{display:grid;gap:2px;background:var(--rule);border:1px solid var(--rule)}
+.grp{background:var(--surface);padding:20px 22px;display:grid;gap:12px;
+  grid-template-columns:minmax(190px,1fr) 2.1fr;align-items:start}
+.grp h3{color:var(--closed)}
+.grp .ev{font-size:.92rem;color:var(--ink-soft)}
+.grp .ev b{color:var(--ink);font-weight:600}
+@media(max-width:720px){.grp{grid-template-columns:1fr}}
+
+/* ---------- chart ---------- */
+.chart-wrap{border:1px solid var(--rule);background:var(--surface);padding:22px}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;
+  font-family:var(--mono);font-size:.72rem;color:var(--ink-soft)}
+.legend i{display:inline-block;width:22px;height:0;border-top-width:3px;
+  border-top-style:solid;vertical-align:middle;margin-right:7px}
+
+/* ---------- dataset spec ---------- */
+.spec th:first-child{width:34%}
+.spec td.a{background:var(--accent-soft)}
+.win{color:var(--works);font-weight:600}
+.verdicts{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(255px,1fr))}
+.v{border:1px solid var(--rule);background:var(--surface);padding:18px 20px;
+  display:flex;flex-direction:column;gap:9px}
+.v .q{font-family:var(--mono);font-size:.68rem;letter-spacing:.09em;
+  text-transform:uppercase;color:var(--ink-faint)}
+.v p{font-size:.9rem;color:var(--ink-soft)}
+
+/* ---------- callouts ---------- */
+.flag{border:1px solid var(--rule);border-top:3px solid var(--ceiling);
+  background:var(--surface);padding:20px 22px;display:flex;flex-direction:column;gap:9px}
+.flag.correction{border-top-color:var(--closed)}
+.flag .lbl{font-family:var(--display);font-weight:700;font-size:.69rem;
+  letter-spacing:.12em;text-transform:uppercase;color:var(--ceiling)}
+.flag.correction .lbl{color:var(--closed)}
+.flag p{font-size:.95rem;color:var(--ink-soft)}
+.flag strong{color:var(--ink);font-weight:600}
+footer{margin-top:84px;padding-top:22px;border-top:1px solid var(--rule);
+  font-family:var(--mono);font-size:.72rem;color:var(--ink-faint);
+  display:flex;flex-wrap:wrap;gap:6px 20px}
+</style>
+</head>
+<body>
+
+<div class="page">
+
+<header>
+  <div>
+    <div class="rule-top"></div>
+    <p class="eyebrow">PhysTrace &middot; rigid rotation &middot; E1–E31</p>
+  </div>
+  <h1>What works, what is closed, and what the two datasets can carry</h1>
+  <p class="sub">Predicting future 3D point trajectories of falling, bouncing rigid
+  bodies from two observed frames. Thirty-one experiments on the rotation
+  plateau, and a measured read on both datasets available to the project.</p>
+  <div class="meta">
+    <span><b>Branch</b> ys/rotationfixattempt</span>
+    <span><b>Updated</b> 1 Oct 2026</span>
+    <span><b>Sealed test</b> never used for training or selection</span>
+  </div>
+</header>
+
+<section>
+  <div class="goals">
+    <div class="goal met">
+      <span class="state">Goal met</span>
+      <h3>No impossible resting poses</h3>
+      <p>Seated energy descent with a noise-kick on the residual takes physically
+      impossible resting poses from <strong>69% to 0%</strong> while rotation error
+      <em>falls</em> <strong>1.63°</strong>. Deterministic, no training, no ground
+      truth at inference.</p>
+    </div>
+    <div class="goal open">
+      <span class="state">One lead left</span>
+      <h3>Lower rotation error</h3>
+      <p>Validation error sits at <strong>43–45°</strong> against a target whose own
+      irreducible spread is <strong>16.9–18.6°</strong>. Selection, generation and
+      head-level heading correction are all closed. One hypothesis remains: the
+      trunk's representation.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">The deployable result</p>
+    <h2>Both plausibility fixes, finally on one metric</h2>
+    <p class="lede col">The discrete projection's published 46.6%&nbsp;→&nbsp;28.7% was
+    measured on a different model with a different rest rule and an older margin
+    surrogate. Put every arm through one margin function, one pool, one window —
+    104 validation episodes, resting frames — and the picture resolves.</p>
+  </div>
+
+  <div class="scroll">
+    <table>
+      <thead><tr>
+        <th>Arm</th><th>Impossible resting poses</th>
+        <th class="num">Hull margin</th><th class="num">Rotation error</th>
+      </tr></thead>
+      <tbody>
+        <tr><td>Regression model (baseline)</td>
+          <td><span class="bar"><span class="bar-t"><span class="bar-f" style="width:69%"></span></span><span class="bar-v">69%</span></span></td>
+          <td class="num">+0.178</td><td class="num">51.53°</td></tr>
+        <tr><td>Discrete stable-pose projection</td>
+          <td><span class="bar"><span class="bar-t"><span class="bar-f" style="width:57%"></span></span><span class="bar-v">57%</span></span></td>
+          <td class="num">+0.112</td><td class="num">−0.28°</td></tr>
+        <tr><td>Seated energy descent</td>
+          <td><span class="bar"><span class="bar-t"><span class="bar-f good" style="width:5%"></span></span><span class="bar-v">5%</span></span></td>
+          <td class="num">−0.262</td><td class="num">−1.68°</td></tr>
+        <tr><td>Descent, then projection on residual</td>
+          <td><span class="bar"><span class="bar-t"><span class="bar-f good" style="width:7%"></span></span><span class="bar-v">7%</span></span></td>
+          <td class="num">−0.252</td><td class="num">−1.36°</td></tr>
+        <tr class="hero"><td><strong>Descent, then noise-kick on residual</strong></td>
+          <td><span class="bar"><span class="bar-t"><span class="bar-f good" style="width:0"></span></span><span class="bar-v">0%</span></span></td>
+          <td class="num">−0.280</td><td class="num">−1.63°</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Rotation error is given as change against the 51.53° baseline.
+  Plain descent stalls on balanced poses — stationary points where the
+  centre-of-mass height gradient vanishes. The noise-kick escapes them but costs
+  +3.5° applied everywhere, so it is applied only to the ~5% of frames descent
+  leaves unstable.</p>
+
+  <div class="flag">
+    <span class="lbl">Measured, not asserted</span>
+    <p>Instrumenting the projection's four gates over 42 episodes: 45% of episodes
+    have no unstable resting frame under its own touching-and-slow rule,
+    <strong>26% reach the final gate and find no tip angle that is both supportable
+    and lowers the centre of mass</strong>, and 29% fire. That is the mechanism — the
+    projection searches <strong>one</strong> rotational degree of freedom about a
+    heuristic pivot axis; descent searches all three. Descent also needs no
+    non-penetration pre-pass, because it re-seats the body on the plane at every
+    step by construction.</p>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">Register</p>
+    <h2>What works</h2>
+  </div>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Approach</th><th class="num">Measured effect</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr class="hero"><td><strong>Seated descent + noise-kick, resting frames</strong>
+          <div class="note">E27, E29</div></td>
+          <td class="num">69% → 0% impossible<br>error −1.63°</td>
+          <td><span class="chip w">Deploy</span></td></tr>
+        <tr><td>Plain seated descent <div class="note">E27</div></td>
+          <td class="num">69% → 5%<br>error −1.68°</td>
+          <td><span class="chip w">Simpler option</span></td></tr>
+        <tr><td>Deterministic non-penetration</td>
+          <td class="num">0.000 penetrating frames</td>
+          <td><span class="chip w">Deployed</span></td></tr>
+        <tr><td>K-way mixture, best-of-K <div class="note">E15</div></td>
+          <td class="num">30.34° at K=8<br>vs 42.32° single head</td>
+          <td><span class="chip n">Diagnostic only</span></td></tr>
+        <tr><td>Supervised uncertainty head <div class="note">E20</div></td>
+          <td class="num">Spearman +0.429, 3 seeds</td>
+          <td><span class="chip w">Works</span></td></tr>
+        <tr><td>Stable-pose enumeration <div class="note">Stage B</div></td>
+          <td class="num">true pose within 5.0° median<br>94% within 15°</td>
+          <td><span class="chip w">Correct</span></td></tr>
+        <tr><td>Discrete stable-pose projection</td>
+          <td class="num">69% → 57% on a shared metric</td>
+          <td><span class="chip x">Superseded</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">Register</p>
+    <h2>What is closed, and what each failure rules out</h2>
+    <p class="lede col">Grouped by the hypothesis eliminated rather than by date,
+    because several of these get re-proposed. Twelve of the first twenty-one
+    experiments are negative results; five overturned an earlier conclusion of
+    mine.</p>
+  </div>
+
+  <div class="groups">
+    <div class="grp">
+      <h3>Not capacity, optimisation or loss</h3>
+      <p class="ev"><b>E11</b> 4× parameters (1.32M → 5.20M) never better.
+      <b>E13</b> 112k steps moved fit −11.14° and validation +0.47°.
+      <b>E3</b> micro-overfit on one episode reached 1.86°, so the architecture is
+      expressive enough. <b>E2</b> the geodesic loss spends its gradient budget on
+      already-correct frames. <b>E4, E5, R1</b> three angular parameterisations all
+      failed.</p>
+    </div>
+    <div class="grp">
+      <h3>Not missing information</h3>
+      <p class="ev"><b>E6</b> a perfect contact-timing oracle is worth 0.9°.
+      <b>E14</b> the model is already equivariant about gravity, so rotation
+      augmentation buys nothing. Extra observed history, and DINO features, add
+      nothing measurable.</p>
+    </div>
+    <div class="grp">
+      <h3>It is mean collapse over a multimodal target</h3>
+      <p class="ev">Confirmed four ways. <b>E8</b> near-identical launches diverge
+      <b>16.9°</b>; <b>E21</b> showed this is not a pairing artefact (partial
+      correlation −0.011). <b>E15</b> best-of-K clears a matched-spread jitter null
+      by <b>+27.72</b>. Averaging those same heads reproduces the plateau.
+      <b>E16</b> head assignment runs at <b>0.96× chance</b>.</p>
+    </div>
+    <div class="grp">
+      <h3>Selection is closed — twice over</h3>
+      <p class="ev"><b>E17</b> no collapse rule beats the single head.
+      <b>E28</b> a physics score beats chance for the first time (<b>+6.88°</b>,
+      oracle agreement 1.9× chance) but still loses to the committed mean, because
+      hard selection discards K−1 predictions. <b>E31</b> weighting instead gains
+      +1.28° alone and <b>−1.82° once descent is applied</b> — both read the same
+      physics.</p>
+    </div>
+    <div class="grp">
+      <h3>Generation loses to the discrete mixture</h3>
+      <p class="ev"><b>E18</b> a flow-matching head reaches min-of-8 33.03°,
+      behind the mixture's 30.34°. <b>E19</b> it is uncalibrated, Spearman
+      <b>+0.057</b> — one fixed width everywhere. <b>E22</b> NLL prefers K=5 over
+      K=8, reversing the dose-response reading.</p>
+    </div>
+    <div class="grp">
+      <h3>Stability cannot be learned</h3>
+      <p class="ev">Six configurations across a 5× learning-rate range learned
+      <b>0.8–1.8°</b> with ~58° available, converging in 1–6 epochs. The barrier is
+      structural: escaping a balanced pose needs a large rotation through
+      intermediate poses that score worse. This is precisely why descent works at
+      inference instead.</p>
+    </div>
+    <div class="grp">
+      <h3>Restructuring the trajectory does not help</h3>
+      <p class="ev"><b>Stage C</b> a perfect endpoint is worth 23.7°, but
+      interpolating to the model's <em>own</em> endpoint <b>costs 2.57°</b>. The
+      structure buys nothing; the gain depends entirely on predicting the endpoint,
+      which <b>Stage B</b> could not do — 48.1% top-1, 25° worse than regression,
+      and degrading with training.</p>
+    </div>
+    <div class="grp">
+      <h3>Descent belongs at rest, not during contact</h3>
+      <p class="ev"><b>E29</b> applied to every frame touching the plane, descent
+      still fixes plausibility (73% → 7%) but rotation error <b>rises +1.45°</b>,
+      where in the resting window it fell 1.68°. Correct physics: mid-bounce the
+      object genuinely is not at an energy minimum.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">E30 &middot; E24</p>
+    <h2>Heading: a large ceiling with no way in</h2>
+    <p class="lede col">The resting error splits into <strong>tilt</strong> (which way
+    is down) and <strong>heading</strong> (spin about the vertical). Heading sits
+    6.2× above its floor where tilt sits 2.4× above its own, and resting heading is
+    marginally near-uniform but conditionally sharp — the worst case for pointwise
+    regression, the best case for a circular head.</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><span class="stat-k">Irreducible floor</span>
+      <span class="stat-n">4.4°</span>
+      <span class="stat-l">heading, 95% CI [3.5, 5.4]; tilt 15.4° [12.6, 18.7]</span></div>
+    <div class="stat"><span class="stat-k">Oracle gain</span>
+      <span class="stat-n cap">16.16°</span>
+      <span class="stat-l">a perfect heading correction, 50.91° → 34.75°</span></div>
+    <div class="stat"><span class="stat-k">Best head recovered</span>
+      <span class="stat-n">1.46°</span>
+      <span class="stat-l">≈9% of the available headroom, at 20 epochs</span></div>
+    <div class="stat"><span class="stat-k">Prior control</span>
+      <span class="stat-n">0.00°</span>
+      <span class="stat-l">constant φ scores exactly the baseline — no marginal to exploit</span></div>
+  </div>
+
+  <div class="chart-wrap">
+    <svg viewBox="0 0 700 312" width="100%" height="312" role="img"
+         aria-label="Heading classifier validation error against training epochs, rising from 49.45 degrees at 20 epochs to 59.47 degrees at 300 epochs, against a baseline of 50.91 and an oracle ceiling of 34.75 degrees.">
+      <!-- y gridlines at 35,40,45,50,55,60 ; y = 250 - (v-33)*7.0 -->
+      <g stroke="var(--rule-soft)" stroke-width="1">
+        <line x1="86" y1="236" x2="676" y2="236"></line>
+        <line x1="86" y1="201" x2="676" y2="201"></line>
+        <line x1="86" y1="166" x2="676" y2="166"></line>
+        <line x1="86" y1="131" x2="676" y2="131"></line>
+        <line x1="86" y1="96"  x2="676" y2="96"></line>
+        <line x1="86" y1="61"  x2="676" y2="61"></line>
+      </g>
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--ink-faint)">
+        <text x="78" y="240" text-anchor="end">35°</text>
+        <text x="78" y="205" text-anchor="end">40°</text>
+        <text x="78" y="170" text-anchor="end">45°</text>
+        <text x="78" y="135" text-anchor="end">50°</text>
+        <text x="78" y="100" text-anchor="end">55°</text>
+        <text x="78" y="65"  text-anchor="end">60°</text>
+      </g>
+      <!-- oracle ceiling 34.75 -> y=238.75 -->
+      <line x1="86" y1="237.8" x2="676" y2="237.8" stroke="var(--ceiling)"
+            stroke-width="2.5" stroke-dasharray="7 5"></line>
+      <text x="676" y="253" text-anchor="end" font-family="IBM Plex Mono, monospace"
+            font-size="11" font-weight="600" fill="var(--ceiling)">oracle ceiling 34.75°</text>
+      <!-- baseline 50.91 -> y=124.6 -->
+      <line x1="86" y1="124.6" x2="676" y2="124.6" stroke="var(--ink-soft)"
+            stroke-width="1.5"></line>
+      <text x="676" y="119" text-anchor="end" font-family="IBM Plex Mono, monospace"
+            font-size="11" fill="var(--ink-soft)">uncorrected model 50.91°</text>
+      <!-- classifier curve: x by index, 5/10/20/40/80/150/300 -->
+      <polyline fill="none" stroke="var(--closed)" stroke-width="3"
+        stroke-linejoin="round" stroke-linecap="round"
+        points="110,128.9 204,129.5 298,134.9 392,126.3 486,97.5 580,89.4 652,64.7"></polyline>
+      <g fill="var(--closed)">
+        <circle cx="110" cy="128.9" r="4"></circle>
+        <circle cx="204" cy="129.5" r="4"></circle>
+        <circle cx="298" cy="134.9" r="5.5" fill="var(--works)"></circle>
+        <circle cx="392" cy="126.3" r="4"></circle>
+        <circle cx="486" cy="97.5" r="4"></circle>
+        <circle cx="580" cy="89.4" r="4"></circle>
+        <circle cx="652" cy="64.7" r="4"></circle>
+      </g>
+      <text x="298" y="155" text-anchor="middle" font-family="IBM Plex Mono, monospace"
+            font-size="11" font-weight="600" fill="var(--works)">49.45°</text>
+      <text x="652" y="54" text-anchor="end" font-family="IBM Plex Mono, monospace"
+            font-size="11" font-weight="600" fill="var(--closed)">59.47°</text>
+      <!-- x axis -->
+      <line x1="86" y1="262" x2="676" y2="262" stroke="var(--rule)" stroke-width="1"></line>
+      <g font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--ink-faint)">
+        <text x="110" y="279" text-anchor="middle">5</text>
+        <text x="204" y="279" text-anchor="middle">10</text>
+        <text x="298" y="279" text-anchor="middle">20</text>
+        <text x="392" y="279" text-anchor="middle">40</text>
+        <text x="486" y="279" text-anchor="middle">80</text>
+        <text x="580" y="279" text-anchor="middle">150</text>
+        <text x="652" y="279" text-anchor="middle">300</text>
+      </g>
+      <text x="86" y="22" font-family="IBM Plex Mono, monospace" font-size="11"
+            font-weight="600" fill="var(--ink-soft)">36-bin heading classifier — validation rotation error</text>
+      <text x="381" y="302" text-anchor="middle" font-family="IBM Plex Mono, monospace"
+            font-size="10" letter-spacing="0.1em" fill="var(--ink-faint)">TRAINING EPOCHS</text>
+    </svg>
+    <div class="legend">
+      <span><i style="border-color:var(--closed)"></i>36-bin classifier</span>
+      <span><i style="border-color:var(--ink-soft);border-top-width:2px"></i>uncorrected model</span>
+      <span><i style="border-color:var(--ceiling);border-top-style:dashed"></i>oracle heading correction</span>
+    </div>
+  </div>
+
+  <div class="flag correction">
+    <span class="lbl">A correction I had to make</span>
+    <p>I called this a win on a 20-epoch smoke test before the sweep existed. It is
+    not. The best point is <strong>−1.46° against a +16.16° ceiling</strong>, it is a
+    single point on a noisy curve, and past 40 epochs the head overfits
+    catastrophically — the same signature as Stage B's classifier on the same 112
+    objects. Rebuilding the head on the predicted pose instead of the pooled hidden
+    state changes nothing: <strong>−1.2 to −1.5° across three feature sets, two head
+    types and seven training budgets</strong>.</p>
+  </div>
+  <p class="note">What survives is more useful than the claim withdrawn: heading
+  error is real, large and provably recoverable, and it is <em>absent from the frozen
+  trunk's representation</em>. A head cannot read out a feature that is not there —
+  which is what makes the remaining lead specific rather than hopeful.</p>
+</section>
+
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">Data</p>
+    <h2>The two datasets, side by side</h2>
+    <p class="lede col">The project trains on a purpose-built single-object set.
+    Kubric MOVi-C was evaluated as a replacement or supplement: 1,000 scenes,
+    3.5&nbsp;GB, with precomputed DINO features.</p>
+  </div>
+
+  <div class="scroll">
+    <table class="spec">
+      <thead><tr>
+        <th>Property</th>
+        <th>rigid_multiboundary_v2 <span class="chip n">in use</span></th>
+        <th>Kubric MOVi-C <span class="chip c">evaluated</span></th>
+      </tr></thead>
+      <tbody>
+        <tr><td>Episodes / trajectories</td><td class="a">1,584 train + 208 validation</td>
+          <td>1,000 scenes → <span class="win">6,499 trajectories</span></td></tr>
+        <tr><td>Objects per scene</td><td class="a">1</td><td>3–10, mean 6.3</td></tr>
+        <tr><td>Distinct assets</td><td class="a">99 train objects</td>
+          <td><span class="win">929</span> Google Scanned Objects</td></tr>
+        <tr><td>Repeats per object</td><td class="a"><span class="win">16 rollouts</span></td>
+          <td>7 scenes, median</td></tr>
+        <tr><td>Points per object</td><td class="a"><span class="win">2,048</span></td>
+          <td>194 median (85–1,362)</td></tr>
+        <tr><td>Frames / timestep</td><td class="a"><span class="win">59 @ 0.0333 s</span> (30 fps)</td>
+          <td>24 @ 0.084 s (11.9 fps)</td></tr>
+        <tr><td>Rotation ground truth</td><td class="a">derived, weighted Kabsch</td>
+          <td><span class="win">exact quaternions</span></td></tr>
+        <tr><td>Total rotation per object</td><td class="a">—</td>
+          <td><span class="win">102° mean</span>; 98% rotate &gt;30°</td></tr>
+        <tr><td>Colliders</td><td class="a"><span class="win">6 explicit planes</span></td>
+          <td>floor only, inferred at z≈0</td></tr>
+        <tr><td>Point visibility at frame 0</td><td class="a"><span class="win">full</span></td>
+          <td>32%</td></tr>
+        <tr><td>Splits &amp; sealed test</td><td class="a"><span class="win">frozen manifest, object-level</span></td>
+          <td>none — flat directory</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 style="margin-top:14px">Three gaps that decide it</h3>
+  <div class="groups">
+    <div class="grp">
+      <h3>Collisions block 68% of the data</h3>
+      <p class="ev">Across 321 trajectories, <b>14.8%</b> of frames are in
+      object-object contact and only <b>32.1%</b> of objects never touch another.
+      The collision-free subset is roughly <b>2,060 trajectories — about 1.3×</b> the
+      current set, which is not a material increase. Using all 6,499 needs the
+      boundary graph extended from static planes to moving, partially observed
+      obstacles: an architecture change, not a data-loading change.</p>
+    </div>
+    <div class="grp">
+      <h3>Ten times fewer points per object</h3>
+      <p class="ev">194 median against 2,048. Every contact measurement in the
+      analysis — support polygons, hull margins, non-penetration, contact-band
+      detection — assumed a dense cloud, and <code class="mono">support_polygon.py</code>
+      was calibrated at 2,048. The model pads, so it will <em>run</em>; whether
+      contact geometry survives the sparsity is unmeasured.</p>
+    </div>
+    <div class="grp">
+      <h3>It does not address the diagnosed bottleneck</h3>
+      <p class="ev">The 16.9° irreducible spread is a property of the <b>physics</b> —
+      unobserved friction, restitution, contact geometry — not of our dataset, and
+      Kubric shares it. Nor does it fix the calibration failure: that traces to each
+      conditioning being observed once, and Kubric offers <b>7 instances per asset
+      against our 16</b>. Fewer repeats, not more.</p>
+    </div>
+  </div>
+
+  <h3 style="margin-top:14px">What the Kubric design probes returned</h3>
+  <div class="verdicts">
+    <div class="v">
+      <span class="q">Q1 · generative model?</span>
+      <h3 style="color:var(--works)">Yes — more strongly than on our data</h3>
+      <p>Outcome divergence is flat at <span class="deg">126–128°</span> across every
+      observation gap, and <span class="deg">126.2°</span> even for <em>different
+      assets</em>. A two-frame descriptor does not identify the condition at all.
+      With 12 observed frames it does: rank correlation <span class="deg">+0.596</span>,
+      MAE <span class="deg">32.1°</span> against a <span class="deg">39.8°</span> baseline.</p>
+    </div>
+    <div class="v">
+      <span class="q">Q2 · keep the boundary graph?</span>
+      <h3 style="color:var(--works)">Yes</h3>
+      <p>An object-level ridge on 14 kinematic features reaches
+      <span class="deg">34.3°</span> MAE and rank <span class="deg">+0.233</span>
+      against <span class="deg">35.5°</span> for predicting the mean. The geometric
+      conditioning carries real signal.</p>
+    </div>
+    <div class="v">
+      <span class="q">Q3 · what does DINO carry?</span>
+      <h3 style="color:var(--closed)">Nothing measurable</h3>
+      <p>DINO alone, 384 dims: <span class="deg">37.6°</span> MAE, rank
+      <span class="deg">+0.097</span> — <em>worse</em> than 14 kinematic numbers at
+      <span class="deg">34.3°</span> / <span class="deg">+0.233</span>. Both
+      concatenated: <span class="deg">36.6°</span>. DINO is out.</p>
+    </div>
+  </div>
+  <p class="note">A neighbour-information probe returned nothing detectable
+  (<span class="deg">+0.286</span> with neighbours against <span class="deg">+0.292</span>
+  without), but that probe was inadequate to the question and should not be read as
+  evidence either way.</p>
+</section>
+
+<section>
+  <div class="sec-head">
+    <p class="eyebrow">Next</p>
+    <h2>The one remaining lead</h2>
+  </div>
+  <div class="goals">
+    <div class="goal open">
+      <span class="state">T8 · not started</span>
+      <h3>Train the trunk with a heading-aware objective</h3>
+      <p>Every previous attempt changed the <strong>head</strong> on a fixed trunk, or
+      the budget, capacity and loss weighting under the same objective. This changes
+      what the trunk is asked to represent — the one hypothesis the closed
+      experiments do not cover. Justified by measurement: <strong>16.16°</strong>
+      available from heading, of which three readouts of the frozen trunk recover
+      <strong>9%</strong>.</p>
+    </div>
+    <div class="goal">
+      <span class="state">Gate it first</span>
+      <h3>The risk is equally specific</h3>
+      <p>E13 trained 112k steps and moved validation <strong>+0.47°</strong>, so trunk
+      training on this dataset has not generalised before. Gate T8 on a micro-overfit
+      — can a trunk with a heading term fit heading on a handful of episodes at all —
+      exactly as E3 gated the original architecture.</p>
+    </div>
+  </div>
+  <p class="note">If T8 fails, the defensible position stands on its own: the plateau
+  is the conditional mean of a target whose irreducible spread is 16.9–18.6°,
+  established across E1–E31 rather than assumed, with selection closed by two
+  independent routes, generation closed by E18, and the heading component now bounded
+  above and below. The plausibility half of the project is solved rather than
+  mitigated.</p>
+</section>
+
+<footer>
+  <span>PhysTrace · MSc CGVI</span>
+  <span>Probes E1–E31 · runs/round2_v1, runs/overnight_v1</span>
+  <span>Sealed test inference-only throughout</span>
+</footer>
+
+</div>
+
+</body>
+</html>

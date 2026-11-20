@@ -1,64 +1,51 @@
-# Documentation map
+# Documentation
 
-## Authoritative
+## Start here
 
-- `MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`: standalone authoritative
-  architecture, including physical-trunk training, routing, every deployed
-  layer, causal multi-bounce loss, training/inference and selected evidence.
-- `RIGID_MULTIBOUNDARY_DATASET_V2.md`: frozen floor/box dataset contract.
+- [`FINAL_DIFFUSION_ARCHITECTURE_V1.md`](FINAL_DIFFUSION_ARCHITECTURE_V1.md):
+  **selected E15d mixed rigid/soft diffusion architecture**, exact inputs,
+  outputs, checkpoint graph, training, inference and validation evidence.
+- [`MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`](MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md):
+  selected deterministic regression architecture.
+- [`REALISTIC_RIGID_DIFFUSION_C1_WINNER_V1.md`](REALISTIC_RIGID_DIFFUSION_C1_WINNER_V1.md):
+  selected rigid-only C1/B4 generator and physics consensus selector.
+- [`RIGID_MULTIBOUNDARY_DATASET_V2.md`](RIGID_MULTIBOUNDARY_DATASET_V2.md):
+  frozen floor/box dataset and split contract.
+- [`EXPERIMENT_INDEX.md`](EXPERIMENT_INDEX.md): concise experiment-family
+  index and archive map.
 
-## Selected deformation reference
+## Current model status
 
-- `MATERIAL_ROUTED_MEMORY_FIRST_ARCHITECTURE_V4.md`: selected causal-only
-  multi-bounce design and checkpoint contract.
-- `../scripts/train_material_routed_deformation_multibounce_v4.csh`: selected
-  causal-v4-only training launcher.
+| Family | Selected model | Scope |
+|---|---|---|
+| Regression | Material-routed Memory-first v4 | One deterministic rigid/soft future |
+| Rigid diffusion | B4 generator + C1 selector | Realistic floor/box rigid motion |
+| Mixed diffusion | **E15d pressure/wrench generator** | Floor-only rigid/soft motion and deformation |
 
-## Active contact experiment
+## Visual results
 
-- `SOFT_POST_DEFORMATION_CONTACT_MVP.md`: isolated post-V4 support-gap and
-  non-penetration experiment.
-- `../scripts/train_soft_post_deformation_contact_mvp.csh`: lab launcher; the
-  selected V4 stack is frozen and remains unchanged.
+- [Regression gallery](https://phystrace.pages.dev/)
+- [Rigid diffusion gallery](https://phystrace-c1-rigid.xieyushanrainy.chatgpt.site/)
+
+The rigid gallery covers C1/B4 floor and box behaviour. The E15d document
+records the later mixed rigid/soft extension and its present floor-only scope.
 
 ## Generalisation stress test
 
-- `BOUNDARY_RESPONSE_VS_PROJECTION_V1.md`: whether the boundary-intervention
-  trajectory change is a genuine model response or an artefact of the
-  non-penetration projection, and why the contact threshold stays at `0.01r`.
-  Measured on the 38 cases of `boundary_contact_intervention_v3`.
+- `BOUNDARY_RESPONSE_VS_PROJECTION_V1.md`: boundary-intervention response and
+  contact-threshold analysis on `boundary_contact_intervention_v3`.
 - `../experiments/generalisation_stress_test_v1/CURRENT_STRESS_TEST_ARTIFACTS.md`:
-  scripts and output locations for the three reported test-time experiments.
+  scripts and output locations for the reported test-time experiments.
 
-## Open rotation investigation
+## Archives
 
-- `ROTATION_FAILURE_DIAGNOSIS_V1.md`: audit of why rotation is under-predicted
-  and why objects settle at implausible angles. Covers the frozen global trunk,
-  its objective, and the contact path. Includes dataset measurements that
-  invalidate several rotation conclusions carried over from earlier work, and a
-  ranked list of hypotheses ruled out by measurement. No training run was
-  executed for it.
+- [`archive/dino_soft_diffusion_v1/`](archive/dino_soft_diffusion_v1/): E0--E14
+  development notes, E16 consolidation attempt, and the original chronological
+  ledger.
+- [`archive/README.md`](archive/README.md): earlier deformation, routing and
+  rigid-path records.
+- [`../archive/experimental_code/`](../archive/experimental_code/): inactive
+  launchers, evaluators and model variants.
 
-`STAGE1_DEFORMATION_WORKING_CHECKPOINT.md` is retained as earlier anti-collapse
-research evidence rather than the current selected design.
-
-## Historical deformation development
-
-Superseded methodology is under `archive/`; obsolete material-routed launchers
-are under `../archive/experimental_code/scripts/`. They are not active entry
-points.
-
-The supported runtime path is: frozen global trunk -> DINO-only v3 gate -> V3
-linear rigid correction for confident rigid objects, or frozen-global
-pass-through for soft/uncertain objects. No angular or learned soft corrector is
-part of architecture v4. Soft/uncertain deformation uses the deterministic
-amplitude-aware multi-bounce COM clock described in the authoritative document.
-
-Historical designs and failed experiments are under `archive/`. Code needed
-only to reproduce those experiments is under `../archive/experimental_code/`.
-The detailed deformation failure ledger is
-`archive/DEFORMATION_FAILED_EXPERIMENTS.md`.
-
-The interaction-ablation result, including why only the learned interaction
-trunk remains in V4, is recorded in
-`archive/INTERACTION_ABLATION_V4.md`.
+Archived material remains useful evidence, but it is not an active model
+recommendation.
